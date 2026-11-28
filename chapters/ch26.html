@@ -142,33 +142,33 @@
 <p>먼저 숫자입니다. LWN이 릴리스마다 내는 개발 통계에서 v7.3 항목을 옮기면 이렇습니다.</p>
 <div class="table-wrap"><table>
 <thead>
-<tr>
+<tr class="header">
 <th>항목</th>
 <th>v7.3</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>개발 기간</td>
 <td>63일 (2026-08-16 ~ 2026-10-18)</td>
 </tr>
-<tr>
+<tr class="even">
 <td>커밋 (병합 커밋 제외)</td>
 <td>18,765</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>커밋을 넣은 개발자</td>
 <td>3,021명</td>
 </tr>
-<tr>
+<tr class="even">
 <td>그중 처음 기여한 사람</td>
 <td>807명</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>확인된 소속 회사·기관</td>
 <td>232곳</td>
 </tr>
-<tr>
+<tr class="even">
 <td>추가된 줄 / 삭제된 줄</td>
 <td>약 92만 / 약 27만</td>
 </tr>
@@ -438,37 +438,37 @@ F:  kernel/sched/</code></pre></div>
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>필드</th>
 <th>뜻</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>M:</code></td>
 <td>메인테이너. 패치를 받아 자기 트리에 적용하는 사람</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>R:</code></td>
 <td>지정 리뷰어. 패치에 참조로 넣어야 하는 사람</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>L:</code></td>
 <td>논의가 이루어지는 메일링 리스트</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>S:</code></td>
 <td>상태. <code>Supported</code>(돈을 받고 관리), <code>Maintained</code>, <code>Odd Fixes</code>, <code>Orphan</code>, <code>Obsolete</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>T:</code></td>
 <td>이 서브시스템의 저장소와 브랜치</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>F:</code></td>
 <td>맡은 파일과 디렉터리</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>P:</code></td>
 <td>이 서브시스템만의 규칙을 적은 문서</td>
 </tr>
@@ -756,64 +756,64 @@ introduce bugs in the middle.</code></pre></div>
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>태그</th>
 <th>누가 붙이나</th>
 <th>뜻</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>Signed-off-by:</code></td>
 <td>작성자, 그리고 패치를 넘긴 모든 사람</td>
 <td>이 코드를 이 라이선스로 낼 권리가 있음을 보증</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>Co-developed-by:</code></td>
 <td>공동 작성자</td>
 <td>함께 썼다. 바로 뒤에 그 사람의 <code>Signed-off-by</code>가 와야 함</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>Reviewed-by:</code></td>
 <td>리뷰어</td>
 <td>기술 검토를 했고 병합해도 된다고 판단</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>Acked-by:</code></td>
 <td>주로 해당 코드의 메인테이너</td>
 <td>방향에 동의. <code>Reviewed-by</code>보다 덜 엄격</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>Tested-by:</code></td>
 <td>시험한 사람</td>
 <td>어떤 환경에서 시험해 보았다</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>Reported-by:</code></td>
 <td>버그를 알린 사람</td>
 <td>뒤에 보고를 가리키는 <code>Closes:</code>가 따라옴</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>Suggested-by:</code></td>
 <td>아이디어를 낸 사람</td>
 <td>공로 표시</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>Fixes:</code></td>
 <td>작성자</td>
 <td>이 패치가 고치는 버그를 들여온 커밋</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>Closes:</code> / <code>Link:</code></td>
 <td>작성자, 메인테이너</td>
 <td>버그 보고, 관련 논의의 주소</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>Cc: stable@vger.kernel.org</code></td>
 <td>작성자</td>
 <td>안정 트리로 백포트해 달라</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>Assisted-by:</code></td>
 <td>작성자</td>
 <td>코딩 도구의 도움을 받았다 (<a href="#rules">뒤 절</a>)</td>
@@ -944,29 +944,29 @@ kinds of conversions at once. [...]</code></pre></div>
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>전환</th>
 <th>방법</th>
 <th>장</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>struct page</code> → 폴리오</td>
 <td>새 타입을 넣고 함수를 하나씩 옮김. 여러 해째 진행 중</td>
 <td><a href="ch18.html">18장</a></td>
 </tr>
-<tr>
+<tr class="even">
 <td>태스크릿 → 스레드 IRQ, 워크큐</td>
 <td>대체 수단을 먼저 마련하고 사용처를 줄여 감</td>
 <td><a href="ch11.html">11장</a></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>PREEMPT_RT</td>
 <td>바깥 패치로 시작해 조각을 메인라인에 하나씩 넣음. 20년 가까이</td>
 <td><a href="ch06.html">6장</a></td>
 </tr>
-<tr>
+<tr class="even">
 <td>CFS → EEVDF</td>
 <td>스케줄링 클래스 인터페이스 뒤에서 내부만 교체</td>
 <td><a href="ch05.html">5장</a></td>

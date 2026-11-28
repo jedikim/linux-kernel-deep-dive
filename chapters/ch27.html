@@ -211,7 +211,7 @@
 <span id="cb1-3">    <span class="op">[</span>KFENCE_COUNTER_ALLOCS<span class="op">]</span>     <span class="op">=</span> <span class="st">"total allocations"</span><span class="op">,</span></span>
 <span id="cb1-4">    <span class="co">/* ... */</span></span>
 <span id="cb1-5"><span class="op">};</span></span>
-<span id="cb1-6"><span class="kw">static_assert</span><span class="op">(</span>ARRAY_SIZE<span class="op">(</span>counter_names<span class="op">)</span> <span class="op">==</span> KFENCE_COUNTER_COUNT<span class="op">);</span></span></code></pre></div></div>
+<span id="cb1-6">static_assert<span class="op">(</span>ARRAY_SIZE<span class="op">(</span>counter_names<span class="op">)</span> <span class="op">==</span> KFENCE_COUNTER_COUNT<span class="op">);</span></span></code></pre></div></div>
 <p>열거형에 항목을 더하고 이름 배열을 고치는 것을 잊으면 컴파일이 되지 않습니다. "두 곳을 같이 고쳐야 한다"는 주석을 다는 대신, 어긋날 수 없게 만든 것입니다.</p>
 </section>
 <section class="level3" id="sparse-타입에-뜻을-더하기">
@@ -551,44 +551,44 @@ Memory state around the buggy address:
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>도구</th>
 <th>잡는 것</th>
 <th>방법</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>KMSAN</td>
 <td>초기화하지 않은 값의 사용</td>
 <td>컴파일러 계측. Clang 전용, 디버깅용</td>
 </tr>
-<tr>
+<tr class="even">
 <td>KCSAN</td>
 <td>데이터 경쟁 (<a href="ch13.html">13장</a>)</td>
 <td>접근을 잠깐 멈추고 그 주소에 다른 접근이 오는지 감시</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>UBSAN</td>
 <td>범위를 넘는 시프트, 배열 인덱스 등 정의되지 않은 동작</td>
 <td>컴파일러 계측</td>
 </tr>
-<tr>
+<tr class="even">
 <td>kmemleak</td>
 <td>메모리 누수</td>
 <td>메모리를 주기적으로 훑어 아무도 가리키지 않는 객체를 찾음</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>DEBUG_ATOMIC_SLEEP</code></td>
 <td>원자적 컨텍스트에서 잠드는 호출 (<a href="ch06.html">6장</a>)</td>
 <td><code>might_sleep()</code>에서 <code>preempt_count</code> 확인</td>
 </tr>
-<tr>
+<tr class="even">
 <td>결함 주입</td>
 <td>오류 처리 경로의 버그</td>
 <td><code>kmalloc()</code> 등이 일부러 실패하게 함</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>락업 감시</td>
 <td>CPU를 놓지 않는 커널 코드</td>
 <td>20초 넘게 다른 태스크가 못 돌면 스택 출력</td>
@@ -627,29 +627,29 @@ $ ./tools/testing/kunit/kunit.py run --arch=x86_64</code></pre></div>
 <p><strong>kselftest</strong>는 커널 <strong>밖에서</strong> 도는 테스트입니다. <code>tools/testing/selftests/</code> 아래의 유저 공간 프로그램과 스크립트가 시스템 콜, <code>/proc</code>, <code>/sys</code>를 통해 커널을 시험합니다. v7.3에는 <code>futex</code>, <code>rseq</code>, <code>cgroup</code>, <code>sched_ext</code>, <code>bpf</code>, <code>rcutorture</code> 등 125개의 디렉터리가 있습니다. 문서는 새 시스템 콜에는 kselftest가 따라와야 한다고 적습니다.</p>
 <div class="table-wrap"><table>
 <thead>
-<tr>
+<tr class="header">
 <th></th>
 <th>KUnit</th>
 <th>kselftest</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>도는 곳</td>
 <td>커널 안</td>
 <td>유저 공간</td>
 </tr>
-<tr>
+<tr class="even">
 <td>볼 수 있는 것</td>
 <td>내부 함수와 구조체</td>
 <td>유저 공간에 드러난 인터페이스</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>맞는 대상</td>
 <td>함수 하나, 오류 경로 하나</td>
 <td>기능 전체</td>
 </tr>
-<tr>
+<tr class="even">
 <td>실행</td>
 <td><code>kunit.py run</code></td>
 <td><code>make kselftest</code>, 부팅한 커널 위에서</td>
@@ -777,44 +777,44 @@ CONFIG_SLAB_FREELIST_HARDENED=y</code></pre></div>
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>갈래</th>
 <th>옵션</th>
 <th>막는 것</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>메모리 권한</td>
 <td><code>STRICT_KERNEL_RWX</code></td>
 <td>코드는 쓸 수 없고, 데이터는 실행할 수 없음</td>
 </tr>
-<tr>
+<tr class="even">
 <td>스택</td>
 <td><code>VMAP_STACK</code>, <code>STACKPROTECTOR_STRONG</code></td>
 <td>스택이 넘치면 보호 페이지에서 폴트, 복귀 주소 앞의 카나리 값 확인</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>무작위화</td>
 <td><code>RANDOMIZE_BASE</code>(KASLR), <code>SLAB_FREELIST_RANDOM</code></td>
 <td>커널과 객체의 주소를 예측하기 어렵게 함</td>
 </tr>
-<tr>
+<tr class="even">
 <td>경계 검사</td>
 <td><code>FORTIFY_SOURCE</code>, <code>UBSAN_BOUNDS</code>, <code>HARDENED_USERCOPY</code></td>
 <td>크기를 아는 버퍼를 넘는 <code>memcpy()</code>, 배열 인덱스, 유저 복사</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>초기화</td>
 <td><code>INIT_STACK_ALL_ZERO</code>, <code>INIT_ON_ALLOC_DEFAULT_ON</code></td>
 <td>초기화하지 않은 변수로 옛 데이터가 새는 것</td>
 </tr>
-<tr>
+<tr class="even">
 <td>제어 흐름</td>
 <td><code>CFI</code>, x86의 <code>X86_KERNEL_IBT</code></td>
 <td>덮어쓴 함수 포인터로 엉뚱한 코드를 실행하는 것</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>표본 검사</td>
 <td><code>KFENCE</code></td>
 <td>앞 절 참고</td>
@@ -986,25 +986,25 @@ CONFIG_SLAB_FREELIST_HARDENED=y</code></pre></div>
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>막는 것</th>
 <th>못 막는 것</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>해제 후 사용, 이중 해제</td>
 <td>논리 오류. 잘못된 값을 "안전하게" 쓰는 코드</td>
 </tr>
-<tr>
+<tr class="even">
 <td>버퍼 경계를 넘는 접근</td>
 <td>교착. 락 순서는 여전히 lockdep이 봄</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>락 없이 공유 데이터에 접근하는 데이터 경쟁</td>
 <td><code>unsafe</code> 블록 안의 잘못, 틀린 <code>SAFETY</code> 주석</td>
 </tr>
-<tr>
+<tr class="even">
 <td>오류 반환값을 확인하지 않는 것</td>
 <td>C 쪽의 버그, 하드웨어가 주는 잘못된 값</td>
 </tr>

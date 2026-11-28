@@ -451,13 +451,13 @@
 <span id="cb4-10">        <span class="op">*</span>task_state_p <span class="op">=</span> TASK_RUNNING<span class="op">;</span></span>
 <span id="cb4-11">        clear_task_blocked_on<span class="op">(</span>p<span class="op">,</span> NULL<span class="op">);</span></span>
 <span id="cb4-12"></span>
-<span id="cb4-13">        <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb4-13">        <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb4-14">    <span class="op">}</span></span>
 <span id="cb4-15"></span>
 <span id="cb4-16">    p<span class="op">-&gt;</span>is_blocked <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
 <span id="cb4-17">    <span class="co">/* ... */</span></span>
 <span id="cb4-18">    block_task<span class="op">(</span>rq<span class="op">,</span> p<span class="op">,</span> task_state<span class="op">);</span></span>
-<span id="cb4-19">    <span class="cf">return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb4-19">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb4-20"><span class="op">}</span></span></code></pre></div></div>
 <p><code>__schedule()</code>은 현재 태스크의 <code>__state</code>가 0이 아니고 선점으로 들어온 것이 아닐 때 이 함수를 부릅니다. <code>block_task()</code>가 런큐에서 빼는 일을 합니다. 그 앞의 <code>signal_pending_state()</code>는 뒤의 <a href="#signals">시그널 절</a>에서 다시 봅니다.</p>
 <p>"선점으로 들어온 것이 아닐 때"라는 조건이 중요합니다. ①과 ③ 사이에서 태스크가 선점당하면 스케줄러는 상태가 무엇이든 태스크를 런큐에 그대로 둡니다. 그러지 않으면 조건을 확인하기도 전에 잠들어 버리기 때문입니다. <a href="ch06.html">6장</a>의 <code>SM_PREEMPT</code>가 이 구분입니다.</p>
@@ -717,7 +717,7 @@
 <col style="width: 16%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>잠의 종류</th>
 <th><code>ps</code></th>
 <th>보통 시그널</th>
@@ -727,7 +727,7 @@
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>TASK_INTERRUPTIBLE</code></td>
 <td>S</td>
 <td>깨운다</td>
@@ -735,7 +735,7 @@
 <td>아니오</td>
 <td>안 함</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>TASK_UNINTERRUPTIBLE</code></td>
 <td>D</td>
 <td>못 깨운다</td>
@@ -743,7 +743,7 @@
 <td>예</td>
 <td>한다</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>TASK_KILLABLE</code></td>
 <td>D</td>
 <td>못 깨운다</td>
@@ -751,7 +751,7 @@
 <td>예</td>
 <td>안 함</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>TASK_IDLE</code></td>
 <td>I</td>
 <td>못 깨운다</td>
@@ -778,7 +778,7 @@
 <span id="cb10-10"><span class="co">     */</span></span>
 <span id="cb10-11">    <span class="cf">if</span> <span class="op">(!(</span>state <span class="op">&amp;</span> TASK_UNINTERRUPTIBLE<span class="op">)</span> <span class="op">||</span></span>
 <span id="cb10-12">        <span class="op">(</span>state <span class="op">&amp;</span> <span class="op">(</span>TASK_WAKEKILL <span class="op">|</span> TASK_NOLOAD <span class="op">|</span> TASK_FROZEN<span class="op">)))</span></span>
-<span id="cb10-13">        <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb10-13">        <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb10-14">    <span class="co">/* ... */</span></span>
 <span id="cb10-15"><span class="op">}</span></span></code></pre></div></div>
 <p>수식 비트가 붙지 않은 순수한 D이고, 컨텍스트 스위치 횟수가 <code>hung_task_timeout_secs</code>(기본 120초) 동안 그대로이면 "task ... blocked for more than 120 seconds"라는 메시지와 함께 스택을 찍습니다. 이 메시지는 대개 디스크나 네트워크 저장소가 응답하지 않거나, 락을 쥔 태스크가 멈췄다는 신호입니다.</p>
@@ -899,7 +899,7 @@ $ cat /proc/sys/kernel/hung_task_timeout_secs
 <span id="cb13-15">        autoreap <span class="op">=</span> thread_group_empty<span class="op">(</span>tsk<span class="op">)</span> <span class="op">&amp;&amp;</span></span>
 <span id="cb13-16">               do_notify_parent<span class="op">(</span>tsk<span class="op">,</span> tsk<span class="op">-&gt;</span>exit_signal<span class="op">);</span></span>
 <span id="cb13-17">    <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
-<span id="cb13-18">        autoreap <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb13-18">        autoreap <span class="op">=</span> true<span class="op">;</span></span>
 <span id="cb13-19">        <span class="co">/* untraced sub-thread */</span></span>
 <span id="cb13-20">        do_notify_pidfd<span class="op">(</span>tsk<span class="op">);</span></span>
 <span id="cb13-21">    <span class="op">}</span></span>

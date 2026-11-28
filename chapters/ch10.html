@@ -421,29 +421,29 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>플로 핸들러</th>
 <th>순서</th>
 <th>v7.3의 x86에서 쓰는 곳</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>handle_edge_irq()</code></td>
 <td>ack → 핸들러 → (그사이 또 왔으면 반복)</td>
 <td>MSI, MSI-X, IO-APIC의 에지 핀</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>handle_level_irq()</code></td>
 <td>mask·ack → 핸들러 → unmask</td>
 <td>8259 PIC</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>handle_fasteoi_irq()</code></td>
 <td>핸들러 → eoi</td>
 <td>IO-APIC의 레벨 핀</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>handle_percpu_irq()</code></td>
 <td>ack → 핸들러 → eoi, 락 없음</td>
 <td>CPU마다 따로 오는 인터럽트</td>
@@ -539,29 +539,29 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>옛 비트</th>
 <th>v7.3</th>
 <th>뜻</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>IRQ_DISABLED</code></td>
 <td><code>IRQD_IRQ_DISABLED</code></td>
 <td><code>disable_irq()</code>로 꺼 둔 상태</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>IRQ_INPROGRESS</code></td>
 <td><code>IRQD_IRQ_INPROGRESS</code></td>
 <td>어느 CPU가 핸들러를 실행 중</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>IRQ_PENDING</code></td>
 <td><code>IRQS_PENDING</code></td>
 <td>처리하지 못한 요청이 남아 있음</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>IRQ_WAITING</code></td>
 <td><code>IRQS_WAITING</code></td>
 <td>아직 한 번도 오지 않음(자동 탐지용)</td>
@@ -651,7 +651,7 @@
 <span id="cb8-4"></span>
 <span id="cb8-5">    <span class="cf">if</span> <span class="op">(</span>likely<span class="op">(!</span>IS_ERR_OR_NULL<span class="op">(</span>desc<span class="op">)))</span> <span class="op">{</span></span>
 <span id="cb8-6">        handle_irq<span class="op">(</span>desc<span class="op">,</span> regs<span class="op">);</span></span>
-<span id="cb8-7">        <span class="cf">return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb8-7">        <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb8-8">    <span class="op">}</span></span>
 <span id="cb8-9">    <span class="co">/* ... */</span></span>
 <span id="cb8-10"><span class="op">}</span></span>
@@ -857,21 +857,21 @@
 <p>핸들러의 반환값은 셋입니다.</p>
 <div class="table-wrap"><table>
 <thead>
-<tr>
+<tr class="header">
 <th>값</th>
 <th>뜻</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>IRQ_NONE</code></td>
 <td>내 장치의 인터럽트가 아니었다</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>IRQ_HANDLED</code></td>
 <td>처리했다</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>IRQ_WAKE_THREAD</code></td>
 <td>급한 일만 했다. 나머지를 할 스레드를 깨워 달라</td>
 </tr>

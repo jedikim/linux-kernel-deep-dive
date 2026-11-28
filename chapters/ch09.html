@@ -207,24 +207,24 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>종류</th>
 <th>저장되는 RIP</th>
 <th>예</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>폴트(fault)</td>
 <td>예외를 일으킨 명령어. 원인을 고친 뒤 다시 실행합니다.</td>
 <td>페이지 폴트(#PF), 일반 보호 오류(#GP)</td>
 </tr>
-<tr>
+<tr class="even">
 <td>트랩(trap)</td>
 <td>다음 명령어</td>
 <td>브레이크포인트(#BP)</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>어보트(abort)</td>
 <td>믿을 수 없음. 이어 갈 수 없습니다.</td>
 <td>이중 폴트(#DF), 머신 체크(#MC)</td>
@@ -942,29 +942,29 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>GIC</th>
 <th>뜻</th>
 <th>x86에서 견줄 만한 것</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>SGI (0–15)</td>
 <td>소프트웨어가 다른 CPU에 보내는 인터럽트</td>
 <td>IPI</td>
 </tr>
-<tr>
+<tr class="even">
 <td>PPI (16–31)</td>
 <td>CPU마다 따로 있는 장치의 인터럽트(타이머 등)</td>
 <td>Local APIC의 LVT</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>SPI (32–1019)</td>
 <td>여러 CPU가 공유하는 장치의 선</td>
 <td>IO-APIC 핀</td>
 </tr>
-<tr>
+<tr class="even">
 <td>LPI (8192–)</td>
 <td>메시지로 오는 인터럽트</td>
 <td>MSI</td>

@@ -580,74 +580,74 @@ $ sudo dmesg | head -3
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>디렉터리</th>
 <th>내용</th>
 <th>이 책에서</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>kernel/</code></td>
 <td>태스크, 스케줄러(<code>sched/</code>), 락(<code>locking/</code>), 시간(<code>time/</code>), IRQ(<code>irq/</code>), RCU(<code>rcu/</code>), cgroup, BPF</td>
 <td>1–16장, 22장, 24장</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>mm/</code></td>
 <td>메모리 관리</td>
 <td>17–18장</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>fs/</code></td>
 <td>VFS와 파일시스템들</td>
 <td>20장</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>block/</code>, <code>io_uring/</code></td>
 <td>블록 계층, io_uring</td>
 <td>21장</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>net/</code></td>
 <td>네트워크 스택</td>
 <td>12장</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>arch/x86/</code></td>
 <td>x86의 진입 코드, 인터럽트, 페이지 테이블, KVM</td>
 <td>9장, 19장, 23장</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>include/linux/</code></td>
 <td>커널 내부 헤더. 구조체 정의는 대부분 여기 있습니다.</td>
 <td>전체</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>include/uapi/</code></td>
 <td>유저 공간에 공개하는 헤더. 한 번 내보내면 바꿀 수 없습니다.</td>
 <td>19장</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>init/</code></td>
 <td><code>start_kernel()</code></td>
 <td>이 장</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>lib/</code></td>
 <td>커널이 스스로 갖춘 라이브러리(문자열, 자료구조)</td>
 <td>25장</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>rust/</code></td>
 <td>Rust 지원과 추상화 계층</td>
 <td>27장</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>Documentation/</code></td>
 <td>문서. <a href="https://docs.kernel.org/" rel="noopener" target="_blank">docs.kernel.org</a>에 그대로 실립니다.</td>
 <td>전체</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>scripts/</code>, <code>tools/</code></td>
 <td>빌드·검사 스크립트, 유저 공간 도구와 테스트</td>
 <td>26–28장</td>
@@ -663,11 +663,11 @@ $ sudo dmesg | head -3
 <h2><span class="sec-n">0.5</span>버전<a aria-label="이 절의 링크" class="anchor" href="#version">#</a></h2>
 <p>소스 트리 맨 위의 <code>Makefile</code>은 버전으로 시작합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/Makefile#L1" rel="noopener" target="_blank">Makefile</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="Makefile" data-line="1" id="cb4"><pre class="sourceCode makefile"><code class="sourceCode makefile"><span id="cb4-1"><span class="co"># </span><span class="an">SPDX-License-Identifier:</span><span class="co"> GPL-2.0</span></span>
-<span id="cb4-2"><span class="dt">VERSION</span> <span class="ch">=</span><span class="st"> 7</span></span>
-<span id="cb4-3"><span class="dt">PATCHLEVEL</span> <span class="ch">=</span><span class="st"> 3</span></span>
-<span id="cb4-4"><span class="dt">SUBLEVEL</span> <span class="ch">=</span><span class="st"> 0</span></span>
-<span id="cb4-5"><span class="dt">EXTRAVERSION</span> <span class="ch">=</span></span>
-<span id="cb4-6"><span class="dt">NAME</span> <span class="ch">=</span><span class="st"> Baby Opossum Posse</span></span></code></pre></div></div>
+<span id="cb4-2"><span class="dt">VERSION </span><span class="ch">=</span><span class="st"> 7</span></span>
+<span id="cb4-3"><span class="dt">PATCHLEVEL </span><span class="ch">=</span><span class="st"> 3</span></span>
+<span id="cb4-4"><span class="dt">SUBLEVEL </span><span class="ch">=</span><span class="st"> 0</span></span>
+<span id="cb4-5"><span class="dt">EXTRAVERSION </span><span class="ch">=</span></span>
+<span id="cb4-6"><span class="dt">NAME </span><span class="ch">=</span><span class="st"> Baby Opossum Posse</span></span></code></pre></div></div>
 <figure class="fig" id="fig-version-anatomy"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 300" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>버전 문자열 7.3.2-arch1-1의 구성과, 메인라인 7.3에서 안정 버전 7.3.1, 7.3.2가 갈라져 나오는 모습</title>
 
@@ -751,54 +751,54 @@ $ sudo dmesg | head -3
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th></th>
 <th>유저 공간 프로그램</th>
 <th>커널</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>표준 라이브러리</td>
 <td>libc</td>
 <td>없음. <code>printk</code>, <code>kmalloc</code>, 문자열 함수를 <code>lib/</code>에 직접 갖춤</td>
 </tr>
-<tr>
+<tr class="even">
 <td>언어 표준</td>
 <td>보통 표준 C</td>
 <td>GNU C(<code>-std=gnu11</code>)와 컴파일러 확장</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>스택</td>
 <td>수 MB, 자라남</td>
 <td>x86-64에서 16KB, 고정</td>
 </tr>
-<tr>
+<tr class="even">
 <td>잘못된 포인터</td>
 <td>그 프로세스만 죽음(SIGSEGV)</td>
 <td>시스템 전체가 멈출 수 있음(oops, panic)</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>메모리 할당 실패</td>
 <td>드묾</td>
 <td>언제든 실패할 수 있고 반드시 확인</td>
 </tr>
-<tr>
+<tr class="even">
 <td>부동소수점</td>
 <td>자유롭게 사용</td>
 <td>원칙적으로 쓰지 않음</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>동시성</td>
 <td>스레드를 만들 때만</td>
 <td>언제나. 모든 CPU가 같은 코드와 데이터를 실행</td>
 </tr>
-<tr>
+<tr class="even">
 <td>실행 중 끊김</td>
 <td>신경 쓰지 않아도 됨</td>
 <td>인터럽트와 선점을 직접 고려</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>잠들기</td>
 <td>언제든</td>
 <td>컨텍스트에 따라 금지</td>
@@ -866,25 +866,25 @@ include/linux/sched.h:...:struct task_struct {</code></pre></div>
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>도구</th>
 <th>볼 수 있는 것</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>/proc</code>, <code>/sys</code></td>
 <td>태스크, 메모리, 인터럽트, 스케줄러의 현재 상태와 통계</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>ftrace</code> (<code>/sys/kernel/tracing</code>)</td>
 <td>어떤 커널 함수가 어떤 순서로 불렸는가</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>bpftrace</code></td>
 <td>특정 지점에 조건과 집계를 붙여 관찰 (<a href="ch24.html">24장</a>)</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>perf</code></td>
 <td>CPU 시간이 어디에 쓰였는가, 이벤트 횟수</td>
 </tr>

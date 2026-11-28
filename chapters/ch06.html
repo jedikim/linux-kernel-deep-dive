@@ -368,7 +368,7 @@
 <col style="width: 25%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>칸</th>
 <th>비트</th>
 <th>올리는 코드</th>
@@ -376,31 +376,31 @@
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>선점 카운트</td>
 <td>0–7</td>
 <td><code>preempt_disable()</code>, <code>spin_lock()</code></td>
 <td>선점을 끈 횟수. 중첩될 수 있어 카운터입니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td>softirq 카운트</td>
 <td>8–15</td>
 <td><code>local_bh_disable()</code>, softirq 진입</td>
 <td>softirq를 실행 중이거나 막아 둔 상태 (<a href="ch11.html">11장</a>)</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>hardirq 비활성 카운트</td>
 <td>16–23</td>
 <td><code>local_interrupt_disable()</code></td>
 <td>인터럽트를 끈 횟수. 중첩을 세기 위한 칸입니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td>hardirq 카운트</td>
 <td>24–27</td>
 <td><code>irq_enter()</code></td>
 <td>하드웨어 인터럽트 핸들러 안 (<a href="ch10.html">10장</a>)</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>NMI</td>
 <td>28–</td>
 <td><code>nmi_enter()</code></td>
@@ -733,7 +733,7 @@
 <col style="width: 25%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>모델</th>
 <th>Kconfig</th>
 <th>커널 코드가 끊기는 자리</th>
@@ -741,31 +741,31 @@
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>NONE</td>
 <td><code>PREEMPT_NONE</code></td>
 <td>스스로 잠들 때, <code>cond_resched()</code></td>
 <td>처리량이 중요한 서버</td>
 </tr>
-<tr>
+<tr class="even">
 <td>VOLUNTARY</td>
 <td><code>PREEMPT_VOLUNTARY</code></td>
 <td>위에 더해 <code>might_sleep()</code> 자리</td>
 <td>데스크톱</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>FULL</td>
 <td><code>PREEMPT</code></td>
 <td><code>preempt_count</code>가 0인 모든 자리</td>
 <td>지연 시간이 중요한 데스크톱·임베디드</td>
 </tr>
-<tr>
+<tr class="even">
 <td>LAZY</td>
 <td><code>PREEMPT_LAZY</code></td>
 <td>FULL과 같지만 일반 태스크는 틱 하나만큼 미룸</td>
 <td>FULL의 응답성과 NONE의 처리량 사이</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>RT</td>
 <td><code>PREEMPT_RT</code></td>
 <td>스핀락을 쥔 구간까지 포함</td>
@@ -783,7 +783,7 @@
 <span id="cb10-4"> <span class="op">*</span>   preempt_schedule           <span class="op">&lt;-</span> NOP</span>
 <span id="cb10-5"> <span class="op">*</span>   preempt_schedule_notrace   <span class="op">&lt;-</span> NOP</span>
 <span id="cb10-6"> <span class="op">*</span>   irqentry_exit_cond_resched <span class="op">&lt;-</span> NOP</span>
-<span id="cb10-7"> <span class="op">*</span>   dynamic_preempt_lazy       <span class="op">&lt;-</span> <span class="kw">false</span></span>
+<span id="cb10-7"> <span class="op">*</span>   dynamic_preempt_lazy       <span class="op">&lt;-</span> false</span>
 <span id="cb10-8"> <span class="op">*</span></span>
 <span id="cb10-9"> <span class="op">*</span> VOLUNTARY<span class="op">:</span></span>
 <span id="cb10-10"> <span class="op">*</span>   cond_resched               <span class="op">&lt;-</span> __cond_resched</span>
@@ -791,7 +791,7 @@
 <span id="cb10-12"> <span class="op">*</span>   preempt_schedule           <span class="op">&lt;-</span> NOP</span>
 <span id="cb10-13"> <span class="op">*</span>   preempt_schedule_notrace   <span class="op">&lt;-</span> NOP</span>
 <span id="cb10-14"> <span class="op">*</span>   irqentry_exit_cond_resched <span class="op">&lt;-</span> NOP</span>
-<span id="cb10-15"> <span class="op">*</span>   dynamic_preempt_lazy       <span class="op">&lt;-</span> <span class="kw">false</span></span>
+<span id="cb10-15"> <span class="op">*</span>   dynamic_preempt_lazy       <span class="op">&lt;-</span> false</span>
 <span id="cb10-16"> <span class="op">*</span></span>
 <span id="cb10-17"> <span class="op">*</span> FULL<span class="op">:</span></span>
 <span id="cb10-18"> <span class="op">*</span>   cond_resched               <span class="op">&lt;-</span> RET0</span>
@@ -799,7 +799,7 @@
 <span id="cb10-20"> <span class="op">*</span>   preempt_schedule           <span class="op">&lt;-</span> preempt_schedule</span>
 <span id="cb10-21"> <span class="op">*</span>   preempt_schedule_notrace   <span class="op">&lt;-</span> preempt_schedule_notrace</span>
 <span id="cb10-22"> <span class="op">*</span>   irqentry_exit_cond_resched <span class="op">&lt;-</span> irqentry_exit_cond_resched</span>
-<span id="cb10-23"> <span class="op">*</span>   dynamic_preempt_lazy       <span class="op">&lt;-</span> <span class="kw">false</span></span>
+<span id="cb10-23"> <span class="op">*</span>   dynamic_preempt_lazy       <span class="op">&lt;-</span> false</span>
 <span id="cb10-24"> <span class="op">*</span></span>
 <span id="cb10-25"> <span class="op">*</span> LAZY<span class="op">:</span></span>
 <span id="cb10-26"> <span class="op">*</span>   cond_resched               <span class="op">&lt;-</span> RET0</span>
@@ -807,7 +807,7 @@
 <span id="cb10-28"> <span class="op">*</span>   preempt_schedule           <span class="op">&lt;-</span> preempt_schedule</span>
 <span id="cb10-29"> <span class="op">*</span>   preempt_schedule_notrace   <span class="op">&lt;-</span> preempt_schedule_notrace</span>
 <span id="cb10-30"> <span class="op">*</span>   irqentry_exit_cond_resched <span class="op">&lt;-</span> irqentry_exit_cond_resched</span>
-<span id="cb10-31"> <span class="op">*</span>   dynamic_preempt_lazy       <span class="op">&lt;-</span> <span class="kw">true</span></span></code></pre></div></div>
+<span id="cb10-31"> <span class="op">*</span>   dynamic_preempt_lazy       <span class="op">&lt;-</span> true</span></code></pre></div></div>
 <p>이 표가 선점 모델의 정의입니다. 모델의 차이는 함수 다섯 개와 스위치 하나를 켜고 끄는 것이 전부입니다. NONE에서 <code>preempt_schedule</code>이 <code>NOP</code>라는 것은 <code>preempt_enable()</code>이 스케줄러를 부르지 않는다는 뜻이고, FULL에서 <code>cond_resched</code>가 <code>RET0</code>이라는 것은 어차피 어디서든 끊을 수 있으니 자발적 확인이 필요 없다는 뜻입니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
 <p>모델을 실행 중에 고르게 하려면 가장 단순한 방법은 전역 변수를 읽어 <code>if</code>로 가르는 것입니다. 그런데 이 분기는 <code>preempt_enable()</code>과 인터럽트 복귀 경로에 놓입니다. 초당 수백만 번 도는 자리입니다. 그래서 커널은 <strong>스태틱 콜</strong>(static call)을 씁니다. 함수 호출 명령어의 목적지 주소를 부팅 때 직접 고쳐 써서, 실행 중에는 분기도 간접 호출도 없이 보통의 직접 호출과 같은 비용만 듭니다. 설정 가능성과 성능을 맞바꾸지 않고, 코드를 고쳐 쓰는 복잡함으로 둘 다 얻은 사례입니다. 스태틱 콜을 지원하지 않는 아키텍처는 같은 일을 스태틱 키로 합니다. 이 기법은 <a href="ch25.html">25장</a>에서 다시 봅니다.</p>
@@ -955,29 +955,29 @@ config PREEMPT_VOLUNTARY
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>대상</th>
 <th>일반 커널</th>
 <th>PREEMPT_RT</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>spinlock_t</code></td>
 <td>돌면서 기다림, 선점 끔</td>
 <td>잠들 수 있는 락(<code>rt_mutex</code> 기반), 선점 유지</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>raw_spinlock_t</code></td>
 <td>돌면서 기다림, 선점 끔</td>
 <td>그대로. 정말 끊기면 안 되는 곳에만 씁니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>인터럽트 핸들러</td>
 <td>인터럽트 컨텍스트에서 실행</td>
 <td>커널 스레드에서 실행 (<a href="ch11.html">11장</a>)</td>
 </tr>
-<tr>
+<tr class="even">
 <td>softirq</td>
 <td>인터럽트 복귀 길에 실행</td>
 <td>선점 가능한 태스크 컨텍스트에서 실행</td>
@@ -1011,7 +1011,7 @@ config PREEMPT_VOLUNTARY
 <col style="width: 16%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th></th>
 <th>NONE</th>
 <th>VOLUNTARY</th>
@@ -1021,7 +1021,7 @@ config PREEMPT_VOLUNTARY
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>커널 선점</td>
 <td>없음</td>
 <td>없음</td>
@@ -1029,7 +1029,7 @@ config PREEMPT_VOLUNTARY
 <td>있음</td>
 <td>있음</td>
 </tr>
-<tr>
+<tr class="even">
 <td>일반 태스크가 기다리는 최대 시간</td>
 <td>양보 지점까지</td>
 <td>양보 지점까지</td>
@@ -1037,7 +1037,7 @@ config PREEMPT_VOLUNTARY
 <td>선점 불가 구간</td>
 <td>선점 불가 구간</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>선점 불가 구간</td>
 <td>커널 코드 전체</td>
 <td>커널 코드 전체</td>
@@ -1045,7 +1045,7 @@ config PREEMPT_VOLUNTARY
 <td>락·IRQ 구간</td>
 <td>raw 락·저수준 코드만</td>
 </tr>
-<tr>
+<tr class="even">
 <td>컨텍스트 스위치</td>
 <td>적음</td>
 <td>적음</td>

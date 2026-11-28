@@ -266,24 +266,24 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>파일 디스크립터</th>
 <th>얻는 방법</th>
 <th>대표 ioctl</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>시스템 fd</td>
 <td><code>open("/dev/kvm")</code></td>
 <td><code>KVM_CREATE_VM</code>, <code>KVM_GET_VCPU_MMAP_SIZE</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td>VM fd</td>
 <td><code>ioctl(kvm, KVM_CREATE_VM)</code></td>
 <td><code>KVM_SET_USER_MEMORY_REGION</code>, <code>KVM_CREATE_VCPU</code>, <code>KVM_IRQFD</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>vCPU fd</td>
 <td><code>ioctl(vm, KVM_CREATE_VCPU)</code></td>
 <td><code>KVM_RUN</code>, <code>KVM_SET_REGS</code>, <code>KVM_SET_SREGS</code></td>
@@ -955,7 +955,7 @@ Y
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/virt/kvm/kvm_main.c#L3676" rel="noopener" target="_blank">virt/kvm/kvm_main.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="virt/kvm/kvm_main.c" data-line="3676" id="cb13"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb13-1"><span class="dt">bool</span> kvm_vcpu_block<span class="op">(</span><span class="kw">struct</span> kvm_vcpu <span class="op">*</span>vcpu<span class="op">)</span></span>
 <span id="cb13-2"><span class="op">{</span></span>
 <span id="cb13-3">    <span class="kw">struct</span> rcuwait <span class="op">*</span>wait <span class="op">=</span> kvm_arch_vcpu_get_wait<span class="op">(</span>vcpu<span class="op">);</span></span>
-<span id="cb13-4">    <span class="dt">bool</span> waited <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb13-4">    <span class="dt">bool</span> waited <span class="op">=</span> false<span class="op">;</span></span>
 <span id="cb13-5">    <span class="co">/* ... */</span></span>
 <span id="cb13-6">    <span class="cf">for</span> <span class="op">(;;)</span> <span class="op">{</span></span>
 <span id="cb13-7">        set_current_state<span class="op">(</span>TASK_INTERRUPTIBLE<span class="op">);</span></span>
@@ -963,7 +963,7 @@ Y
 <span id="cb13-9">        <span class="cf">if</span> <span class="op">(</span>kvm_vcpu_check_block<span class="op">(</span>vcpu<span class="op">)</span> <span class="op">&lt;</span> <span class="dv">0</span><span class="op">)</span></span>
 <span id="cb13-10">            <span class="cf">break</span><span class="op">;</span></span>
 <span id="cb13-11"></span>
-<span id="cb13-12">        waited <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb13-12">        waited <span class="op">=</span> true<span class="op">;</span></span>
 <span id="cb13-13">        schedule<span class="op">();</span></span>
 <span id="cb13-14">    <span class="op">}</span></span>
 <span id="cb13-15">    <span class="co">/* ... */</span></span>

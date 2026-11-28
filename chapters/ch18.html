@@ -262,34 +262,34 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>존</th>
 <th>x86-64에서의 범위</th>
 <th>용도</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>ZONE_DMA</code></td>
 <td>16MB 아래</td>
 <td>24비트 주소만 다루는 옛 장치</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>ZONE_DMA32</code></td>
 <td>4GB 아래</td>
 <td>32비트 주소만 다루는 장치</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>ZONE_NORMAL</code></td>
 <td>그 위 전부</td>
 <td>일반 용도</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>ZONE_MOVABLE</code></td>
 <td>설정에 따라</td>
 <td>옮길 수 있는 페이지만. 메모리 핫플러그용</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>ZONE_DEVICE</code></td>
 <td>장치 메모리</td>
 <td>영구 메모리, GPU 메모리처럼 <code>struct page</code>만 필요한 영역</td>
@@ -526,29 +526,29 @@ Node 0, zone   Normal
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>플래그</th>
 <th>잠드는가</th>
 <th>쓰는 곳</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>GFP_KERNEL</code></td>
 <td>예</td>
 <td>태스크 컨텍스트의 일반 할당. 직접 회수, I/O, 파일시스템 호출을 모두 허용</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>GFP_ATOMIC</code></td>
 <td>아니오</td>
 <td>인터럽트 핸들러, 스핀락 구간. <code>__GFP_HIGH</code>로 <code>min</code> 아래 예비분 일부를 씁니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>GFP_NOWAIT</code></td>
 <td>아니오</td>
 <td>실패해도 되는 기회주의적 할당. 예비분은 쓰지 않습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>GFP_NOIO</code>, <code>GFP_NOFS</code></td>
 <td>예</td>
 <td>회수는 하되 I/O나 파일시스템으로 다시 들어가지 않게. 블록 계층과 파일시스템 내부용</td>
@@ -853,25 +853,25 @@ Node 0, zone   Normal
 <p>비우는 값은 페이지마다 다릅니다.</p>
 <div class="table-wrap"><table>
 <thead>
-<tr>
+<tr class="header">
 <th>페이지</th>
 <th>비우려면</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>깨끗한 파일 페이지</td>
 <td>그냥 버립니다. 필요하면 파일에서 다시 읽습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td>더러운 파일 페이지</td>
 <td>먼저 디스크에 써야 합니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>익명 페이지</td>
 <td>스왑에 써야 합니다. 스왑이 없으면 못 거둡니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>mlock()</code>된 페이지 등</td>
 <td>거둘 수 없습니다.</td>
 </tr>

@@ -425,24 +425,24 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>한도</th>
 <th>v7.3 기본값</th>
 <th>넘으면</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>poll()</code> 한 번의 <code>budget</code></td>
 <td>64 (<code>NAPI_POLL_WEIGHT</code>)</td>
 <td><code>budget</code>을 그대로 돌려주고 폴링 모드에 남는다</td>
 </tr>
-<tr>
+<tr class="even">
 <td>softirq 한 번의 패킷 수</td>
 <td>300 (<code>netdev_budget</code>)</td>
 <td><code>time_squeeze</code>를 올리고 softirq를 다시 예약한다</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>softirq 한 번의 시간</td>
 <td>2틱 (<code>netdev_budget_usecs</code>)</td>
 <td>위와 같다</td>

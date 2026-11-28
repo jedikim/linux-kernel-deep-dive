@@ -215,29 +215,29 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>객체</th>
 <th>나타내는 것</th>
 <th>ops 테이블</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>super_block</code></td>
 <td>마운트된 파일시스템 하나</td>
 <td><code>super_operations</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>inode</code></td>
 <td>파일 하나. 종류, 권한, 크기를 담고 이름은 없습니다.</td>
 <td><code>inode_operations</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>dentry</code></td>
 <td>이름 하나. 부모 디렉터리와 이름을 inode에 잇습니다.</td>
 <td><code>dentry_operations</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>file</code></td>
 <td>열린 파일 하나. 읽기·쓰기 위치와 플래그를 담습니다.</td>
 <td><code>file_operations</code></td>
@@ -894,24 +894,24 @@ $ cat /proc/sys/fs/file-nr
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>계기</th>
 <th>코드</th>
 <th>조건 (기본값)</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>명시적 요청</td>
 <td><code>get_next_work_item()</code></td>
 <td><code>sync()</code>, 메모리 회수 등이 넣은 작업</td>
 </tr>
-<tr>
+<tr class="even">
 <td>오래된 데이터</td>
 <td><code>wb_check_old_data_flush()</code></td>
 <td>5초마다 깨어나, 더티가 된 지 30초 넘은 inode를 씁니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>더티가 너무 많음</td>
 <td><code>wb_check_background_flush()</code></td>
 <td>더티 페이지가 쓸 수 있는 메모리의 10%를 넘으면 그 아래로 내려갈 때까지 씁니다.</td>
@@ -1096,29 +1096,29 @@ Writeback:         40960 kB</code></pre></div>
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>시스템 콜</th>
 <th>하는 일</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>fsopen("ext4", …)</code></td>
 <td>파일시스템 종류를 골라 <code>fs_context</code>를 만들고 fd로 돌려줍니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>fsconfig(fd, FSCONFIG_SET_STRING, …)</code></td>
 <td>옵션을 하나씩 넣습니다. 오류 메시지는 그 fd에서 <code>read()</code>로 읽습니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>fsconfig(fd, FSCONFIG_CMD_CREATE, …)</code></td>
 <td>슈퍼블록을 만듭니다(<code>get_tree()</code>).</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>fsmount(fd, …)</code></td>
 <td>아직 어디에도 붙지 않은 마운트를 만들어 fd로 돌려줍니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>move_mount(mfd, "", AT_FDCWD, "/mnt", …)</code></td>
 <td>그 마운트를 트리에 붙입니다.</td>
 </tr>
@@ -1171,39 +1171,39 @@ $ head -2 /proc/self/mountinfo
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>파일시스템</th>
 <th>마운트 위치</th>
 <th>내용</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>procfs</td>
 <td><code>/proc</code></td>
 <td>프로세스별 정보, 커널 통계, sysctl(<code>/proc/sys/</code>)</td>
 </tr>
-<tr>
+<tr class="even">
 <td>sysfs</td>
 <td><code>/sys</code></td>
 <td>장치 모델. 커널 객체 하나가 디렉터리, 속성 하나가 파일입니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>tmpfs</td>
 <td><code>/dev/shm</code>, <code>/run</code></td>
 <td>페이지 캐시에만 있는 파일. 메모리가 모자라면 스왑으로 갑니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td>debugfs, tracefs</td>
 <td><code>/sys/kernel/debug</code>, <code>/sys/kernel/tracing</code></td>
 <td>디버깅 정보, ftrace 제어</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>cgroup2, bpffs</td>
 <td><code>/sys/fs/cgroup</code>, <code>/sys/fs/bpf</code></td>
 <td>cgroup 트리(<a href="ch22.html">22장</a>), BPF 객체(<a href="ch24.html">24장</a>)</td>
 </tr>
-<tr>
+<tr class="even">
 <td>pidfs, nsfs</td>
 <td>(마운트되지 않음)</td>
 <td>pidfd와 네임스페이스 fd 뒤의 inode</td>

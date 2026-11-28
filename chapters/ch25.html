@@ -228,7 +228,7 @@
 <p><strong>문제.</strong> 공통 부분을 여러 타입이 나눠 가져야 합니다. C에는 상속이 없습니다.</p>
 <p><strong>커널의 답.</strong> 공통 구조체를 구체적인 구조체 <strong>안에 멤버로 넣습니다.</strong> 공통 코드는 안쪽 구조체의 포인터만 다루고, 구체적인 코드는 그 포인터에서 바깥 구조체를 되찾습니다. 되찾는 매크로가 <code>container_of()</code>입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/container_of.h#L19" rel="noopener" target="_blank">include/linux/container_of.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/container_of.h" data-line="19" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><span class="pp">#define container_of</span><span class="op">(</span><span class="pp">ptr</span><span class="op">,</span><span class="pp"> type</span><span class="op">,</span><span class="pp"> member</span><span class="op">)</span><span class="pp"> </span><span class="op">({</span><span class="pp">              </span><span class="op">\</span></span>
-<span id="cb4-2"><span class="pp">    </span><span class="kw">static_assert</span><span class="op">(</span><span class="pp">__same_type</span><span class="op">(*(</span><span class="pp">ptr</span><span class="op">),</span><span class="pp"> typeof_member</span><span class="op">(</span><span class="pp">type</span><span class="op">,</span><span class="pp"> member</span><span class="op">))</span><span class="pp"> </span><span class="op">||</span><span class="pp"> </span><span class="op">\</span></span>
+<span id="cb4-2"><span class="pp">    static_assert</span><span class="op">(</span><span class="pp">__same_type</span><span class="op">(*(</span><span class="pp">ptr</span><span class="op">),</span><span class="pp"> typeof_member</span><span class="op">(</span><span class="pp">type</span><span class="op">,</span><span class="pp"> member</span><span class="op">))</span><span class="pp"> </span><span class="op">||</span><span class="pp"> </span><span class="op">\</span></span>
 <span id="cb4-3"><span class="pp">              __same_type</span><span class="op">(*(</span><span class="pp">ptr</span><span class="op">),</span><span class="pp"> </span><span class="dt">void</span><span class="op">),</span><span class="pp">            </span><span class="op">\</span></span>
 <span id="cb4-4"><span class="pp">              </span><span class="st">"pointer type mismatch in container_of()"</span><span class="op">);</span><span class="pp">   </span><span class="op">\</span></span>
 <span id="cb4-5"><span class="pp">    </span><span class="op">(</span><span class="pp">type </span><span class="op">*)((</span><span class="dt">void</span><span class="pp"> </span><span class="op">*)(</span><span class="pp">ptr</span><span class="op">)</span><span class="pp"> </span><span class="op">-</span><span class="pp"> offsetof</span><span class="op">(</span><span class="pp">type</span><span class="op">,</span><span class="pp"> member</span><span class="op">));</span><span class="pp"> </span><span class="op">})</span></span></code></pre></div></div>
@@ -578,8 +578,8 @@
 <span id="cb10-3"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">void</span> sched_ext_dead<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">)</span> <span class="op">{}</span></span>
 <span id="cb10-4"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">void</span> print_scx_info<span class="op">(</span><span class="dt">const</span> <span class="dt">char</span> <span class="op">*</span>log_lvl<span class="op">,</span> <span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">)</span> <span class="op">{}</span></span>
 <span id="cb10-5"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">void</span> scx_softlockup<span class="op">(</span>u32 dur_s<span class="op">)</span> <span class="op">{}</span></span>
-<span id="cb10-6"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">bool</span> scx_hardlockup<span class="op">(</span><span class="dt">int</span> cpu<span class="op">)</span> <span class="op">{</span> <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span> <span class="op">}</span></span>
-<span id="cb10-7"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">bool</span> scx_rcu_cpu_stall<span class="op">(</span><span class="dt">const</span> <span class="kw">struct</span> cpumask <span class="op">*</span>stalled_mask<span class="op">)</span> <span class="op">{</span> <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span> <span class="op">}</span></span>
+<span id="cb10-6"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">bool</span> scx_hardlockup<span class="op">(</span><span class="dt">int</span> cpu<span class="op">)</span> <span class="op">{</span> <span class="cf">return</span> false<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb10-7"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">bool</span> scx_rcu_cpu_stall<span class="op">(</span><span class="dt">const</span> <span class="kw">struct</span> cpumask <span class="op">*</span>stalled_mask<span class="op">)</span> <span class="op">{</span> <span class="cf">return</span> false<span class="op">;</span> <span class="op">}</span></span>
 <span id="cb10-8"></span>
 <span id="cb10-9"><span class="pp">#endif  </span><span class="co">/* CONFIG_SCHED_CLASS_EXT */</span></span></code></pre></div></div>
 <p>호출하는 <code>.c</code> 파일은 sched_ext가 켜졌는지 묻지 않고 <code>sched_ext_dead(p)</code>를 부릅니다. 꺼져 있으면 빈 함수가 인라인되어 사라집니다.</p>
@@ -640,9 +640,9 @@
 <span id="cb11-3">    asm <span class="cf">goto</span><span class="op">(</span>ARCH_STATIC_BRANCH_ASM<span class="op">(</span><span class="st">"</span><span class="sc">%c</span><span class="st">0 + </span><span class="sc">%c</span><span class="st">1"</span><span class="op">,</span> <span class="st">"%l[l_yes]"</span><span class="op">)</span></span>
 <span id="cb11-4">        <span class="op">:</span> <span class="op">:</span>  <span class="st">"i"</span> <span class="op">(</span>key<span class="op">),</span> <span class="st">"i"</span> <span class="op">(</span>branch<span class="op">)</span> <span class="op">:</span> <span class="op">:</span> l_yes<span class="op">);</span></span>
 <span id="cb11-5"></span>
-<span id="cb11-6">    <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb11-6">    <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb11-7">l_yes<span class="op">:</span></span>
-<span id="cb11-8">    <span class="cf">return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb11-8">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb11-9"><span class="op">}</span></span></code></pre></div></div>
 <p><code>ARCH_STATIC_BRANCH_ASM</code>은 그 자리에 5바이트 NOP을 놓고, <code>__jump_table</code> 섹션에 "이 주소, 건너뛸 목적지, 이 키"라는 항목을 남깁니다. 평소에는 NOP을 지나 <code>return false</code>로 갑니다. 누군가 <code>static_branch_enable(&amp;key)</code>를 부르면 커널이 표를 뒤져 그 키를 쓰는 모든 자리의 NOP을 <code>jmp l_yes</code>로 <strong>고쳐 씁니다.</strong></p>
 <figure class="fig" id="fig-static-key-patch"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 348" xmlns="http://www.w3.org/2000/svg" role="img">
@@ -773,34 +773,34 @@ struct kref {
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>표시</th>
 <th>뜻</th>
 <th>검사하는 도구</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>__user</code>, <code>__iomem</code>, <code>__rcu</code></td>
 <td>직접 역참조하면 안 되는 종류의 포인터</td>
 <td>sparse</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>__must_check</code></td>
 <td>반환값을 무시하면 안 된다</td>
 <td>컴파일러 경고</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>__acquires(l)</code>, <code>__releases(l)</code>, <code>__must_hold(l)</code></td>
 <td>함수가 락을 잡는다, 푼다, 쥔 채 불려야 한다</td>
 <td>sparse, Clang</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>__guarded_by(l)</code></td>
 <td>이 멤버는 그 락을 쥐고 접근한다</td>
 <td>Clang</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>__counted_by(n)</code></td>
 <td>이 가변 길이 배열의 원소 수는 멤버 <code>n</code>에 있다</td>
 <td>컴파일러의 경계 검사</td>
@@ -849,29 +849,29 @@ struct kref {
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>C의 관례</th>
 <th>Rust에서</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>ops 테이블</td>
 <td>트레이트. 위의 <code>kernel::Module</code>, <code>#[vtable]</code>이 붙은 <code>MiscDevice</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td>음수 errno, <code>ERR_PTR</code></td>
 <td><code>Result</code>. <code>?</code>가 오류면 바로 반환합니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>goto</code> 사다리, <code>__free()</code></td>
 <td><code>Drop</code>. 범위를 벗어나면 소멸자가 불립니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>guard(mutex)</code></td>
 <td>락을 잡으면 나오는 <code>Guard</code>. 버려질 때 풉니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>kref</code>, <code>get</code>/<code>put</code></td>
 <td><code>Arc</code>. 안에 <code>refcount_t</code>가 들어 있습니다.</td>
 </tr>

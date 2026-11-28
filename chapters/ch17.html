@@ -232,44 +232,44 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>시작 주소</th>
 <th>크기</th>
 <th>용도</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>0000000000000000</code></td>
 <td>약 128TB</td>
 <td>유저 공간. <code>mm</code>마다 다릅니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>ffff888000000000</code></td>
 <td>64TB</td>
 <td><strong>직접 매핑</strong>(direct mapping). 모든 물리 메모리를 차례대로 붙여 놓은 영역</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>ffffc90000000000</code></td>
 <td>32TB</td>
 <td><code>vmalloc</code>·<code>ioremap</code> 영역</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>ffffea0000000000</code></td>
 <td>1TB</td>
 <td>vmemmap. <code>struct page</code> 배열이 놓이는 자리 (<a href="ch18.html">18장</a>)</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>fffffe0000000000</code></td>
 <td>0.5TB</td>
 <td><code>cpu_entry_area</code>. 진입 코드가 쓰는 CPU별 영역</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>ffffffff80000000</code></td>
 <td>512MB</td>
 <td>커널 텍스트</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>ffffffffa0000000</code></td>
 <td>1520MB</td>
 <td>모듈</td>
@@ -857,7 +857,7 @@
 <span id="cb7-22">        error <span class="op">=</span> __mmap_new_vma<span class="op">(&amp;</span>map<span class="op">,</span> <span class="op">&amp;</span>vma<span class="op">,</span> <span class="op">&amp;</span>desc<span class="op">.</span>action<span class="op">);</span></span>
 <span id="cb7-23">        <span class="cf">if</span> <span class="op">(</span>error<span class="op">)</span></span>
 <span id="cb7-24">            <span class="cf">goto</span> unacct_error<span class="op">;</span></span>
-<span id="cb7-25">        allocated_new <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb7-25">        allocated_new <span class="op">=</span> true<span class="op">;</span></span>
 <span id="cb7-26">    <span class="op">}</span></span>
 <span id="cb7-27">    <span class="co">/* ... */</span></span>
 <span id="cb7-28">    __mmap_complete<span class="op">(&amp;</span>map<span class="op">,</span> vma<span class="op">);</span></span>
@@ -875,19 +875,19 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th></th>
 <th>private (<code>MAP_PRIVATE</code>)</th>
 <th>shared (<code>MAP_SHARED</code>)</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>파일</td>
 <td>읽을 때는 페이지 캐시를 공유, 쓰면 사본을 만듦. 실행 파일의 데이터 영역</td>
 <td>쓰면 파일에 반영됨. 프로세스 사이의 공유</td>
 </tr>
-<tr>
+<tr class="even">
 <td>익명</td>
 <td>0으로 채워진 사적인 메모리. 힙, 스택</td>
 <td><code>fork()</code>한 자식과 공유하는 메모리</td>
@@ -1035,29 +1035,29 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>PTE의 상태</th>
 <th>가는 곳</th>
 <th>하는 일</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>비어 있음, 익명 VMA</td>
 <td><code>do_anonymous_page()</code></td>
 <td>0으로 채운 새 페이지를 붙입니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td>비어 있음, 파일 VMA</td>
 <td><code>do_fault()</code></td>
 <td><code>vm_ops-&gt;fault</code>를 불러 페이지 캐시의 페이지를 붙입니다. 읽기·private 쓰기·shared 쓰기로 다시 갈립니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>비어 있지 않으나 <code>PRESENT</code> 아님</td>
 <td><code>do_swap_page()</code></td>
 <td>스왑에서 읽어 옵니다. 이주 중이라는 표시나 가드 영역 표시 같은 특수 항목도 여기서 처리합니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td>있지만 쓰기 금지, 쓰기 접근</td>
 <td><code>do_wp_page()</code></td>
 <td>쓰기 시 복사를 합니다.</td>
@@ -1197,37 +1197,37 @@
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>인터페이스</th>
 <th>하는 일</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>madvise()</code></td>
 <td>범위에 대한 힌트와 요청. <code>MADV_DONTNEED</code>(지금 돌려줌), <code>MADV_FREE</code>(모자라면 가져가도 됨) 등</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>process_madvise()</code></td>
 <td>다른 프로세스의 주소 공간에 <code>madvise()</code>를 겁니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>MADV_GUARD_INSTALL</code></td>
 <td><strong>가드 영역</strong>. VMA를 쪼개지 않고 페이지 테이블에 표시만 남겨, 그 페이지에 접근하면 <code>SIGSEGV</code>가 나게 합니다. 스레드 스택 끝이나 할당자의 버퍼 사이에 가드 페이지를 두어도 VMA 수가 늘지 않습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>mseal()</code></td>
 <td>범위를 <strong>봉인</strong>합니다. 봉인된 VMA는 <code>munmap()</code>, <code>mremap()</code>, <code>mprotect()</code>로 바꿀 수 없습니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>userfaultfd()</code></td>
 <td>폴트 처리를 유저 공간에 맡깁니다. 가상 머신의 실시간 이주에 씁니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>memfd_secret()</code></td>
 <td>커널의 직접 매핑에서도 빠지는 메모리를 만듭니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>map_shadow_stack()</code></td>
 <td>복귀 주소만 담는 섀도 스택용 매핑을 만듭니다.</td>
 </tr>

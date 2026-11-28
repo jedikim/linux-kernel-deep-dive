@@ -281,25 +281,25 @@
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>필드</th>
 <th>뜻</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>type</code></td>
 <td>이 레지스터에 든 것의 종류. <code>SCALAR_VALUE</code>(그냥 숫자), <code>PTR_TO_CTX</code>, <code>PTR_TO_STACK</code>, <code>PTR_TO_MAP_VALUE</code>, <code>PTR_TO_BTF_ID</code>(커널 구조체) 등. 플래그 <code>PTR_MAYBE_NULL</code>이 붙을 수 있습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>var_off</code></td>
 <td><strong>tnum</strong>. 비트마다 0인지, 1인지, 모르는지를 추적합니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>r64</code>, <code>r32</code></td>
 <td>값의 범위. 64비트로 본 범위와 아래 32비트로 본 범위입니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>id</code></td>
 <td>같은 출처에서 나온 레지스터들을 묶는 번호. 하나를 널 확인하면 나머지도 함께 확정됩니다.</td>
 </tr>
@@ -321,8 +321,8 @@
 <span id="cb4-6"></span>
 <span id="cb4-7"><span class="dt">const</span> <span class="kw">struct</span> bpf_func_proto bpf_map_lookup_elem_proto <span class="op">=</span> <span class="op">{</span></span>
 <span id="cb4-8">    <span class="op">.</span>func       <span class="op">=</span> bpf_map_lookup_elem<span class="op">,</span></span>
-<span id="cb4-9">    <span class="op">.</span>gpl_only   <span class="op">=</span> <span class="kw">false</span><span class="op">,</span></span>
-<span id="cb4-10">    <span class="op">.</span>pkt_access <span class="op">=</span> <span class="kw">true</span><span class="op">,</span></span>
+<span id="cb4-9">    <span class="op">.</span>gpl_only   <span class="op">=</span> false<span class="op">,</span></span>
+<span id="cb4-10">    <span class="op">.</span>pkt_access <span class="op">=</span> true<span class="op">,</span></span>
 <span id="cb4-11">    <span class="op">.</span>ret_type   <span class="op">=</span> RET_PTR_TO_MAP_VALUE_OR_NULL<span class="op">,</span></span>
 <span id="cb4-12">    <span class="op">.</span>arg1_type  <span class="op">=</span> ARG_CONST_MAP_PTR<span class="op">,</span></span>
 <span id="cb4-13">    <span class="op">.</span>arg2_type  <span class="op">=</span> ARG_PTR_TO_MAP_KEY<span class="op">,</span></span>
@@ -468,41 +468,41 @@ R0 invalid mem access 'map_value_or_null'</code></pre></div>
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>종류</th>
 <th>용도</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>HASH</code>, <code>ARRAY</code></td>
 <td>키로 값을 찾는 기본 맵</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>PERCPU_HASH</code>, <code>PERCPU_ARRAY</code></td>
 <td>CPU마다 값을 따로 둡니다. 카운터에 락이 필요 없습니다(<a href="ch13.html">13장</a>).</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>LRU_HASH</code></td>
 <td>가득 차면 오래 안 쓴 항목을 버립니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>LPM_TRIE</code></td>
 <td>가장 길게 일치하는 접두사 찾기. IP 주소 대역</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>RINGBUF</code></td>
 <td>커널에서 유저로 사건을 흘려보내는 링 버퍼</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>TASK_STORAGE</code>, <code>CGRP_STORAGE</code></td>
 <td>태스크나 cgroup 객체에 딸려 다니는 저장소</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>ARENA</code></td>
 <td>BPF 프로그램과 유저 프로세스가 함께 매핑하는 메모리 영역</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>STRUCT_OPS</code></td>
 <td>뒤에서 볼 struct_ops의 그릇</td>
 </tr>
@@ -632,49 +632,49 @@ R0 invalid mem access 'map_value_or_null'</code></pre></div>
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>훅</th>
 <th>붙는 자리</th>
 <th>프로그램이 하는 일</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>추적점</td>
 <td>커널 소스에 미리 심어 둔 지점</td>
 <td>관찰. 인자는 추적점이 정의한 필드</td>
 </tr>
-<tr>
+<tr class="even">
 <td>kprobe, fentry/fexit</td>
 <td>거의 모든 커널 함수의 진입과 반환</td>
 <td>관찰. fentry는 BPF 트램펄린을 써서 더 쌉니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>uprobe</td>
 <td>유저 프로그램의 함수</td>
 <td>관찰</td>
 </tr>
-<tr>
+<tr class="even">
 <td>perf 이벤트</td>
 <td>주기적 샘플, 하드웨어 카운터</td>
 <td>프로파일링</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>XDP, tc</td>
 <td>드라이버의 수신 경로, qdisc 계층</td>
 <td>패킷을 통과·폐기·전달 (<a href="ch12.html">12장</a>)</td>
 </tr>
-<tr>
+<tr class="even">
 <td>cgroup</td>
 <td>cgroup에 속한 소켓, 장치 접근, sysctl</td>
 <td>허용·거부 (<a href="ch22.html">22장</a>)</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>LSM</td>
 <td>보안 훅</td>
 <td>접근 허용·거부</td>
 </tr>
-<tr>
+<tr class="even">
 <td>struct_ops</td>
 <td>커널의 ops 테이블</td>
 <td>커널 알고리즘을 통째로 구현</td>
@@ -841,7 +841,7 @@ R0 invalid mem access 'map_value_or_null'</code></pre></div>
 <span id="cb14-12">                   <span class="st">"</span><span class="sc">%s</span><span class="st">[</span><span class="sc">%d</span><span class="st">] failed to run for </span><span class="sc">%u</span><span class="st">.</span><span class="sc">%03u</span><span class="st">s"</span><span class="op">,</span></span>
 <span id="cb14-13">                   p<span class="op">-&gt;</span>comm<span class="op">,</span> p<span class="op">-&gt;</span>pid<span class="op">,</span> dur_ms <span class="op">/</span> <span class="dv">1000</span><span class="op">,</span></span>
 <span id="cb14-14">                   dur_ms <span class="op">%</span> <span class="dv">1000</span><span class="op">);</span></span>
-<span id="cb14-15">            timed_out <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb14-15">            timed_out <span class="op">=</span> true<span class="op">;</span></span>
 <span id="cb14-16">            <span class="cf">break</span><span class="op">;</span></span>
 <span id="cb14-17">        <span class="op">}</span></span>
 <span id="cb14-18">    <span class="op">}</span></span>
@@ -955,34 +955,34 @@ disabled</code></pre></div>
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th></th>
 <th>커널 모듈</th>
 <th>BPF 프로그램</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>안전</td>
 <td>작성자를 믿습니다. 버그는 커널 패닉</td>
 <td>로드할 때 검증합니다. 통과하지 못하면 거부</td>
 </tr>
-<tr>
+<tr class="even">
 <td>할 수 있는 일</td>
 <td>커널 코드가 할 수 있는 모든 것</td>
 <td>훅에서, 헬퍼와 kfunc로 허락된 것만</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>커널 버전</td>
 <td>버전마다 다시 빌드해야 합니다. 내부 API는 안정적이지 않습니다(<a href="ch26.html">26장</a>).</td>
 <td>CO-RE로 한 바이너리가 여러 버전에서 돕니다. kfunc는 바뀔 수 있습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td>올리고 내리기</td>
 <td><code>insmod</code>, <code>rmmod</code>. 쓰는 중이면 못 내립니다.</td>
 <td>fd와 링크의 수명을 따릅니다. bpffs에 고정하지 않았다면 프로세스와 함께 내려갑니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>맞는 용도</td>
 <td>장치 드라이버, 파일시스템</td>
 <td>관찰, 필터링, 정책</td>

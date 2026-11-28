@@ -220,39 +220,39 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>동작</th>
 <th>함수</th>
 <th>하는 일</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>읽기</td>
 <td><code>rcu_read_lock()</code> / <code>rcu_read_unlock()</code></td>
 <td>읽기 구간의 시작과 끝을 표시</td>
 </tr>
-<tr>
+<tr class="even">
 <td></td>
 <td><code>rcu_dereference(p)</code></td>
 <td>RCU로 보호되는 포인터를 읽기</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>게시</td>
 <td><code>rcu_assign_pointer(p, v)</code></td>
 <td>새 객체를 읽는 쪽에 보이게 하기</td>
 </tr>
-<tr>
+<tr class="even">
 <td>회수</td>
 <td><code>synchronize_rcu()</code></td>
 <td>지금 진행 중인 읽기 구간이 모두 끝날 때까지 잠들기</td>
 </tr>
-<tr>
+<tr class="odd">
 <td></td>
 <td><code>call_rcu(head, func)</code></td>
 <td>그때가 되면 <code>func</code>를 불러 달라고 맡기기</td>
 </tr>
-<tr>
+<tr class="even">
 <td></td>
 <td><code>kfree_rcu(ptr, field)</code></td>
 <td>그때가 되면 <code>kfree(ptr)</code> 해 달라고 맡기기</td>
@@ -529,7 +529,7 @@
 <span id="cb9-10">        <span class="co">/* Possibly blocking in an RCU read-side critical section. */</span></span>
 <span id="cb9-11">        rnp <span class="op">=</span> rdp<span class="op">-&gt;</span>mynode<span class="op">;</span></span>
 <span id="cb9-12">        raw_spin_lock_rcu_node<span class="op">(</span>rnp<span class="op">);</span></span>
-<span id="cb9-13">        t<span class="op">-&gt;</span>rcu_read_unlock_special<span class="op">.</span>b<span class="op">.</span>blocked <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb9-13">        t<span class="op">-&gt;</span>rcu_read_unlock_special<span class="op">.</span>b<span class="op">.</span>blocked <span class="op">=</span> true<span class="op">;</span></span>
 <span id="cb9-14">        t<span class="op">-&gt;</span>rcu_blocked_node <span class="op">=</span> rnp<span class="op">;</span></span>
 <span id="cb9-15">        <span class="co">/* ... */</span></span>
 <span id="cb9-16">        rcu_preempt_ctxt_queue<span class="op">(</span>rnp<span class="op">,</span> rdp<span class="op">);</span></span>
@@ -858,34 +858,34 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>어디서</th>
 <th>무엇을</th>
 <th>자세히</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>경로 탐색</td>
 <td>디렉터리 캐시를 락과 참조 카운트 없이 훑는다</td>
 <td><a href="ch20.html">20장</a></td>
 </tr>
-<tr>
+<tr class="even">
 <td>페이지 폴트</td>
 <td><code>mmap_lock</code> 없이 VMA를 찾는다(<code>lock_vma_under_rcu()</code>)</td>
 <td><a href="ch17.html">17장</a></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>PID 조회</td>
 <td>PID로 <code>task_struct</code>를 찾는다</td>
 <td><a href="ch02.html">2장</a></td>
 </tr>
-<tr>
+<tr class="even">
 <td>태스크 종료</td>
 <td><code>task_struct</code>를 <code>call_rcu()</code>로 해제한다</td>
 <td><a href="ch03.html">3장</a></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>네트워크</td>
 <td>이웃 테이블, 라우팅, 소켓 조회</td>
 <td><a href="ch12.html">12장</a></td>

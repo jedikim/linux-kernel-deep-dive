@@ -947,41 +947,41 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>플래그·필드</th>
 <th>하는 일</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>CLONE_PIDFD</code></td>
 <td>자식을 가리키는 파일 디스크립터(pidfd)를 돌려줍니다. PID는 재사용되지만 pidfd는 그 태스크만 가리킵니다. <code>clone</code>에서도 쓸 수 있습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>set_tid</code></td>
 <td>자식의 PID를 지정합니다. 체크포인트에서 프로세스를 되살릴 때 씁니다. 권한이 필요합니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>CLONE_CLEAR_SIGHAND</code></td>
 <td>자식의 시그널 핸들러를 기본값으로 되돌립니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLONE_INTO_CGROUP</code></td>
 <td>자식을 <code>cgroup</code> 필드가 가리키는 cgroup에 처음부터 넣습니다. 만든 뒤 옮길 필요가 없습니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>CLONE_AUTOREAP</code></td>
 <td>자식이 끝나면 좀비로 남지 않고 스스로 거둬집니다. 부모가 <code>wait</code>를 부를 필요가 없습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLONE_NNP</code></td>
 <td>자식에게 <code>no_new_privs</code>를 겁니다. <code>exec</code>로 권한이 늘어나지 않게 됩니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>CLONE_PIDFD_AUTOKILL</code></td>
 <td>돌려받은 pidfd가 닫히면 자식에게 <code>SIGKILL</code>을 보냅니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLONE_EMPTY_MNTNS</code></td>
 <td>루트 마운트 하나만 있는 새 마운트 네임스페이스에서 자식을 시작합니다.</td>
 </tr>
@@ -1019,7 +1019,7 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <col style="width: 25%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>한도</th>
 <th>범위</th>
 <th>보는 곳</th>
@@ -1027,19 +1027,19 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>RLIMIT_NPROC</code></td>
 <td>사용자별</td>
 <td><code>ulimit -u</code></td>
 <td><code>EAGAIN</code>. root와 <code>CAP_SYS_RESOURCE</code> 등은 면제</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>max_threads</code></td>
 <td>시스템 전체</td>
 <td><code>/proc/sys/kernel/threads-max</code></td>
 <td><code>EAGAIN</code>. 면제 없음</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>pids.max</code></td>
 <td>cgroup별</td>
 <td>cgroup의 <code>pids.max</code></td>

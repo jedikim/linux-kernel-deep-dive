@@ -289,7 +289,7 @@
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L1289" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="1289" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><span class="dt">static</span> <span class="dt">bool</span> update_deadline<span class="op">(</span><span class="kw">struct</span> cfs_rq <span class="op">*</span>cfs_rq<span class="op">,</span> <span class="kw">struct</span> sched_entity <span class="op">*</span>se<span class="op">)</span></span>
 <span id="cb4-2"><span class="op">{</span></span>
 <span id="cb4-3">    <span class="cf">if</span> <span class="op">(</span>vruntime_cmp<span class="op">(</span>se<span class="op">-&gt;</span>vruntime<span class="op">,</span> <span class="st">"&lt;"</span><span class="op">,</span> se<span class="op">-&gt;</span>deadline<span class="op">))</span></span>
-<span id="cb4-4">        <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb4-4">        <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb4-5">    <span class="co">/* ... */</span></span>
 <span id="cb4-6">    <span class="cf">if</span> <span class="op">(!</span>se<span class="op">-&gt;</span>custom_slice<span class="op">)</span></span>
 <span id="cb4-7">        se<span class="op">-&gt;</span>slice <span class="op">=</span> sysctl_sched_base_slice<span class="op">;</span></span>
@@ -303,7 +303,7 @@
 <span id="cb4-15">    <span class="co">/*</span></span>
 <span id="cb4-16"><span class="co">     * The task has consumed its request, reschedule.</span></span>
 <span id="cb4-17"><span class="co">     */</span></span>
-<span id="cb4-18">    <span class="cf">return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb4-18">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb4-19"><span class="op">}</span></span></code></pre></div></div>
 <p>읽을 곳은 두 군데입니다.</p>
 <ul>
@@ -324,7 +324,7 @@
 <col style="width: 16%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>단계</th>
 <th>V</th>
 <th>A (v, 데드라인)</th>
@@ -334,7 +334,7 @@
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>①</td>
 <td>0</td>
 <td>0, 1.5</td>
@@ -342,7 +342,7 @@
 <td>0, 1</td>
 <td>C. 셋 다 자격이 있고 데드라인이 가장 이릅니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td>②</td>
 <td>0.25</td>
 <td>0, 1.5</td>
@@ -350,7 +350,7 @@
 <td><strong>1</strong>, 2</td>
 <td>A. C는 자격이 없습니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>③</td>
 <td>1</td>
 <td><strong>1.5</strong>, 3</td>
@@ -358,7 +358,7 @@
 <td>1, 2</td>
 <td>C. A는 자격이 없고, C가 B보다 이릅니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td>④</td>
 <td>1.25</td>
 <td>1.5, 3</td>
@@ -615,29 +615,29 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>플래그</th>
 <th>기본</th>
 <th>하는 일</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>RUN_TO_PARITY</code></td>
 <td>켜짐</td>
 <td>뽑힌 태스크는 lag가 0이 되는 지점이나 slice 끝까지 깨우기 선점을 받지 않습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>PREEMPT_SHORT</code></td>
 <td>켜짐</td>
 <td>깨어난 태스크의 slice가 현재 태스크보다 짧으면 위의 보호를 풉니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>PLACE_LAG</code></td>
 <td>켜짐</td>
 <td>잠들 때의 lag를 깨어날 때 되살립니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>DELAY_DEQUEUE</code></td>
 <td>켜짐</td>
 <td>자격 없는 태스크가 잠들면 큐에서 바로 빼지 않습니다.</td>
@@ -684,7 +684,7 @@ se.slice                                     :              1000000</code></pre>
 <span id="cb10-13">            <span class="op">!</span>entity_eligible<span class="op">(</span>cfs_rq<span class="op">,</span> se<span class="op">))</span> <span class="op">{</span></span>
 <span id="cb10-14">            update_load_avg<span class="op">(</span>cfs_rq_of<span class="op">(</span>se<span class="op">),</span> se<span class="op">,</span> UPDATE_UTIL_EST<span class="op">);</span></span>
 <span id="cb10-15">            set_delayed<span class="op">(</span>se<span class="op">);</span></span>
-<span id="cb10-16">            <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb10-16">            <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb10-17">        <span class="op">}</span></span>
 <span id="cb10-18">    <span class="op">}</span></span>
 <span id="cb10-19"></span>

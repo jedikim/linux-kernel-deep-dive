@@ -462,7 +462,7 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <p>"바쁜 CPU", "작은 태스크"를 말하려면 재는 방법이 있어야 합니다. 런큐에 있는 태스크 수는 좋은 척도가 아닙니다. 1%만 쓰는 태스크 열 개와 100%를 쓰는 태스크 하나는 다릅니다. 스케줄러는 <strong>PELT</strong>(Per-Entity Load Tracking)로 태스크마다 최근의 행동을 추적합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/pelt.c#L153" rel="noopener" target="_blank">kernel/sched/pelt.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/pelt.c" data-line="153" id="cb6"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb6-1"> <span class="op">*</span> We can represent the historical contribution to runnable average as the</span>
 <span id="cb6-2"> <span class="op">*</span> coefficients of a geometric series<span class="op">.</span>  To <span class="cf">do</span> this we sub<span class="op">-</span>divide our runnable</span>
-<span id="cb6-3"> <span class="op">*</span> history into segments of approximately <span class="dv">1</span><span class="er">ms</span> <span class="op">(</span><span class="dv">1024</span><span class="er">us</span><span class="op">);</span> label the segment that</span>
+<span id="cb6-3"> <span class="op">*</span> history into segments of approximately <span class="dv">1</span><span class="er">ms</span> <span class="op">(</span><span class="dv">1024</span><span class="bu">u</span><span class="er">s</span><span class="op">);</span> label the segment that</span>
 <span id="cb6-4"> <span class="op">*</span> occurred N<span class="op">-</span>ms ago p_N<span class="op">,</span> with p_0 corresponding to the current period<span class="op">,</span> e<span class="op">.</span>g<span class="op">.</span></span>
 <span id="cb6-5"> <span class="co">/* ... */</span></span>
 <span id="cb6-6"> <span class="op">*</span> Let u_i denote the fraction of p_i that the entity was runnable<span class="op">.</span></span>
@@ -472,7 +472,7 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <span id="cb6-10"> <span class="op">*</span>   u_0 <span class="op">+</span> u_1<span class="op">*</span>y <span class="op">+</span> u_2<span class="op">*</span>y<span class="op">^</span><span class="dv">2</span> <span class="op">+</span> u_3<span class="op">*</span>y<span class="op">^</span><span class="dv">3</span> <span class="op">+</span> <span class="op">...</span></span>
 <span id="cb6-11"> <span class="op">*</span></span>
 <span id="cb6-12"> <span class="op">*</span> We choose y based on the with of a reasonably scheduling period<span class="op">,</span> fixing<span class="op">:</span></span>
-<span id="cb6-13"> <span class="op">*</span>   y<span class="op">^</span><span class="dv">32</span> <span class="op">=</span> <span class="fl">0.5</span></span></code></pre></div></div>
+<span id="cb6-13"> <span class="op">*</span>   y<span class="op">^</span><span class="dv">32</span> <span class="op">=</span> <span class="dv">0</span><span class="er">.5</span></span></code></pre></div></div>
 <p>시간을 약 1ms 구간으로 자르고, 구간마다 태스크가 활동한 비율을 구해, 오래된 구간일수록 작은 가중치로 더합니다. 가중치는 32ms마다 절반이 됩니다. 과거 전체를 저장할 필요가 없습니다. 구간이 넘어갈 때 기존 합에 <code>y</code>를 곱하고 새 구간을 더하면 됩니다.</p>
 <figure class="fig" id="fig-pelt-decay"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 310" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>PELT의 util_avg: 태스크가 계속 실행되는 동안 1024를 향해 차오르고, 잠들면 32ms마다 절반으로 줄어든다. util_est는 잠들기 직전의 값을 기억한다.</title>
@@ -529,24 +529,24 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>신호</th>
 <th>무엇의 비율인가</th>
 <th>쓰는 곳</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>util_avg</code></td>
 <td><strong>실행 중</strong>이었던 시간. 0–1024</td>
 <td>CPU가 얼마나 찼는지, 주파수 선택</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>runnable_avg</code></td>
 <td>실행 중이거나 <strong>기다린</strong> 시간</td>
 <td>경쟁이 있는지</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>load_avg</code></td>
 <td>위에 가중치를 곱한 것</td>
 <td>부하 분산에서 그룹끼리 견줄 때</td>
@@ -561,7 +561,7 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <span id="cb7-3"> <span class="op">*</span></span>
 <span id="cb7-4"> <span class="op">*</span> next_freq <span class="op">=</span> C <span class="op">*</span> max_freq <span class="op">*</span> util <span class="op">/</span> max</span>
 <span id="cb7-5"> <span class="co">/* ... */</span></span>
-<span id="cb7-6"> <span class="op">*</span> Take C <span class="op">=</span> <span class="fl">1.25</span> <span class="cf">for</span> the frequency tipping point at <span class="op">(</span>util <span class="op">/</span> max<span class="op">)</span> <span class="op">=</span> <span class="fl">0.8</span><span class="er">.</span></span></code></pre></div></div>
+<span id="cb7-6"> <span class="op">*</span> Take C <span class="op">=</span> <span class="fl">1.25</span> <span class="cf">for</span> the frequency tipping point at <span class="op">(</span>util <span class="op">/</span> max<span class="op">)</span> <span class="op">=</span> <span class="dv">0</span><span class="er">.8.</span></span></code></pre></div></div>
 <p>이용률에 25%의 여유를 얹어 주파수를 고릅니다. 이용률이 용량의 80%에 닿으면 최고 주파수가 됩니다. 스케줄러가 이용률을 갱신할 때 조절기를 직접 부르므로, 따로 표본을 뜨는 조절기보다 빨리 반응합니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
 <p>PELT 신호는 한 곳에서 만들어 여러 결정이 같이 씁니다. 깨울 CPU, 부하 분산, 주파수, 뒤에 나올 에너지 계산이 모두 같은 <code>util_avg</code>를 봅니다. 결정마다 따로 재면 서로 어긋납니다. 스케줄러가 "이 CPU는 한가하다"며 태스크를 보냈는데 주파수 조절기는 "바쁘다"며 주파수를 올리는 식입니다. 측정을 하나로 모으면 그 측정이 틀릴 때 모두 같이 틀리지만, 고칠 곳도 하나입니다.</p>
@@ -580,24 +580,24 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>계기</th>
 <th>누가 하나</th>
 <th>진입점</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>주기적</td>
 <td>틱을 받은 CPU 자신</td>
 <td><code>sched_tick()</code> → <code>sched_balance_trigger()</code> → <code>SCHED_SOFTIRQ</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td>막 한가해질 때</td>
 <td>런큐가 비려는 CPU</td>
 <td><code>pick_task_fair()</code> → <code>sched_balance_newidle()</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>틱이 멈춘 CPU 대신</td>
 <td>깨워진 한가한 CPU 하나</td>
 <td><code>nohz_balancer_kick()</code> → <code>nohz_idle_balance()</code></td>
@@ -741,29 +741,29 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>옛 이름</th>
 <th>v7.3</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>trigger_load_balance()</code></td>
 <td><code>sched_balance_trigger()</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>run_rebalance_domains()</code>, <code>rebalance_domains()</code></td>
 <td><code>sched_balance_softirq()</code>, <code>sched_balance_domains()</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>load_balance()</code></td>
 <td><code>sched_balance_rq()</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>find_busiest_group()</code>, <code>find_busiest_queue()</code></td>
 <td><code>sched_balance_find_src_group()</code>, <code>sched_balance_find_src_rq()</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>idle_balance()</code></td>
 <td><code>sched_balance_newidle()</code></td>
 </tr>

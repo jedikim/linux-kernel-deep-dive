@@ -148,24 +148,24 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>명령어</th>
 <th>쓰이는 곳</th>
 <th>방식</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>int $0x80</code></td>
 <td>32비트 프로그램</td>
 <td>소프트웨어 인터럽트. 가장 오래되고 가장 느립니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>sysenter</code></td>
 <td>32비트 프로그램 (Intel)</td>
 <td>전용 MSR에 적어 둔 주소로 곧장 진입</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>syscall</code></td>
 <td>64비트 프로그램</td>
 <td>MSR <code>LSTAR</code>에 적어 둔 주소로 곧장 진입</td>
@@ -331,10 +331,10 @@
 <span id="cb3-12">    <span class="co">/* ... */</span></span>
 <span id="cb3-13">    <span class="co">/* SYSRET requires RCX == RIP and R11 == EFLAGS */</span></span>
 <span id="cb3-14">    <span class="cf">if</span> <span class="op">(</span>unlikely<span class="op">(</span>regs<span class="op">-&gt;</span>cx <span class="op">!=</span> regs<span class="op">-&gt;</span>ip <span class="op">||</span> regs<span class="op">-&gt;</span>r11 <span class="op">!=</span> regs<span class="op">-&gt;</span>flags<span class="op">))</span></span>
-<span id="cb3-15">        <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb3-15">        <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb3-16">    <span class="co">/* ... */</span></span>
 <span id="cb3-17">    <span class="co">/* Use SYSRET to exit to userspace */</span></span>
-<span id="cb3-18">    <span class="cf">return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb3-18">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb3-19"><span class="op">}</span></span></code></pre></div></div>
 <p>세 단계입니다. <strong>진입 작업</strong>을 하고, 시스템 콜 함수를 부르고, <strong>복귀 작업</strong>을 합니다. 진입과 복귀 작업은 x86만의 코드가 아니라 <code>include/linux/entry-common.h</code>와 <code>kernel/entry/</code>에 있는 공용 코드이고, 여러 아키텍처가 같이 씁니다.</p>
 <figure class="fig" id="fig-syscall-path"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 420" xmlns="http://www.w3.org/2000/svg" role="img">
@@ -395,7 +395,7 @@
 <span id="cb4-6">    <span class="cf">if</span> <span class="op">(</span>work <span class="op">&amp;</span> <span class="op">(</span>SYSCALL_WORK_SYSCALL_TRACE <span class="op">|</span> SYSCALL_WORK_SYSCALL_EMU<span class="op">))</span> <span class="op">{</span></span>
 <span id="cb4-7">        <span class="cf">if</span> <span class="op">(!</span>arch_ptrace_report_syscall_permit_entry<span class="op">(</span>regs<span class="op">)</span> <span class="op">||</span></span>
 <span id="cb4-8">            <span class="op">(</span>work <span class="op">&amp;</span> SYSCALL_WORK_SYSCALL_EMU<span class="op">))</span></span>
-<span id="cb4-9">            <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb4-9">            <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb4-10"></span>
 <span id="cb4-11">        <span class="co">/* ptrace might have changed work flags */</span></span>
 <span id="cb4-12">        work <span class="op">=</span> READ_ONCE<span class="op">(</span>current_thread_info<span class="op">()-&gt;</span>syscall_work<span class="op">);</span></span>
@@ -404,13 +404,13 @@
 <span id="cb4-15">    <span class="co">/* Do seccomp after ptrace, to catch any tracer changes. */</span></span>
 <span id="cb4-16">    <span class="cf">if</span> <span class="op">(</span>work <span class="op">&amp;</span> SYSCALL_WORK_SECCOMP<span class="op">)</span> <span class="op">{</span></span>
 <span id="cb4-17">        <span class="cf">if</span> <span class="op">(!</span>__seccomp_permit_syscall<span class="op">())</span></span>
-<span id="cb4-18">            <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb4-18">            <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb4-19">    <span class="op">}</span></span>
 <span id="cb4-20"></span>
 <span id="cb4-21">    <span class="cf">if</span> <span class="op">(</span>unlikely<span class="op">(</span>work <span class="op">&amp;</span> SYSCALL_WORK_SYSCALL_TRACEPOINT<span class="op">))</span></span>
 <span id="cb4-22">        trace_syscall_enter<span class="op">(</span>regs<span class="op">);</span></span>
 <span id="cb4-23">    <span class="co">/* ... */</span></span>
-<span id="cb4-24">    <span class="cf">return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb4-24">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb4-25"><span class="op">}</span></span></code></pre></div></div>
 <p>ptrace가 먼저, seccomp가 그다음입니다. 주석이 이유를 말합니다. 추적하는 쪽(디버거)은 멈춰 있는 태스크의 레지스터를 고쳐 시스템 콜 번호나 인자를 바꿀 수 있습니다. seccomp가 먼저 검사하면 허용된 호출로 통과한 뒤 금지된 호출로 바꿔치기할 수 있으므로, 검사는 바뀐 뒤의 값에 대해 해야 합니다. 대부분의 태스크는 <code>syscall_work</code>가 0이어서 이 함수 전체를 건너뜁니다.</p>
 <p>복귀 쪽 <code>syscall_exit_to_user_mode()</code>는 감사와 추적점, ptrace의 종료 보고를 처리하고, 인터럽트를 끈 뒤, 유저 모드로 돌아가기 전의 마지막 점검을 합니다. 재스케줄 요청이 있으면 여기서 <code>schedule()</code>을 부르고, 대기 중인 시그널이 있으면 여기서 전달합니다. <a href="ch06.html">6장</a>에서 본 <code>__exit_to_user_mode_loop()</code>가 이 자리입니다.</p>
@@ -441,9 +441,9 @@
 <span id="cb6-14">    <span class="cf">if</span> <span class="op">(</span>likely<span class="op">(</span>nr <span class="op">&lt;</span> NR_syscalls<span class="op">))</span> <span class="op">{</span></span>
 <span id="cb6-15">        nr <span class="op">=</span> array_index_nospec<span class="op">(</span>nr<span class="op">,</span> NR_syscalls<span class="op">);</span></span>
 <span id="cb6-16">        regs<span class="op">-&gt;</span>ax <span class="op">=</span> x64_sys_call<span class="op">(</span>regs<span class="op">,</span> <span class="op">(</span><span class="dt">unsigned</span> <span class="dt">int</span><span class="op">)</span>nr<span class="op">);</span></span>
-<span id="cb6-17">        <span class="cf">return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb6-17">        <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb6-18">    <span class="op">}</span></span>
-<span id="cb6-19">    <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb6-19">    <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb6-20"><span class="op">}</span></span></code></pre></div></div>
 <p>읽을 곳은 세 군데입니다.</p>
 <ul>
@@ -729,12 +729,12 @@
 <span id="cb12-10">            <span class="cf">return</span> do_hres_timens<span class="op">(</span>vd<span class="op">,</span> vc<span class="op">,</span> clk<span class="op">,</span> ts<span class="op">);</span></span>
 <span id="cb12-11"></span>
 <span id="cb12-12">        <span class="cf">if</span> <span class="op">(!</span>vdso_get_timestamp<span class="op">(</span>vd<span class="op">,</span> vc<span class="op">,</span> clk<span class="op">,</span> <span class="op">&amp;</span>sec<span class="op">,</span> <span class="op">&amp;</span>ns<span class="op">))</span></span>
-<span id="cb12-13">            <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb12-13">            <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb12-14">    <span class="op">}</span> <span class="cf">while</span> <span class="op">(</span>vdso_read_retry<span class="op">(</span>vc<span class="op">,</span> seq<span class="op">));</span></span>
 <span id="cb12-15"></span>
 <span id="cb12-16">    vdso_set_timespec<span class="op">(</span>ts<span class="op">,</span> sec<span class="op">,</span> ns<span class="op">);</span></span>
 <span id="cb12-17"></span>
-<span id="cb12-18">    <span class="cf">return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb12-18">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb12-19"><span class="op">}</span></span></code></pre></div></div>
 <p>락이 없습니다. 커널이 데이터를 고치는 동안 순번을 홀수로 만들어 두므로, 읽는 쪽은 순번을 읽고, 값을 읽고, 순번이 그대로인지 확인해 달라졌으면 다시 읽습니다. <a href="ch14.html">14장</a>의 seqlock과 같은 방법입니다. <code>vdso_get_timestamp()</code>는 CPU의 타임스탬프 카운터를 유저 모드에서 직접 읽어 마지막 갱신 이후 흐른 시간을 더합니다. vDSO가 처리할 수 없는 경우(시계 종류를 지원하지 않거나 클럭 소스를 유저 모드에서 읽을 수 없을 때)에는 <code>false</code>가 돌아오고 진짜 시스템 콜로 넘어갑니다.</p>
 <figure class="fig" id="fig-vdso-vs-syscall"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 344" xmlns="http://www.w3.org/2000/svg" role="img">
@@ -811,29 +811,29 @@ $ strace -c date &gt; /dev/null
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>반환값</th>
 <th>처분</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>SECCOMP_RET_ALLOW</code></td>
 <td>통과</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>SECCOMP_RET_ERRNO</code></td>
 <td>시스템 콜을 실행하지 않고 지정한 오류를 돌려줌</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>SECCOMP_RET_TRAP</code></td>
 <td><code>SIGSYS</code>를 보냄</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>SECCOMP_RET_USER_NOTIF</code></td>
 <td>태스크를 멈추고 감독 프로세스에 알림. 감독 쪽이 대신 처리하고 결과를 정함</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>SECCOMP_RET_KILL_PROCESS</code></td>
 <td>프로세스를 죽임</td>
 </tr>

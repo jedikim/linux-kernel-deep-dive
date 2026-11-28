@@ -204,34 +204,34 @@
 <p><strong>둘째, 락을 얼마나 오래 쥐는가.</strong> 잠들고 깨어나려면 컨텍스트 스위치를 두 번 해야 하고, 그동안 캐시도 식습니다. 임계 구역이 리스트에 노드 하나를 끼우는 정도라면 그 비용이 임계 구역보다 큽니다. 반대로 임계 구역 안에서 디스크 I/O를 기다린다면 도는 쪽은 그 시간 내내 CPU 하나를 태웁니다.</p>
 <div class="table-wrap"><table>
 <thead>
-<tr>
+<tr class="header">
 <th></th>
 <th>스핀락</th>
 <th>뮤텍스</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>기다리는 방법</td>
 <td>돈다</td>
 <td>잠든다 (그 전에 잠깐 돌 수 있다)</td>
 </tr>
-<tr>
+<tr class="even">
 <td>쓸 수 있는 곳</td>
 <td>모든 컨텍스트</td>
 <td>잠들 수 있는 태스크 컨텍스트</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>쥔 채로 잠들기</td>
 <td>안 됨</td>
 <td>됨</td>
 </tr>
-<tr>
+<tr class="even">
 <td>쥔 동안 선점</td>
 <td>꺼짐</td>
 <td>켜짐</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>경합이 없을 때 비용</td>
 <td>원자 연산 한 번</td>
 <td>원자 연산 한 번</td>
@@ -312,39 +312,39 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>함수</th>
 <th>락 앞에서 하는 일</th>
 <th>이 락을 함께 쓰는 상대</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>spin_lock()</code></td>
 <td><code>preempt_disable()</code></td>
 <td>태스크 컨텍스트끼리</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>spin_lock_bh()</code></td>
 <td>softirq 카운트를 올림</td>
 <td>softirq</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>spin_lock_irq()</code></td>
 <td><code>local_irq_disable()</code></td>
 <td>인터럽트 핸들러. 인터럽트가 켜져 있었음이 확실할 때</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>spin_lock_irqsave()</code></td>
 <td><code>local_irq_save(flags)</code></td>
 <td>인터럽트 핸들러. 호출 시점의 상태를 모를 때</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>spin_lock_irq_disable()</code></td>
 <td><code>local_interrupt_disable()</code></td>
 <td>인터럽트 핸들러. 중첩을 세어 준다</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>spin_trylock()</code></td>
 <td>위와 같고, 실패하면 되돌림</td>
 <td>기다리지 않고 포기할 때</td>
@@ -773,7 +773,7 @@
 </svg></div><figcaption><b>그림 14-7</b><code>mutex_lock()</code>은 싼 방법부터 차례로 시도합니다.</figcaption></figure>
 <p><strong>① 빠른 경로.</strong></p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/locking/mutex.c#L153" rel="noopener" target="_blank">kernel/locking/mutex.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/locking/mutex.c" data-line="153" id="cb10"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb10-1"><span class="dt">static</span> __always_inline <span class="dt">bool</span> __mutex_trylock_fast<span class="op">(</span><span class="kw">struct</span> mutex <span class="op">*</span>lock<span class="op">)</span></span>
-<span id="cb10-2">    __cond_acquires<span class="op">(</span><span class="kw">true</span><span class="op">,</span> lock<span class="op">)</span></span>
+<span id="cb10-2">    __cond_acquires<span class="op">(</span>true<span class="op">,</span> lock<span class="op">)</span></span>
 <span id="cb10-3"><span class="op">{</span></span>
 <span id="cb10-4">    <span class="dt">unsigned</span> <span class="dt">long</span> curr <span class="op">=</span> <span class="op">(</span><span class="dt">unsigned</span> <span class="dt">long</span><span class="op">)</span>current<span class="op">;</span></span>
 <span id="cb10-5">    <span class="dt">unsigned</span> <span class="dt">long</span> zero <span class="op">=</span> <span class="dv">0</span><span class="bu">UL</span><span class="op">;</span></span>
@@ -781,9 +781,9 @@
 <span id="cb10-7">    MUTEX_WARN_ON<span class="op">(</span>lock<span class="op">-&gt;</span>magic <span class="op">!=</span> lock<span class="op">);</span></span>
 <span id="cb10-8"></span>
 <span id="cb10-9">    <span class="cf">if</span> <span class="op">(</span>atomic_long_try_cmpxchg_acquire<span class="op">(&amp;</span>lock<span class="op">-&gt;</span>owner<span class="op">,</span> <span class="op">&amp;</span>zero<span class="op">,</span> curr<span class="op">))</span></span>
-<span id="cb10-10">        <span class="cf">return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb10-10">        <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb10-11"></span>
-<span id="cb10-12">    <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb10-12">    <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb10-13"><span class="op">}</span></span>
 <span id="cb10-14"></span>
 <span id="cb10-15"><span class="co">/* ... */</span></span>
@@ -800,7 +800,7 @@
 <span id="cb11-2"><span class="dt">bool</span> mutex_spin_on_owner<span class="op">(</span><span class="kw">struct</span> mutex <span class="op">*</span>lock<span class="op">,</span> <span class="kw">struct</span> task_struct <span class="op">*</span>owner<span class="op">,</span></span>
 <span id="cb11-3">             <span class="kw">struct</span> ww_acquire_ctx <span class="op">*</span>ww_ctx<span class="op">,</span> <span class="kw">struct</span> mutex_waiter <span class="op">*</span>waiter<span class="op">)</span></span>
 <span id="cb11-4"><span class="op">{</span></span>
-<span id="cb11-5">    <span class="dt">bool</span> ret <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb11-5">    <span class="dt">bool</span> ret <span class="op">=</span> true<span class="op">;</span></span>
 <span id="cb11-6"></span>
 <span id="cb11-7">    lockdep_assert_preemption_disabled<span class="op">();</span></span>
 <span id="cb11-8"></span>
@@ -812,7 +812,7 @@
 <span id="cb11-14"><span class="co">         * Use vcpu_is_preempted to detect lock holder preemption issue.</span></span>
 <span id="cb11-15"><span class="co">         */</span></span>
 <span id="cb11-16">        <span class="cf">if</span> <span class="op">(!</span>owner_on_cpu<span class="op">(</span>owner<span class="op">)</span> <span class="op">||</span> need_resched<span class="op">())</span> <span class="op">{</span></span>
-<span id="cb11-17">            ret <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb11-17">            ret <span class="op">=</span> false<span class="op">;</span></span>
 <span id="cb11-18">            <span class="cf">break</span><span class="op">;</span></span>
 <span id="cb11-19">        <span class="op">}</span></span>
 <span id="cb11-20">        <span class="co">/* ... */</span></span>
@@ -881,29 +881,29 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>락</th>
 <th>무엇인가</th>
 <th>v7.3에서의 쓰임</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>struct semaphore</code></td>
 <td>카운터와 대기 목록. <code>down()</code>이 카운터를 내리고 0이면 잠든다</td>
 <td>주인이 없어 다른 태스크가 <code>up()</code>할 수 있다. 콘솔 락 <code>console_sem</code> 등 몇 군데에 남았다</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>struct rw_semaphore</code></td>
 <td>읽는 쪽 여럿 또는 쓰는 쪽 하나. 잠든다</td>
 <td><code>mmap_lock</code>(<a href="ch17.html">17장</a>), inode의 <code>i_rwsem</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>struct percpu_rw_semaphore</code></td>
 <td>읽는 쪽이 CPU별 카운터만 건드리는 rwsem</td>
 <td>CPU 핫플러그 락, 파일시스템 동결</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>struct completion</code></td>
 <td>"끝났다"는 사건 하나를 기다린다</td>
 <td>스레드 시작·종료 기다리기, I/O 완료</td>

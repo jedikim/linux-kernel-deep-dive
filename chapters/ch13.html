@@ -264,7 +264,7 @@ mutex  20000000</code></pre></div>
 <col style="width: 16%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>컨텍스트</th>
 <th>누구의 문맥인가</th>
 <th>잠들기</th>
@@ -274,7 +274,7 @@ mutex  20000000</code></pre></div>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>태스크</td>
 <td><code>current</code>가 실제 주인. 시스템 콜, 커널 스레드</td>
 <td>가능</td>
@@ -282,7 +282,7 @@ mutex  20000000</code></pre></div>
 <td>전부</td>
 <td><code>in_task()</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td>softirq</td>
 <td>끊긴 태스크나 <code>ksoftirqd</code>를 빌림</td>
 <td>불가</td>
@@ -290,7 +290,7 @@ mutex  20000000</code></pre></div>
 <td>스핀락</td>
 <td><code>in_serving_softirq()</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>hardirq</td>
 <td>끊긴 태스크를 빌림</td>
 <td>불가</td>
@@ -298,7 +298,7 @@ mutex  20000000</code></pre></div>
 <td>스핀락</td>
 <td><code>in_hardirq()</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td>NMI</td>
 <td>무엇이든 끊고 들어옴</td>
 <td>불가</td>
@@ -517,7 +517,7 @@ preempt_count: 1, expected: 0</code></pre></div>
 <span id="cb8-4"></span>
 <span id="cb8-5">    <span class="cf">do</span> <span class="op">{</span></span>
 <span id="cb8-6">        <span class="cf">if</span> <span class="op">(</span>unlikely<span class="op">(</span>val <span class="op">&amp;</span> NAPIF_STATE_DISABLE<span class="op">))</span></span>
-<span id="cb8-7">            <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb8-7">            <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb8-8">        new <span class="op">=</span> val <span class="op">|</span> NAPIF_STATE_SCHED<span class="op">;</span></span>
 <span id="cb8-9">        <span class="co">/* ... */</span></span>
 <span id="cb8-10">    <span class="op">}</span> <span class="cf">while</span> <span class="op">(!</span>try_cmpxchg<span class="op">(&amp;</span>n<span class="op">-&gt;</span>state<span class="op">,</span> <span class="op">&amp;</span>val<span class="op">,</span> new<span class="op">));</span></span>

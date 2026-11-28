@@ -276,39 +276,39 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>묶음</th>
 <th>대표 필드</th>
 <th>다루는 곳</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>상태</td>
 <td><code>__state</code>, <code>exit_state</code>, <code>flags</code></td>
 <td><a href="ch03.html">3장</a></td>
 </tr>
-<tr>
+<tr class="even">
 <td>스케줄링</td>
 <td><code>prio</code>, <code>se</code>, <code>rt</code>, <code>dl</code>, <code>sched_class</code>, <code>cpus_ptr</code></td>
 <td><a href="ch04.html">4장</a>, <a href="ch05.html">5장</a></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>식별</td>
 <td><code>pid</code>, <code>tgid</code>, <code>thread_pid</code>, <code>comm</code></td>
 <td>이 장</td>
 </tr>
-<tr>
+<tr class="even">
 <td>가족 관계</td>
 <td><code>real_parent</code>, <code>children</code>, <code>sibling</code>, <code>group_leader</code></td>
 <td>이 장</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>자원 포인터</td>
 <td><code>mm</code>, <code>fs</code>, <code>files</code>, <code>signal</code>, <code>sighand</code>, <code>nsproxy</code>, <code>cred</code></td>
 <td>이 장, <a href="ch17.html">17장</a>, <a href="ch20.html">20장</a>, <a href="ch22.html">22장</a></td>
 </tr>
-<tr>
+<tr class="even">
 <td>스택과 CPU 상태</td>
 <td><code>stack</code>, <code>thread_info</code>, <code>thread</code></td>
 <td>이 장, <a href="ch04.html">4장</a></td>
@@ -407,7 +407,7 @@
 <col style="width: 25%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>플래그</th>
 <th>함께 쓰게 되는 것</th>
 <th><code>task_struct</code> 필드</th>
@@ -415,49 +415,49 @@
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>CLONE_VM</code></td>
 <td>주소 공간 (<code>mm_struct</code>)</td>
 <td><code>mm</code></td>
 <td><code>copy_mm()</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLONE_FS</code></td>
 <td>루트·현재 디렉터리, umask (<code>fs_struct</code>)</td>
 <td><code>fs</code></td>
 <td><code>copy_fs()</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>CLONE_FILES</code></td>
 <td>파일 디스크립터 표 (<code>files_struct</code>)</td>
 <td><code>files</code></td>
 <td><code>copy_files()</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLONE_SIGHAND</code></td>
 <td>시그널 핸들러 표 (<code>sighand_struct</code>)</td>
 <td><code>sighand</code></td>
 <td><code>copy_sighand()</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>CLONE_THREAD</code></td>
 <td>스레드 그룹 (<code>signal_struct</code>)</td>
 <td><code>signal</code></td>
 <td><code>copy_signal()</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLONE_SYSVSEM</code></td>
 <td>System V 세마포어 되돌리기 목록</td>
 <td><code>sysvsem</code></td>
 <td><code>copy_semundo()</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>CLONE_IO</code></td>
 <td>I/O 컨텍스트</td>
 <td><code>io_context</code></td>
 <td><code>copy_io()</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLONE_NEW*</code></td>
 <td>(반대) 서 있으면 새 네임스페이스</td>
 <td><code>nsproxy</code></td>
@@ -780,7 +780,7 @@ $ ps -o pid,lwp,nlwp,comm -L -p 843
 <col style="width: 25%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th></th>
 <th>유저 태스크</th>
 <th>커널 스레드</th>
@@ -788,37 +788,37 @@ $ ps -o pid,lwp,nlwp,comm -L -p 843
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>예</td>
 <td><code>bash</code>, <code>nginx</code></td>
 <td><code>kswapd0</code>, <code>ksoftirqd/0</code></td>
 <td><code>iou-wrk-&lt;pid&gt;</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>mm</code></td>
 <td>자기 것</td>
 <td>NULL (<code>active_mm</code>을 빌림)</td>
 <td>만든 프로세스의 것</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>유저 모드 실행</td>
 <td>한다</td>
 <td>안 한다</td>
 <td>안 한다</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>flags</code></td>
 <td>—</td>
 <td><code>PF_KTHREAD</code></td>
 <td><code>PF_USER_WORKER</code> (+ <code>PF_IO_WORKER</code>)</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>소속</td>
 <td>자기 스레드 그룹</td>
 <td><code>kthreadd</code>의 자식</td>
 <td>만든 프로세스의 스레드 그룹</td>
 </tr>
-<tr>
+<tr class="even">
 <td>cgroup·자격 증명</td>
 <td>자기 것</td>
 <td>루트 cgroup, 커널의 것</td>

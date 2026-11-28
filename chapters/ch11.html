@@ -214,7 +214,7 @@
 <span id="cb1-7"></span>
 <span id="cb1-8">    <span class="co">/* read ICR disables interrupts using IAM */</span></span>
 <span id="cb1-9">    <span class="cf">if</span> <span class="op">(</span>icr <span class="op">&amp;</span> E1000_ICR_LSC<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb1-10">        hw<span class="op">-&gt;</span>mac<span class="op">.</span>get_link_status <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb1-10">        hw<span class="op">-&gt;</span>mac<span class="op">.</span>get_link_status <span class="op">=</span> true<span class="op">;</span></span>
 <span id="cb1-11">        <span class="co">/* ... */</span></span>
 <span id="cb1-12">        <span class="co">/* guard against interrupt when we're going down */</span></span>
 <span id="cb1-13">        <span class="cf">if</span> <span class="op">(!</span>test_bit<span class="op">(</span>__E1000_DOWN<span class="op">,</span> <span class="op">&amp;</span>adapter<span class="op">-&gt;</span>state<span class="op">))</span></span>
@@ -668,7 +668,7 @@
 <p>BH 워크가 실제로 실행되는 자리는 태스크릿과 같은 softirq입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/softirq.c#L986" rel="noopener" target="_blank">kernel/softirq.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/softirq.c" data-line="986" id="cb11"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb11-1"><span class="dt">static</span> __latent_entropy <span class="dt">void</span> tasklet_action<span class="op">(</span><span class="dt">void</span><span class="op">)</span></span>
 <span id="cb11-2"><span class="op">{</span></span>
-<span id="cb11-3">    workqueue_softirq_action<span class="op">(</span><span class="kw">false</span><span class="op">);</span></span>
+<span id="cb11-3">    workqueue_softirq_action<span class="op">(</span>false<span class="op">);</span></span>
 <span id="cb11-4">    tasklet_action_common<span class="op">(</span>this_cpu_ptr<span class="op">(&amp;</span>tasklet_vec<span class="op">),</span> TASKLET_SOFTIRQ<span class="op">);</span></span>
 <span id="cb11-5"><span class="op">}</span></span></code></pre></div></div>
 <p><code>TASKLET_SOFTIRQ</code> 핸들러가 태스크릿 목록보다 먼저 BH 워크큐의 풀을 비웁니다. <code>kernel/workqueue.c</code>의 주석은 태스크릿 사용처를 모두 옮기고 나면 이 softirq를 워크큐가 직접 쓰겠다고 적어 두었습니다. BH 워크는 잠들 수 없다는 점은 태스크릿과 같지만, <code>delayed_work</code>, <code>flush_work()</code>, <code>cancel_work_sync()</code>, <code>disable_work_sync()</code> 같은 워크큐의 도구를 그대로 쓸 수 있고, 앞의 해제 문제도 없습니다.</p>
@@ -977,7 +977,7 @@
 <col style="width: 16%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th></th>
 <th>실행 컨텍스트</th>
 <th>잠들 수 있나</th>
@@ -987,7 +987,7 @@
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>hardirq 핸들러</td>
 <td>hardirq</td>
 <td>아니오</td>
@@ -995,7 +995,7 @@
 <td>꺼짐</td>
 <td>장치 확인, 미룰 수 없는 일</td>
 </tr>
-<tr>
+<tr class="even">
 <td>softirq</td>
 <td>softirq</td>
 <td>아니오</td>
@@ -1003,7 +1003,7 @@
 <td>켜짐</td>
 <td>네트워크, 블록, 타이머 같은 핵심 서브시스템. 새로 추가하지 않음</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>태스크릿</td>
 <td>softirq</td>
 <td>아니오</td>
@@ -1011,7 +1011,7 @@
 <td>켜짐</td>
 <td>새 코드에 쓰지 않음</td>
 </tr>
-<tr>
+<tr class="even">
 <td>BH 워크큐</td>
 <td>softirq</td>
 <td>아니오</td>
@@ -1019,7 +1019,7 @@
 <td>켜짐</td>
 <td>스케줄러 지연을 견딜 수 없는 짧은 일</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>워크큐</td>
 <td>프로세스 (<code>kworker</code>)</td>
 <td>예</td>
@@ -1027,7 +1027,7 @@
 <td>켜짐</td>
 <td>잠들어야 하는 일반적인 뒷일</td>
 </tr>
-<tr>
+<tr class="even">
 <td>스레드 IRQ</td>
 <td>프로세스 (<code>irq/N</code>)</td>
 <td>예</td>
@@ -1035,7 +1035,7 @@
 <td>켜짐</td>
 <td>인터럽트마다 하는, 잠드는 처리</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>전용 커널 스레드</td>
 <td>프로세스</td>
 <td>예</td>

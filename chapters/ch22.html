@@ -209,7 +209,7 @@
 <col style="width: 25%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>종류</th>
 <th><code>clone()</code> 플래그</th>
 <th>따로 갖는 것</th>
@@ -217,49 +217,49 @@
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>마운트</td>
 <td><code>CLONE_NEWNS</code></td>
 <td>마운트 트리</td>
 <td>2.4.19</td>
 </tr>
-<tr>
+<tr class="even">
 <td>UTS</td>
 <td><code>CLONE_NEWUTS</code></td>
 <td>호스트 이름, 도메인 이름</td>
 <td>2.6.19</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>IPC</td>
 <td><code>CLONE_NEWIPC</code></td>
 <td>System V IPC, POSIX 메시지 큐</td>
 <td>2.6.19</td>
 </tr>
-<tr>
+<tr class="even">
 <td>PID</td>
 <td><code>CLONE_NEWPID</code></td>
 <td>프로세스 ID 번호 공간</td>
 <td>2.6.24</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>네트워크</td>
 <td><code>CLONE_NEWNET</code></td>
 <td>장치, 주소, 라우팅 표, 포트, 방화벽 규칙</td>
 <td>2.6.24</td>
 </tr>
-<tr>
+<tr class="even">
 <td>유저</td>
 <td><code>CLONE_NEWUSER</code></td>
 <td>uid·gid와 capability의 범위</td>
 <td>3.8에 완성</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>cgroup</td>
 <td><code>CLONE_NEWCGROUP</code></td>
 <td>cgroup 트리에서 루트로 보이는 지점</td>
 <td>4.6</td>
 </tr>
-<tr>
+<tr class="even">
 <td>시간</td>
 <td><code>CLONE_NEWTIME</code></td>
 <td>단조 시계와 부팅 시계의 기준점</td>
@@ -569,25 +569,25 @@ pid:[4026532604]</code></pre></div>
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>구조체</th>
 <th>뜻</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>struct cgroup</code></td>
 <td>트리의 노드 하나. 디렉터리 하나에 대응합니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>struct cgroup_subsys</code></td>
 <td>컨트롤러 하나. 콜백의 묶음입니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>struct cgroup_subsys_state</code> (css)</td>
 <td>"이 cgroup에서 이 컨트롤러의 상태". 메모리 컨트롤러는 이것을 <code>struct mem_cgroup</code>에 품습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>struct css_set</code></td>
 <td>태스크 하나가 속한 css들의 묶음. 컨트롤러마다 포인터 하나씩입니다.</td>
 </tr>
@@ -772,34 +772,34 @@ pid:[4026532604]</code></pre></div>
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>컨트롤러</th>
 <th>대표 파일</th>
 <th>하는 일</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>cpu</code></td>
 <td><code>cpu.weight</code>, <code>cpu.max</code></td>
 <td>CPU 시간을 가중치로 나누고, 주기당 상한을 둡니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>memory</code></td>
 <td><code>memory.min</code>·<code>low</code>·<code>high</code>·<code>max</code></td>
 <td>메모리 사용량을 과금하고, 보호하고, 제한합니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>io</code></td>
 <td><code>io.weight</code>, <code>io.max</code></td>
 <td>장치별 I/O를 가중치와 상한으로 조절합니다(<a href="ch21.html">21장</a>).</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>pids</code></td>
 <td><code>pids.max</code></td>
 <td>태스크 수를 제한합니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>cpuset</code></td>
 <td><code>cpuset.cpus</code>, <code>cpuset.mems</code></td>
 <td>쓸 수 있는 CPU와 메모리 노드를 고정합니다.</td>
@@ -817,10 +817,10 @@ pid:[4026532604]</code></pre></div>
 <span id="cb10-4">    cfs_rq<span class="op">-&gt;</span>runtime_remaining <span class="op">-=</span> delta_exec<span class="op">;</span></span>
 <span id="cb10-5"></span>
 <span id="cb10-6">    <span class="cf">if</span> <span class="op">(</span>likely<span class="op">(</span>cfs_rq<span class="op">-&gt;</span>runtime_remaining <span class="op">&gt;</span> <span class="dv">0</span><span class="op">))</span></span>
-<span id="cb10-7">        <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb10-7">        <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb10-8"></span>
 <span id="cb10-9">    <span class="cf">if</span> <span class="op">(</span>cfs_rq<span class="op">-&gt;</span>throttled<span class="op">)</span></span>
-<span id="cb10-10">        <span class="cf">return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb10-10">        <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb10-11">    <span class="co">/*</span></span>
 <span id="cb10-12"><span class="co">     * throttle_cfs_rq() will try to extend the runtime first</span></span>
 <span id="cb10-13"><span class="co">     * before throttling the hierarchy.</span></span>
@@ -847,7 +847,7 @@ pid:[4026532604]</code></pre></div>
 <span id="cb11-10">            <span class="cf">goto</span> done_restock<span class="op">;</span></span>
 <span id="cb11-11">    <span class="co">/* ... */</span></span>
 <span id="cb11-12">    __memcg_memory_event<span class="op">(</span>mem_over_limit<span class="op">,</span> MEMCG_MAX<span class="op">,</span> allow_spinning<span class="op">);</span></span>
-<span id="cb11-13">    raised_max_event <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb11-13">    raised_max_event <span class="op">=</span> true<span class="op">;</span></span>
 <span id="cb11-14"></span>
 <span id="cb11-15">    psi_memstall_enter<span class="op">(&amp;</span>pflags<span class="op">);</span></span>
 <span id="cb11-16">    nr_reclaimed <span class="op">=</span> try_to_free_mem_cgroup_pages<span class="op">(</span>mem_over_limit<span class="op">,</span> nr_pages<span class="op">,</span></span>
@@ -856,7 +856,7 @@ pid:[4026532604]</code></pre></div>
 <span id="cb11-19">    <span class="co">/* ... */</span></span>
 <span id="cb11-20">    <span class="cf">if</span> <span class="op">(</span>mem_cgroup_oom<span class="op">(</span>mem_over_limit<span class="op">,</span> gfp_mask<span class="op">,</span></span>
 <span id="cb11-21">               get_order<span class="op">(</span>nr_pages <span class="op">*</span> PAGE_SIZE<span class="op">)))</span> <span class="op">{</span></span>
-<span id="cb11-22">        passed_oom <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb11-22">        passed_oom <span class="op">=</span> true<span class="op">;</span></span>
 <span id="cb11-23">        nr_retries <span class="op">=</span> MAX_RECLAIM_RETRIES<span class="op">;</span></span>
 <span id="cb11-24">        <span class="cf">goto</span> retry<span class="op">;</span></span>
 <span id="cb11-25">    <span class="op">}</span></span>
@@ -869,25 +869,25 @@ pid:[4026532604]</code></pre></div>
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>파일</th>
 <th>넘거나 밑돌 때</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>memory.min</code></td>
 <td>사용량이 이 아래면 회수하지 않습니다. 절대 보호입니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>memory.low</code></td>
 <td>이 아래면 다른 곳에 회수할 것이 남아 있는 한 건드리지 않습니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>memory.high</code></td>
 <td>넘으면 할당하는 태스크가 회수 일을 떠맡고 유저 모드 복귀 길에 강제로 잠듭니다. OOM은 없습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>memory.max</code></td>
 <td>넘을 수 없습니다. 회수로 안 되면 cgroup 안에서 OOM 킬이 일어납니다.</td>
 </tr>

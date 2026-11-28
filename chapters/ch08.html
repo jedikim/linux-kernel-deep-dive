@@ -492,29 +492,29 @@ CONFIG_HZ=250</code></pre></div>
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>호출</th>
 <th>하는 일</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>account_process_tick()</code></td>
 <td>끊긴 자리가 유저 모드였는지(<code>user_tick</code>)에 따라 현재 태스크의 유저 시간이나 시스템 시간에 틱 하나를 더합니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>run_local_timers()</code></td>
 <td>만료된 <a href="#wheel">타이머 휠</a> 타이머가 있으면 <code>TIMER_SOFTIRQ</code>를 올립니다. 콜백은 softirq에서 실행됩니다(<a href="ch11.html">11장</a>).</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>rcu_sched_clock_irq()</code></td>
 <td>이 CPU가 RCU의 정지 상태를 지났는지 확인합니다(<a href="ch16.html">16장</a>).</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>sched_tick()</code></td>
 <td>현재 태스크가 자기 몫을 다 썼는지 보고 재스케줄을 요청합니다(<a href="ch04.html">4장</a>).</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>run_posix_cpu_timers()</code></td>
 <td>"CPU 시간을 N초 쓰면 시그널을 보내라"는 타이머를 검사합니다.</td>
 </tr>
@@ -587,18 +587,18 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb9-2"><span class="op">{</span></span>
 <span id="cb9-3">    <span class="co">/* ... */</span></span>
 <span id="cb9-4">    <span class="cf">if</span> <span class="op">(</span>check_tick_dependency<span class="op">(&amp;</span>tick_dep_mask<span class="op">))</span></span>
-<span id="cb9-5">        <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb9-5">        <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb9-6"></span>
 <span id="cb9-7">    <span class="cf">if</span> <span class="op">(</span>check_tick_dependency<span class="op">(&amp;</span>ts<span class="op">-&gt;</span>tick_dep_mask<span class="op">))</span></span>
-<span id="cb9-8">        <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb9-8">        <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb9-9"></span>
 <span id="cb9-10">    <span class="cf">if</span> <span class="op">(</span>check_tick_dependency<span class="op">(&amp;</span>current<span class="op">-&gt;</span>tick_dep_mask<span class="op">))</span></span>
-<span id="cb9-11">        <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb9-11">        <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb9-12"></span>
 <span id="cb9-13">    <span class="cf">if</span> <span class="op">(</span>check_tick_dependency<span class="op">(&amp;</span>current<span class="op">-&gt;</span>signal<span class="op">-&gt;</span>tick_dep_mask<span class="op">))</span></span>
-<span id="cb9-14">        <span class="cf">return</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb9-14">        <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb9-15"></span>
-<span id="cb9-16">    <span class="cf">return</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb9-16">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb9-17"><span class="op">}</span></span></code></pre></div></div>
 <p>검사하는 것은 <strong>틱 의존성</strong>(tick dependency) 비트입니다. 틱이 필요한 쪽이 자기 비트를 세워 둡니다. 범위는 넷입니다. 시스템 전체, 이 CPU, 현재 태스크, 현재 프로세스입니다. 비트의 종류는 <code>TICK_DEP_BIT_SCHED</code>(런큐에 태스크가 둘 이상), <code>TICK_DEP_BIT_POSIX_TIMER</code>, <code>TICK_DEP_BIT_PERF_EVENTS</code>, <code>TICK_DEP_BIT_RCU</code> 등입니다. 네 곳이 모두 비어 있을 때만 틱을 멈춥니다. 멈춰도 되는 조건을 한곳에 나열하지 않고, 틱이 필요한 쪽이 스스로 등록하게 한 구조입니다.</p>
 <p>틱이 하던 일은 사라지지 않고 다른 CPU로 옮겨 갑니다. <code>nohz_full=</code>에 들지 않은 CPU를 <strong>하우스키핑 CPU</strong>(housekeeping CPU)라고 하는데, <code>jiffies</code> 갱신 담당은 이쪽에서만 맡습니다. 틱을 멈춘 CPU의 스케줄러 통계는 워크큐가 1초에 한 번 <code>sched_tick_remote()</code>로 대신 갱신하고, RCU 콜백은 커널 스레드로 넘어갑니다(<code>RCU_NOCB_CPU</code>). CPU 격리 전반은 <a href="ch07.html">7장</a>에서 다룹니다.</p>
@@ -813,7 +813,7 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb12-8">    <span class="co">/* ... */</span></span>
 <span id="cb12-9">    <span class="cf">if</span> <span class="op">(!</span>ktime_before<span class="op">(</span>now<span class="op">,</span> cpu_base<span class="op">-&gt;</span>softirq_expires_next<span class="op">))</span> <span class="op">{</span></span>
 <span id="cb12-10">        cpu_base<span class="op">-&gt;</span>softirq_expires_next <span class="op">=</span> KTIME_MAX<span class="op">;</span></span>
-<span id="cb12-11">        cpu_base<span class="op">-&gt;</span>softirq_activated <span class="op">=</span> <span class="kw">true</span><span class="op">;</span></span>
+<span id="cb12-11">        cpu_base<span class="op">-&gt;</span>softirq_activated <span class="op">=</span> true<span class="op">;</span></span>
 <span id="cb12-12">        raise_timer_softirq<span class="op">(</span>HRTIMER_SOFTIRQ<span class="op">);</span></span>
 <span id="cb12-13">    <span class="op">}</span></span>
 <span id="cb12-14"></span>
@@ -822,7 +822,7 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb12-17">    <span class="co">/* ... */</span></span>
 <span id="cb12-18">    now <span class="op">=</span> hrtimer_update_base<span class="op">(</span>cpu_base<span class="op">);</span></span>
 <span id="cb12-19">    expires_next <span class="op">=</span> hrtimer_update_next_event<span class="op">(</span>cpu_base<span class="op">);</span></span>
-<span id="cb12-20">    cpu_base<span class="op">-&gt;</span>hang_detected <span class="op">=</span> <span class="kw">false</span><span class="op">;</span></span>
+<span id="cb12-20">    cpu_base<span class="op">-&gt;</span>hang_detected <span class="op">=</span> false<span class="op">;</span></span>
 <span id="cb12-21">    <span class="cf">if</span> <span class="op">(</span>expires_next <span class="op">&lt;</span> now<span class="op">)</span> <span class="op">{</span></span>
 <span id="cb12-22">        <span class="cf">if</span> <span class="op">(++</span>retries <span class="op">&lt;</span> <span class="dv">3</span><span class="op">)</span> <span class="op">{</span></span>
 <span id="cb12-23">            cpu_base<span class="op">-&gt;</span>nr_retries<span class="op">++;</span></span>
@@ -889,7 +889,7 @@ CONFIG_HZ=250</code></pre></div>
 <col style="width: 25%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>클록</th>
 <th>뜻</th>
 <th>벽시계를 고치면</th>
@@ -897,31 +897,31 @@ CONFIG_HZ=250</code></pre></div>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>CLOCK_REALTIME</code></td>
 <td>1970년부터의 시각(벽시계)</td>
 <td>따라 바뀜</td>
 <td>흐름</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLOCK_MONOTONIC</code></td>
 <td>부팅 뒤 흐른 시간. 뒤로 가지 않음</td>
 <td>안 바뀜</td>
 <td>멈춤</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>CLOCK_BOOTTIME</code></td>
 <td><code>MONOTONIC</code>에 절전 시간을 더한 것</td>
 <td>안 바뀜</td>
 <td>흐름</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLOCK_MONOTONIC_RAW</code></td>
 <td>NTP 보정을 하지 않은 <code>MONOTONIC</code></td>
 <td>안 바뀜</td>
 <td>멈춤</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>CLOCK_TAI</code></td>
 <td>윤초가 없는 국제원자시</td>
 <td>따라 바뀜</td>
@@ -1002,34 +1002,34 @@ CONFIG_HZ=250</code></pre></div>
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>함수</th>
 <th>바탕</th>
 <th>눈금</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>schedule_timeout(jiffies)</code></td>
 <td>타이머 휠</td>
 <td>틱</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>msleep(ms)</code></td>
 <td><code>schedule_timeout()</code></td>
 <td>틱</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>usleep_range(min, max)</code></td>
 <td>hrtimer</td>
 <td>마이크로초, 범위 지정</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>nanosleep()</code>, <code>clock_nanosleep()</code></td>
 <td>hrtimer</td>
 <td>나노초 + 타이머 슬랙</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>udelay(us)</code>, <code>ndelay(ns)</code></td>
 <td>반복문(잠들지 않음)</td>
 <td>원자적 컨텍스트에서도 됨</td>
