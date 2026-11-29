@@ -122,24 +122,24 @@
 <div class="ch-kicker"><span class="ch-no">17</span><span class="part">5부 · 메모리</span></div>
 <h1>가상 주소 공간</h1>
 <p class="ch-sub">페이지 테이블, VMA, 메이플 트리, 페이지 폴트</p>
-<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 55분</span></div>
+<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 65분</span></div>
 <div class="ch-files"><span class="chip-label">읽는 소스</span><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/include/asm/pgtable_types.h" target="_blank" rel="noopener">arch/x86/include/asm/pgtable_types.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/mm_types.h" target="_blank" rel="noopener">include/linux/mm_types.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/maple_tree.h" target="_blank" rel="noopener">include/linux/maple_tree.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/mm/mmap_lock.c" target="_blank" rel="noopener">mm/mmap_lock.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/mm/vma.c" target="_blank" rel="noopener">mm/vma.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/mm/fault.c" target="_blank" rel="noopener">arch/x86/mm/fault.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/mm/memory.c" target="_blank" rel="noopener">mm/memory.c</a></div>
 </header><div class="lead">
-<p>프로세스는 128TB짜리 주소 공간을 혼자 쓰는 것처럼 동작합니다. 실제 메모리는 수 GB이고 그나마 수백 개의 프로세스가 나눠 씁니다. 이 간극을 메우려고 커널은 장부를 두 벌 둡니다. 하나는 "어느 주소 범위가 유효한가"를 적은 VMA이고, 다른 하나는 "그 주소가 지금 어느 물리 페이지인가"를 적은 페이지 테이블입니다. 두 장부가 어긋나는 순간이 페이지 폴트이고, 커널은 그때 비로소 메모리를 내줍니다. 이 장은 두 장부의 구조와 그 사이를 잇는 폴트 경로를 v7.3 소스로 따라갑니다.</p>
+<p>프로세스는 128TB짜리 주소 공간을 혼자 쓰는 것처럼 동작합니다. 그러나 실제 메모리는 수 GB에 불과하고, 그마저 수백 개의 프로세스가 나눠 씁니다. 커널은 이 차이를 감추려고 장부를 두 벌 둡니다. 하나는 "어느 주소 범위가 유효한가"를 적은 VMA이고, 다른 하나는 "그 주소가 지금 어느 물리 페이지에 매핑되어 있는가"를 적은 페이지 테이블입니다. VMA에 유효하다고 적힌 주소라도 페이지 테이블에는 아직 매핑이 없을 수 있습니다. 프로세스가 그런 주소에 접근하면 페이지 폴트가 나고, 커널은 그때 비로소 물리 페이지를 할당합니다. 이 장은 두 장부의 구조와, 폴트가 났을 때 커널이 페이지 테이블을 채우는 경로를 v7.3 소스로 따라갑니다.</p>
 </div>
 <div class="goals"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-search"></use></svg>이 장에서 답하는 질문</div>
 <ul>
-<li>x86-64의 가상 주소 공간은 유저와 커널 사이에 어떻게 나뉘어 있는가?</li>
+<li>x86-64의 가상 주소 공간은 유저와 커널에 어떻게 배정되어 있는가?</li>
 <li>가상 주소 하나가 물리 주소로 바뀌기까지 페이지 테이블을 몇 번 읽는가?</li>
 <li>VMA와 페이지 테이블은 각각 무엇을 기록하고, 왜 따로 있는가?</li>
 <li>VMA를 담는 자료구조는 왜 RB 트리에서 메이플 트리로 바뀌었는가?</li>
-<li>페이지 폴트가 <code>mmap_lock</code>을 잡지 않고 처리되는 길은 어떻게 생겼는가?</li>
+<li>페이지 폴트는 어떻게 <code>mmap_lock</code>을 잡지 않고 처리되는가?</li>
 <li><code>fork()</code> 뒤의 쓰기 시 복사는 어느 함수에서 판정되는가?</li>
 </ul>
 </div>
 <section class="level2" id="layout">
 <h2><span class="sec-n">17.1</span>주소 공간의 지도<a aria-label="이 절의 링크" class="anchor" href="#layout">#</a></h2>
-<p>x86-64의 포인터는 64비트지만 CPU는 그 전부를 번역하지 않습니다. 4단계 페이지 테이블에서는 아래 48비트, 5단계에서는 57비트만 씁니다. 그 위의 비트는 번역되는 최상위 비트를 그대로 복사한 값이어야 합니다. 이 규칙을 지킨 주소를 <strong>정규 주소</strong>(canonical address)라고 합니다. 규칙 때문에 주소 공간은 아래쪽 절반과 위쪽 절반으로 갈리고, 그 사이에는 쓸 수 없는 구멍이 생깁니다. 리눅스는 아래쪽을 유저 공간에, 위쪽을 커널에 줍니다.</p>
+<p>x86-64의 포인터는 64비트지만, CPU가 주소 번역에 쓰는 비트는 그보다 적습니다. 4단계 페이지 테이블에서는 하위 48비트, 5단계에서는 하위 57비트만 씁니다. 그보다 위의 비트는 모두 번역에 쓰이는 최상위 비트와 같은 값이어야 하며, CPU는 이 규칙을 지킨 <strong>정규 주소</strong>(canonical address)만 받아들입니다. 정규 주소는 0에서 시작하는 범위와 64비트 주소의 최댓값에서 끝나는 범위뿐이고, 두 범위의 크기는 같습니다. 그 사이의 주소는 모두 쓸 수 없습니다. 리눅스는 낮은 쪽 범위를 유저 공간으로 쓰고, 높은 쪽 범위는 커널이 씁니다.</p>
 <figure class="fig" id="fig-address-space-map"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 492" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>4단계 페이지 테이블을 쓰는 x86-64의 가상 주소 공간: 아래 128TB는 유저 공간, 위 128TB는 커널 공간, 그 사이는 쓸 수 없는 비정규 주소 범위</title>
 
@@ -223,8 +223,8 @@
   <rect class="box" x="316" y="436" width="408" height="30" rx="6"/>
   <text class="t-s t-ink t-b" x="328" y="456">실행 파일</text>
   <text class="t-xs end" x="714" y="456">텍스트, 데이터, BSS</text>
-</svg></div><figcaption><b>그림 17-1</b>4단계 페이지 테이블을 쓰는 x86-64의 가상 주소 공간. 아래쪽 128TB는 프로세스마다 다르고, 위쪽 128TB는 모든 프로세스가 같은 커널 매핑을 봅니다.</figcaption></figure>
-<p>커널 쪽의 칸 나눔은 <code>Documentation/arch/x86/x86_64/mm.rst</code>에 표로 정리되어 있습니다. 자주 만나는 영역만 추리면 이렇습니다.</p>
+</svg></div><figcaption><b>그림 17-1</b>4단계 페이지 테이블을 쓰는 x86-64의 가상 주소 공간. 위쪽 128TB의 커널 매핑은 모든 프로세스가 공유하며, 프로세스마다 달라지는 것은 아래쪽 128TB의 매핑뿐입니다.</figcaption></figure>
+<p>커널 쪽 주소 공간의 배치는 <code>Documentation/arch/x86/x86_64/mm.rst</code>에 표로 정리되어 있으며, 아래 표에는 그중 자주 나오는 영역만 골라 적었습니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 33%"/>
@@ -247,17 +247,17 @@
 <tr class="even">
 <td><code>ffff888000000000</code></td>
 <td>64TB</td>
-<td><strong>직접 매핑</strong>(direct mapping). 모든 물리 메모리를 차례대로 붙여 놓은 영역</td>
+<td><strong>직접 매핑</strong>(direct mapping). 모든 물리 메모리를 주소 순서대로 매핑한 영역</td>
 </tr>
 <tr class="odd">
 <td><code>ffffc90000000000</code></td>
 <td>32TB</td>
-<td><code>vmalloc</code>·<code>ioremap</code> 영역</td>
+<td><code>vmalloc</code>과 <code>ioremap</code> 영역</td>
 </tr>
 <tr class="even">
 <td><code>ffffea0000000000</code></td>
 <td>1TB</td>
-<td>vmemmap. <code>struct page</code> 배열이 놓이는 자리 (<a href="ch18.html">18장</a>)</td>
+<td>vmemmap. <code>struct page</code> 배열을 매핑하는 영역 (<a href="ch18.html">18장</a>)</td>
 </tr>
 <tr class="odd">
 <td><code>fffffe0000000000</code></td>
@@ -276,15 +276,15 @@
 </tr>
 </tbody>
 </table></div>
-<p>직접 매핑 덕분에 커널은 물리 주소에 상수 하나를 더해 가상 주소를 얻습니다. <code>kmalloc()</code>이 돌려주는 포인터가 이 영역의 주소입니다. 표의 시작 주소는 고정값이 아닙니다. <code>CONFIG_RANDOMIZE_MEMORY</code>가 켜져 있으면 직접 매핑, vmalloc, vmemmap 세 영역의 시작이 부팅 때마다 달라지고, <code>CONFIG_RANDOMIZE_BASE</code>는 커널 텍스트가 놓이는 위치를 바꿉니다. 이것이 <strong>KASLR</strong>입니다. 커널 주소를 미리 알아야 하는 공격을 어렵게 만드는 장치입니다.</p>
-<p>5단계 페이지 테이블(LA57)을 켠 CPU에서는 유저 공간이 64PB로 늘어납니다. 다만 커널은 요청받지 않으면 47비트 위의 주소를 내주지 않습니다. 포인터의 윗비트에 자기 정보를 끼워 넣는 JIT 컴파일러 같은 프로그램이 있기 때문입니다. <code>mmap()</code>의 힌트 주소를 47비트 위로 주었을 때만 넓은 영역에서 찾습니다.</p>
+<p>직접 매핑이 있으므로 커널은 물리 주소에 상수 하나를 더하기만 하면 가상 주소를 얻습니다. <code>kmalloc()</code>이 돌려주는 포인터도 이 영역의 주소입니다. 그런데 표의 시작 주소는 고정값이 아닙니다. <code>CONFIG_RANDOMIZE_MEMORY</code>가 켜져 있으면 직접 매핑, vmalloc, vmemmap 세 영역의 시작 주소가 부팅할 때마다 달라지고, <code>CONFIG_RANDOMIZE_BASE</code>는 커널 텍스트를 적재하는 주소를 바꿉니다. <strong>KASLR</strong>(kernel address space layout randomization)은 이렇게 커널 주소를 부팅할 때마다 무작위로 정해, 공격자가 특정 커널 주소를 미리 알고 노리는 공격을 어렵게 합니다.</p>
+<p>5단계 페이지 테이블(LA57)을 켠 CPU에서는 유저 공간이 64PB로 늘어납니다. 그런데 일부 JIT 컴파일러처럼 포인터의 윗비트에 자기 정보를 넣어 쓰는 프로그램은 47비트보다 높은 주소를 받으면 오동작합니다. 이 때문에 커널은 <a href="https://docs.kernel.org/arch/x86/x86_64/5level-paging.html" rel="noopener" target="_blank">기본적으로 47비트 범위 안의 주소만 할당하고</a>, 프로그램이 <code>mmap()</code>의 힌트 주소를 47비트보다 높게 주었을 때만 넓은 주소 공간에서 빈 범위를 찾습니다.</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>많은 교재가 "유저 3GB, 커널 1GB"로 나뉜 32비트 주소 공간을 그리고, 직접 매핑에 들어가지 못한 메모리를 다루는 <code>ZONE_HIGHMEM</code>과 <code>kmap()</code>을 길게 설명합니다. x86-64에서는 직접 매핑이 물리 메모리 전체를 덮으므로 그 문제가 없습니다. 또 5단계 페이징을 빌드 옵션(<code>CONFIG_X86_5LEVEL</code>)으로 설명한 자료가 있는데, v7.3의 x86 Kconfig에는 그 옵션이 없습니다. 부팅할 때 CPU 기능(<code>X86_FEATURE_LA57</code>)을 보고 4단계로 접을지 정합니다.</p>
+<p>많은 교재가 "유저 3GB, 커널 1GB"로 구분한 32비트 주소 공간을 그림으로 보여 주고, 직접 매핑에 포함되지 못한 메모리를 다루는 <code>ZONE_HIGHMEM</code>과 <code>kmap()</code>을 길게 설명합니다. x86-64의 직접 매핑은 물리 메모리 전체를 포함하고, 그 밖에 따로 다뤄야 할 메모리는 없습니다. 또 5단계 페이징을 빌드 옵션(<code>CONFIG_X86_5LEVEL</code>)으로 설명한 자료가 있는데, 이 옵션은 <a href="https://github.com/torvalds/linux/commit/7212b58d6d7133e4cd3c2295e1fb54febe284156" rel="noopener" target="_blank">삭제되어</a> v7.3의 x86 Kconfig에는 없습니다. 지금의 커널은 부팅할 때 CPU 기능(<code>X86_FEATURE_LA57</code>)을 보고 5단계를 그대로 쓸지, 한 단계를 접어 4단계로 쓸지 정합니다.</p>
 </div>
 </section>
 <section class="level2" id="page-tables">
 <h2><span class="sec-n">17.2</span>페이지 테이블<a aria-label="이 절의 링크" class="anchor" href="#page-tables">#</a></h2>
-<p><strong>페이지 테이블</strong>(page table)은 가상 주소를 물리 주소로 바꾸는 표입니다. 표 하나로 만들면 48비트 주소 공간에 항목이 2<sup>36</sup>개 필요하므로, 여러 단계의 트리로 만들어 쓰는 부분만 채웁니다. 리눅스의 공용 코드는 단계를 PGD, P4D, PUD, PMD, PTE 다섯으로 부릅니다. 아키텍처가 지원하는 단계가 더 적으면 남는 단계는 항목이 하나뿐인 표로 접힙니다. 4단계 x86-64에서는 P4D가 접힙니다.</p>
+<p><strong>페이지 테이블</strong>(page table)은 가상 주소를 물리 주소로 바꾸는 표입니다. 48비트 주소 공간을 4KB 페이지 단위로 표 한 장에 담으려면 항목이 2<sup>36</sup>개 필요합니다. 이런 큰 표를 피하려고, 페이지 테이블은 여러 단계의 트리로 구성하고 실제로 쓰는 주소 범위의 표만 채웁니다. 리눅스의 공용 코드는 다섯 단계를 위에서부터 PGD, P4D, PUD, PMD, PTE라고 부릅니다. 아키텍처가 지원하는 단계가 이보다 적으면, 남는 단계는 항목이 하나뿐인 표로 바꾸어 건너뜁니다(단계 접기, folding). 4단계를 쓰는 x86-64에서 이렇게 접히는 단계는 P4D입니다.</p>
 <figure class="fig" id="fig-va-walk"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 372" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>4단계 페이지 테이블 워크: 48비트 가상 주소의 9비트 조각 네 개가 PGD, PUD, PMD, PTE 표의 색인이 되고 마지막 12비트가 페이지 안의 오프셋이 된다</title>
 
@@ -362,9 +362,9 @@
   <text class="t-xs mid" x="445" y="328">리프면 2MB</text>
 
   <text class="t-s mid" x="380" y="356">TLB에 없으면 표를 네 번 읽는다. 5단계에서는 PGD와 PUD 사이에 P4D가 하나 더 들어간다.</text>
-</svg></div><figcaption><b>그림 17-2</b>4단계 페이지 테이블 워크. 가상 주소의 9비트 조각이 단계마다 512칸짜리 표의 색인이 되고, 마지막 12비트는 페이지 안의 위치입니다.</figcaption></figure>
-<p>각 표는 4KB 페이지 하나이고 8바이트 항목 512개가 들어갑니다. 그래서 단계마다 주소 9비트를 씁니다. TLB에 번역이 없으면 CPU는 <code>CR3</code> 레지스터가 가리키는 PGD에서 출발해 메모리를 네 번 읽고 나서야 물리 주소를 얻습니다. PMD 항목이 다음 표가 아니라 곧바로 2MB 페이지를 가리킬 수도 있습니다. PUD 항목이 그러면 1GB 페이지입니다. 큰 페이지는 워크를 한두 단계 줄이고 TLB 항목 하나로 넓은 범위를 덮습니다.</p>
-<p>항목의 아래쪽과 위쪽 비트에는 권한과 상태가 들어 있습니다.</p>
+</svg></div><figcaption><b>그림 17-2</b>4단계 페이지 테이블 워크. 가상 주소의 9비트 조각이 단계마다 512칸짜리 표의 색인이 되고, 마지막 12비트는 페이지 안의 오프셋입니다.</figcaption></figure>
+<p>각 표는 4KB 페이지 하나를 차지하고, 그 안에 8바이트 항목 512개가 들어갑니다. 512칸 가운데 하나를 고르려면 9비트가 필요하므로, 단계마다 가상 주소의 9비트를 색인으로 씁니다. TLB에 번역이 없으면 CPU는 <code>CR3</code> 레지스터가 가리키는 PGD부터 시작해 메모리를 네 번 읽고 나서야 물리 주소를 얻습니다. PMD 항목은 다음 단계의 표 대신 2MB 페이지를 곧바로 가리킬 수도 있고, PUD 항목이 이렇게 페이지를 가리키면 그 페이지의 크기는 1GB입니다. 이런 큰 페이지를 쓰면 워크가 한두 단계 짧아지고, TLB 항목 하나로 더 넓은 주소 범위를 번역할 수 있습니다.</p>
+<p>각 항목은 하위 비트 여러 개와 최상위 비트로 권한과 상태를 표시합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/include/asm/pgtable_types.h#L10" rel="noopener" target="_blank">arch/x86/include/asm/pgtable_types.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/include/asm/pgtable_types.h" data-line="10" id="cb1"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><span class="pp">#define _PAGE_BIT_PRESENT   </span><span class="dv">0</span><span class="pp">   </span><span class="co">/* is present */</span></span>
 <span id="cb1-2"><span class="pp">#define _PAGE_BIT_RW        </span><span class="dv">1</span><span class="pp">   </span><span class="co">/* writeable */</span></span>
 <span id="cb1-3"><span class="pp">#define _PAGE_BIT_USER      </span><span class="dv">2</span><span class="pp">   </span><span class="co">/* userspace addressable */</span></span>
@@ -375,20 +375,19 @@
 <span id="cb1-8"><span class="pp">#define _PAGE_BIT_PSE       </span><span class="dv">7</span><span class="pp">   </span><span class="co">/* 4 MB (or 2MB) page */</span></span>
 <span id="cb1-9"><span class="co">/* ... */</span></span>
 <span id="cb1-10"><span class="pp">#define _PAGE_BIT_NX        </span><span class="dv">63</span><span class="pp">  </span><span class="co">/* No execute: only valid after cpuid check */</span></span></code></pre></div></div>
-<p>읽을 곳은 세 군데입니다.</p>
 <ul>
-<li><code>PRESENT</code>가 0인 항목을 CPU가 만나면 페이지 폴트가 납니다. 이때 나머지 63비트는 CPU가 해석하지 않으므로 커널이 마음대로 씁니다. 스왑 위치 같은 정보를 여기에 적습니다.</li>
-<li><code>RW</code>가 0인데 쓰려고 하거나 <code>USER</code>가 0인데 유저 모드에서 접근해도 폴트가 납니다. 쓰기 시 복사는 <code>RW</code>를 일부러 꺼 두는 데서 시작합니다.</li>
-<li><code>ACCESSED</code>와 <code>DIRTY</code>는 CPU가 세웁니다. 커널은 이 두 비트를 읽어 어떤 페이지가 최근에 쓰였는지, 디스크에 다시 써야 하는지를 압니다. 회수 알고리즘의 재료입니다(<a href="ch18.html">18장</a>).</li>
+<li>CPU가 <code>PRESENT</code>가 0인 항목을 만나면 페이지 폴트가 납니다. CPU는 이런 항목에서 <code>PRESENT</code> 비트 하나만 보고, 나머지 63비트의 용도는 커널에 맡깁니다. 커널은 이 비트에 페이지가 스왑 장치의 어디에 저장되었는지 같은 정보를 적습니다.</li>
+<li><code>RW</code>가 0인 페이지에 쓰려고 하거나, <code>USER</code>가 0인 페이지에 유저 모드에서 접근해도 폴트가 납니다. 쓰기 시 복사는 커널이 <code>RW</code>를 일부러 꺼 두는 데서 시작합니다.</li>
+<li><code>ACCESSED</code>와 <code>DIRTY</code>는 CPU가 1로 설정합니다. 커널은 이 두 비트를 읽어 어떤 페이지가 최근에 사용되었는지, 어떤 페이지를 디스크에 다시 써야 하는지 판단합니다. 페이지 회수 알고리즘이 이 정보를 이용합니다(<a href="ch18.html">18장</a>).</li>
 </ul>
 <section class="level3" id="tlb와-pcid">
 <h3>TLB와 PCID</h3>
-<p>워크는 비쌉니다. CPU는 최근 번역 결과를 <strong>TLB</strong>에 담아 둡니다. 문제는 페이지 테이블을 고쳤을 때입니다. TLB에 남은 옛 번역을 지워야 하고, 같은 <code>mm</code>을 쓰는 스레드가 다른 CPU에서 돌고 있으면 그 CPU의 TLB도 지워야 합니다. 이것이 <strong>TLB 슛다운</strong>입니다. x86에서는 <code>flush_tlb_mm_range()</code>가 대상 CPU들에 IPI를 보내 각자 <code>flush_tlb_func()</code>를 실행하게 합니다. 스레드가 많은 프로세스에서 <code>munmap()</code>이나 <code>mprotect()</code>가 비싼 까닭입니다. v7.3의 <code>arch/x86/mm/tlb.c</code>에는 AMD의 INVLPGB처럼 IPI 없이 다른 CPU의 TLB를 지우는 경로도 있습니다.</p>
-<p>컨텍스트 스위치로 <code>CR3</code>가 바뀌면 원래는 TLB 전체가 비워집니다. <strong>PCID</strong>는 TLB 항목에 12비트 꼬리표를 붙여 다른 주소 공간의 항목을 남겨 둘 수 있게 합니다. 리눅스는 CPU마다 최근에 돌린 <code>mm</code> 여섯 개(<code>TLB_NR_DYN_ASIDS</code>)에만 번호를 줍니다.</p>
+<p>워크는 메모리를 여러 번 읽어야 하므로 비쌉니다. 이 비용을 줄이려고 CPU는 최근 번역 결과를 <strong>TLB</strong>에 담아 둡니다. 대신 페이지 테이블을 고칠 때 할 일이 생깁니다. 커널은 TLB에 남은 옛 번역을 지워야 하고, 같은 <code>mm</code>을 쓰는 스레드가 다른 CPU에서 돌고 있으면 그 CPU의 TLB도 지워야 합니다. 다른 CPU의 TLB까지 지우는 <strong>TLB 슛다운</strong>은 x86에서 보통 IPI로 처리합니다. <code>flush_tlb_mm_range()</code>가 대상 CPU들에 IPI를 보내면, 각 CPU는 <code>flush_tlb_func()</code>를 실행해 자기 TLB를 지웁니다. 스레드가 많은 프로세스에서 <code>munmap()</code>이나 <code>mprotect()</code>가 비싼 것도 이 슛다운 때문입니다. v7.3의 <code>arch/x86/mm/tlb.c</code>는 AMD의 INVLPGB 같은 명령으로 IPI 없이 다른 CPU의 TLB를 지우는 경로도 갖추고 있습니다.</p>
+<p>컨텍스트 스위치로 <code>CR3</code>가 바뀌면 원래는 TLB 전체가 비워집니다. <strong>PCID</strong>는 TLB 항목마다 어느 주소 공간의 번역인지 나타내는 12비트 식별자를 함께 기록해, <code>CR3</code>가 바뀐 뒤에도 다른 주소 공간의 항목을 지우지 않고 둘 수 있게 합니다. 리눅스는 CPU마다 최근에 실행한 <code>mm</code> 여섯 개(<code>TLB_NR_DYN_ASIDS</code>)에만 이 번호를 배정합니다.</p>
 </section>
 <section class="level3" id="kpti-페이지-테이블을-둘로">
 <h3>KPTI: 페이지 테이블을 둘로</h3>
-<p>예전에는 프로세스의 페이지 테이블 하나에 유저 매핑과 커널 매핑이 함께 들어 있었습니다. <code>USER</code> 비트가 꺼진 커널 페이지는 유저 모드에서 접근할 수 없으니 충분하다고 여겼습니다. 2018년에 공개된 Meltdown은 이 가정을 깼습니다. 권한 검사에 걸리는 접근도 추측 실행 중에는 잠깐 수행되고, 그 흔적이 캐시에 남아 커널 메모리를 읽어 낼 수 있었습니다.</p>
+<p>예전에는 프로세스의 페이지 테이블 하나에 유저 매핑과 커널 매핑이 함께 들어 있었습니다. 커널 페이지는 <code>USER</code> 비트가 꺼져 있어 유저 모드에서 접근할 수 없으니, 이것으로 충분하다고 여겼습니다. 2018년에 공개된 Meltdown은 이 가정이 틀렸음을 보였습니다. 권한 검사에 걸릴 접근도 추측 실행 중에는 잠깐 실행되고, 그 결과가 캐시 상태에 반영됩니다. 공격자는 이 캐시 상태를 측정해 커널 메모리의 내용을 읽어 낼 수 있었습니다.</p>
 <figure class="fig" id="fig-kpti-tables"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 352" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>KPTI의 두 PGD: 유저 모드용에는 유저 매핑과 cpu_entry_area만 있고, 커널 모드용에는 유저 매핑과 커널 매핑이 모두 있다. 커널을 드나들 때 CR3를 바꾼다.</title>
 
@@ -432,13 +431,13 @@
   <rect class="box" x="110" y="292" width="540" height="46" rx="10"/>
   <text class="t-s t-ink t-b mid" x="380" y="312">유저 주소의 아래 단계 표(PUD, PMD, PTE)는 한 벌이다</text>
   <text class="t-xs mid" x="380" y="329">두 PGD의 항목이 같은 표를 가리키므로 PTE를 고칠 때 한 곳만 고치면 된다</text>
-</svg></div><figcaption><b>그림 17-3</b>KPTI를 켠 프로세스는 PGD를 두 장 갖습니다. 유저 모드에서 쓰는 쪽에는 커널 진입에 필요한 최소한의 매핑만 있습니다.</figcaption></figure>
-<p><strong>KPTI</strong>(kernel page-table isolation)는 프로세스마다 최상위 표를 두 장 둡니다. 커널 모드용에는 전부가 매핑되어 있고, 유저 모드용에는 유저 매핑과 <code>cpu_entry_area</code>만 있습니다. 매핑이 없으면 추측 실행으로도 읽을 것이 없습니다. 두 PGD는 연속한 8KB에 나란히 놓여 주소의 비트 12만 뒤집으면 서로 오갈 수 있고, 아래 단계의 표는 공유합니다. 대가는 유저와 커널을 오갈 때마다 <code>CR3</code>를 바꾸는 비용입니다(<a href="ch19.html">19장</a>). PCID가 있으면 TLB를 비우지 않고 바꿀 수 있어 부담이 줄어듭니다. Meltdown의 영향을 받지 않는 CPU에서는 KPTI가 켜지지 않습니다.</p>
+</svg></div><figcaption><b>그림 17-3</b>KPTI를 켠 프로세스는 PGD를 두 장 갖습니다. 유저 모드에서 쓰는 PGD는 커널 영역 가운데 커널 진입에 필요한 최소한의 범위만 매핑합니다.</figcaption></figure>
+<p><strong>KPTI</strong>(kernel page-table isolation)는 프로세스마다 최상위 표를 두 장 둡니다. 커널 모드용 표는 유저와 커널의 매핑을 모두 담습니다. 유저 모드용 표도 유저 매핑은 똑같지만, 커널 매핑으로는 진입 코드가 쓰는 <code>cpu_entry_area</code>만 남겨 둡니다. 유저 모드에서 추측 실행이 커널 주소에 접근하더라도, 유저 모드용 표에는 그 주소를 번역할 항목이 없어 커널 메모리의 내용을 가져오지 못합니다. 두 PGD는 연속한 8KB 영역에 이어서 할당됩니다. 덕분에 PGD 주소의 비트 12만 뒤집으면 다른 쪽 PGD의 주소가 됩니다. 그보다 아래 단계의 표는 두 PGD가 공유합니다. 그 대신 유저 모드와 커널 모드를 전환할 때마다 <code>CR3</code>를 바꾸는 비용이 듭니다(<a href="ch19.html">19장</a>). CPU가 PCID를 지원하면 커널은 TLB를 비우지 않고 <code>CR3</code>를 바꿀 수 있고, 그만큼 이 비용이 줄어듭니다. Meltdown의 영향을 받지 않는 CPU에서는 커널이 KPTI를 켜지 않습니다.</p>
 </section>
 </section>
 <section class="level2" id="mm-vma">
 <h2><span class="sec-n">17.3</span>mm_struct와 VMA<a aria-label="이 절의 링크" class="anchor" href="#mm-vma">#</a></h2>
-<p>주소 공간 하나를 대표하는 구조체가 <strong><code>mm_struct</code></strong>입니다. 같은 프로세스의 스레드들은 <code>task_struct-&gt;mm</code>이 같은 <code>mm_struct</code>를 가리킵니다(<a href="ch02.html">2장</a>).</p>
+<p>커널은 주소 공간 하나를 구조체 <strong><code>mm_struct</code></strong> 하나로 나타냅니다. 같은 프로세스에 속한 스레드들은 각자의 <code>task_struct-&gt;mm</code>이 모두 같은 <code>mm_struct</code>를 가리킵니다(<a href="ch02.html">2장</a>).</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/mm_types.h#L1175" rel="noopener" target="_blank">include/linux/mm_types.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/mm_types.h" data-line="1175" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1"><span class="kw">struct</span> mm_struct <span class="op">{</span></span>
 <span id="cb2-2">    <span class="kw">struct</span> <span class="op">{</span></span>
 <span id="cb2-3">        <span class="co">/* ... */</span></span>
@@ -460,9 +459,9 @@
 <span id="cb2-19">    <span class="op">}</span> __randomize_layout<span class="op">;</span></span>
 <span id="cb2-20">    <span class="co">/* ... */</span></span>
 <span id="cb2-21"><span class="op">};</span></span></code></pre></div></div>
-<p>두 장부의 뿌리가 여기 있습니다. <code>mm_mt</code>는 VMA를 담은 메이플 트리이고 <code>pgd</code>는 페이지 테이블의 최상위 표입니다. <code>mmap_lock</code>은 주소 공간 전체를 지키는 읽기-쓰기 세마포어입니다. <code>rss_stat</code>은 실제로 물리 메모리를 차지한 페이지 수를 파일·익명·스왑·공유 메모리로 나눠 셉니다. <code>/proc/PID/status</code>의 <code>VmRSS</code>가 여기서 나옵니다.</p>
-<p>참조 카운트는 둘입니다. <code>mm_users</code>는 이 주소 공간을 쓰는 스레드 수이고, 0이 되면 매핑을 모두 걷어 냅니다. <code>mm_count</code>는 <code>mm_struct</code> 구조체 자체를 붙든 수이고, 0이 되어야 구조체가 해제됩니다.</p>
-<p><strong>VMA</strong>(virtual memory area)는 성질이 같은 연속한 주소 범위 하나입니다.</p>
+<p>두 장부는 모두 이 구조체에서 시작합니다. VMA를 담은 메이플 트리가 <code>mm_mt</code>이고, 페이지 테이블의 최상위 표를 가리키는 포인터가 <code>pgd</code>입니다. <code>mmap_lock</code>은 주소 공간 전체를 보호하는 읽기-쓰기 세마포어입니다. <code>rss_stat</code>은 이 주소 공간이 쓰는 페이지 수를 파일 페이지, 익명 페이지, 스왑으로 내보낸 페이지, 공유 메모리 페이지의 네 종류로 구분해 셉니다. <code>/proc/PID/status</code>의 <code>VmRSS</code>는 이 가운데 스왑을 뺀 세 카운터를 더한 값이고, 실제로 물리 메모리를 차지한 양을 나타냅니다.</p>
+<p><code>mm_struct</code>는 참조 카운트 두 개로 수명을 관리합니다. <code>mm_users</code>는 이 주소 공간을 쓰는 스레드 수이고, 이 값이 0이 되면 커널은 주소 공간의 매핑을 모두 해제합니다. <code>mm_count</code>는 <code>mm_struct</code> 구조체 자체에 대한 참조 수이고, 이 값까지 0이 되어야 구조체의 메모리가 해제됩니다.</p>
+<p><strong>VMA</strong>(virtual memory area)는 권한과 매핑 대상(파일 또는 익명 메모리)이 같은, 연속한 가상 주소 범위 하나를 나타냅니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/mm_types.h#L923" rel="noopener" target="_blank">include/linux/mm_types.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/mm_types.h" data-line="923" id="cb3"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb3-1"><span class="kw">struct</span> vm_area_struct <span class="op">{</span></span>
 <span id="cb3-2">    <span class="co">/* ... */</span></span>
 <span id="cb3-3">    <span class="kw">union</span> <span class="op">{</span></span>
@@ -495,11 +494,11 @@
 <span id="cb3-30">    <span class="co">/* ... */</span></span>
 <span id="cb3-31"><span class="op">}</span> __randomize_layout<span class="op">;</span></span></code></pre></div></div>
 <ul>
-<li><code>[vm_start, vm_end)</code>가 범위입니다. 끝 주소는 포함하지 않습니다.</li>
-<li><code>vm_flags</code>는 <code>VM_READ</code>, <code>VM_WRITE</code>, <code>VM_EXEC</code>, <code>VM_SHARED</code> 같은 성질입니다. 주석이 말하듯 v7.3은 이 필드를 <code>unsigned long</code> 하나에서 비트맵 타입 <code>vma_flags_t</code>로 옮기는 중이라 두 표현이 union으로 겹쳐 있습니다.</li>
-<li><code>vm_file</code>이 <code>NULL</code>이 아니면 파일 매핑이고, <code>vm_pgoff</code>가 파일 안의 시작 위치입니다. <code>NULL</code>이면 익명 매핑입니다.</li>
-<li><code>vm_ops</code>는 이 영역에서 폴트가 났을 때 부를 함수들의 표입니다. 파일시스템이나 드라이버가 채웁니다.</li>
-<li><code>vm_refcnt</code>는 뒤에서 볼 per-VMA 락의 본체입니다.</li>
+<li>VMA의 주소 범위는 <code>[vm_start, vm_end)</code>이고, 끝 주소는 범위에 포함되지 않습니다.</li>
+<li><code>vm_flags</code>는 <code>VM_READ</code>, <code>VM_WRITE</code>, <code>VM_EXEC</code>, <code>VM_SHARED</code> 같은 플래그 비트로 VMA의 권한과 속성을 나타냅니다. 코드의 주석대로 v7.3은 이 필드의 타입을 <code>unsigned long</code> 하나에서 비트맵 타입 <code>vma_flags_t</code>로 바꾸는 중이어서, 두 표현이 union으로 같은 메모리를 공유합니다.</li>
+<li><code>vm_file</code>은 매핑한 파일을 가리키며, 이 값이 <code>NULL</code>이면 익명 매핑입니다. 파일 매핑에서 <code>vm_pgoff</code>는 매핑이 시작되는 파일 안의 오프셋(페이지 단위)입니다.</li>
+<li><code>vm_ops</code>는 이 VMA에서 폴트가 났을 때 커널이 부를 함수들의 표이고, 파일시스템이나 드라이버가 채웁니다.</li>
+<li>per-VMA 락은 <code>vm_refcnt</code> 카운터로 구현합니다. VMA의 읽기 락을 잡는 스레드가 이 값을 1 올립니다(<a href="#vma-lock">per-VMA 락 절</a>).</li>
 </ul>
 <figure class="fig" id="fig-mm-vma-map"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 404" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>mm_struct에서 갈라지는 두 장부: mm_mt 메이플 트리는 VMA를, pgd는 페이지 테이블을 가리킨다. VMA 범위 가운데 일부 PTE에만 물리 페이지가 붙어 있다.</title>
@@ -595,10 +594,10 @@
   <text class="t-xs" x="224" y="383">물리 페이지가 붙은 PTE</text>
   <rect class="ghost dash" x="400" y="370" width="16" height="16"/>
   <text class="t-xs" x="424" y="383">유효한 주소지만 아직 비어 있는 PTE · 첫 접근 때 폴트</text>
-</svg></div><figcaption><b>그림 17-4</b><code>mm_struct</code>에서 두 장부가 갈라집니다. 메이플 트리는 "이 주소가 유효한가"에, 페이지 테이블은 "이 주소가 지금 어느 물리 페이지인가"에 답합니다.</figcaption></figure>
-<p>VMA와 페이지 테이블이 따로 있는 까닭은 둘의 수명과 주인이 다르기 때문입니다. VMA는 프로그램이 <code>mmap()</code>으로 약속받은 범위이고 커널만 봅니다. 페이지 테이블은 그 약속 가운데 지금 물리 메모리가 붙어 있는 부분이고 CPU가 직접 읽습니다. 1GB를 <code>mmap()</code>하면 VMA 하나가 생길 뿐 페이지 테이블은 그대로입니다. 반대로 메모리가 모자라면 커널은 VMA는 그대로 두고 페이지 테이블 항목만 지워 물리 페이지를 거둬 갑니다.</p>
+</svg></div><figcaption><b>그림 17-4</b><code>mm_struct</code>는 두 장부를 모두 가리킵니다. 커널은 주소가 유효한지 확인할 때 메이플 트리를 검색하고, 그 주소에 지금 매핑된 물리 페이지는 페이지 테이블에서 찾습니다.</figcaption></figure>
+<p>VMA와 페이지 테이블은 생기고 사라지는 시점도, 읽는 주체도 다르므로 따로 관리합니다. VMA는 프로그램이 <code>mmap()</code>으로 사용을 허락받은 주소 범위를 기록하는 커널 자료구조이고, CPU는 VMA를 읽지 않습니다. CPU가 주소를 번역할 때 직접 읽는 것은 페이지 테이블이며, 페이지 테이블에는 그 범위 가운데 지금 물리 페이지가 할당된 부분만 기록되어 있습니다. 1GB를 <code>mmap()</code>하면 VMA 하나가 생길 뿐 페이지 테이블은 바뀌지 않습니다. 반대로 메모리가 모자라면 커널은 VMA는 그대로 두고 페이지 테이블 항목만 지워 물리 페이지를 회수합니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>VMA는 <code>/proc/PID/maps</code>의 한 줄입니다.</p>
+<p><code>/proc/PID/maps</code>는 VMA 하나를 한 줄로 보여 줍니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ cat /proc/self/maps
 55d0c4a2b000-55d0c4a2d000 r--p 00000000 fd:01 1311  /usr/bin/cat
 55d0c4a2d000-55d0c4a32000 r-xp 00002000 fd:01 1311  /usr/bin/cat
@@ -606,13 +605,13 @@
 55d0e5c1f000-55d0e5c40000 rw-p 00000000 00:00 0     [heap]
 ...
 7ffd8a1e0000-7ffd8a201000 rw-p 00000000 00:00 0     [stack]</code></pre></div>
-<p>왼쪽부터 <code>vm_start-vm_end</code>, 권한(<code>p</code>는 private, <code>s</code>는 shared), <code>vm_pgoff</code>를 바이트로 바꾼 값, 장치와 아이노드, 파일 이름입니다. 실행 파일 하나가 권한이 다른 여러 VMA로 나뉘어 있습니다.</p>
-<p>약속받은 크기와 실제로 쓰는 크기는 <code>grep -E 'VmSize|VmRSS' /proc/self/status</code>로 견줍니다. <code>VmSize</code>는 모든 VMA 크기의 합이고 <code>VmRSS</code>는 페이지 테이블에 물리 페이지가 붙은 양입니다. 영역별 내역은 <code>/proc/PID/smaps_rollup</code>에 있습니다.</p>
+<p>각 줄은 왼쪽부터 <code>vm_start-vm_end</code>, 권한(<code>p</code>는 private, <code>s</code>는 shared), <code>vm_pgoff</code>를 바이트로 바꾼 값, 장치와 아이노드, 파일 이름입니다. 실행 파일 <code>/usr/bin/cat</code> 하나가 권한이 서로 다른 VMA 여러 개로 매핑되어 있습니다.</p>
+<p>프로세스가 할당받은 주소 공간의 크기와 실제로 쓰는 메모리 양은 <code>grep -E 'VmSize|VmRSS' /proc/self/status</code>로 비교할 수 있습니다. <code>VmSize</code>는 모든 VMA의 크기를 더한 값입니다. 그 가운데 물리 페이지가 실제로 매핑된 부분만 세면 <code>VmRSS</code>가 됩니다. <a href="https://docs.kernel.org/filesystems/proc.html" rel="noopener" target="_blank">VMA별 내역은 <code>/proc/PID/smaps</code>에, 모든 VMA의 합계는 <code>/proc/PID/smaps_rollup</code>에 나옵니다</a>.</p>
 </div>
 </section>
 <section class="level2" id="maple">
 <h2><span class="sec-n">17.4</span>VMA를 담는 메이플 트리<a aria-label="이 절의 링크" class="anchor" href="#maple">#</a></h2>
-<p>커널은 주소 하나를 받아 그것을 포함하는 VMA를 찾는 일을 폴트마다 합니다. 프로세스 하나의 VMA는 수십 개에서 수만 개에 이릅니다. v7.3에서 이 검색을 맡는 자료구조가 <strong>메이플 트리</strong>(maple tree)입니다. 겹치지 않는 범위를 키로 하는 B-트리 계열이고, RCU 아래에서 락 없이 읽을 수 있습니다.</p>
+<p>커널은 폴트가 날 때마다 폴트 주소를 포함하는 VMA를 찾아야 합니다. 프로세스 하나가 가진 VMA는 수십 개에서 수만 개에 이릅니다. v7.3에서 이 검색에 쓰는 자료구조가 <strong>메이플 트리</strong>(maple tree)입니다. 메이플 트리는 겹치지 않는 범위를 키로 하는 B-트리 계열 자료구조이고, RCU 읽기 구간 안에서는 락 없이 읽을 수 있습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/maple_tree.h#L100" rel="noopener" target="_blank">include/linux/maple_tree.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/maple_tree.h" data-line="100" id="cb5"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb5-1"><span class="kw">struct</span> maple_range_64 <span class="op">{</span></span>
 <span id="cb5-2">    <span class="kw">struct</span> maple_pnode <span class="op">*</span>parent<span class="op">;</span></span>
 <span id="cb5-3">    <span class="dt">unsigned</span> <span class="dt">long</span> pivot<span class="op">[</span>MAPLE_RANGE64_SLOTS <span class="op">-</span> <span class="dv">1</span><span class="op">];</span></span>
@@ -630,7 +629,7 @@
 <span id="cb5-15">    <span class="dt">unsigned</span> <span class="dt">long</span> gap<span class="op">[</span>MAPLE_ARANGE64_SLOTS<span class="op">];</span></span>
 <span id="cb5-16">    <span class="kw">struct</span> maple_metadata meta<span class="op">;</span></span>
 <span id="cb5-17"><span class="op">};</span></span></code></pre></div></div>
-<p>노드 하나는 256바이트입니다. <code>pivot[i]</code>는 <code>slot[i]</code>가 맡는 범위의 마지막 주소입니다. 리프의 <code>slot</code>은 VMA 포인터를, 내부 노드의 <code>slot</code>은 자식 노드를 가리킵니다. 64비트에서 리프의 슬롯은 16개(<code>MAPLE_RANGE64_SLOTS</code>)입니다. VMA가 없는 빈 범위도 슬롯 하나를 차지하고 그 값은 <code>NULL</code>입니다.</p>
+<p>노드 하나의 크기는 256바이트입니다. <code>pivot[i]</code>는 <code>slot[i]</code>가 담당하는 범위의 마지막 주소를 나타냅니다. VMA를 가리키는 <code>slot</code>은 리프 노드에만 있고, 내부 노드의 <code>slot</code>은 자식 노드를 가리킵니다. 64비트에서 리프 노드 하나는 슬롯 16개(<code>MAPLE_RANGE64_SLOTS</code>)를 가집니다. VMA가 없는 빈 범위에도 슬롯이 하나 배정되고, 그 슬롯의 값은 <code>NULL</code>입니다.</p>
 <figure class="fig" id="fig-maple-node"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 348" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>메이플 트리의 내부 노드와 리프 노드: 피벗 배열이 각 슬롯이 맡는 범위의 끝 주소를 담고, 리프의 슬롯은 VMA 또는 NULL을, 내부 노드의 슬롯은 자식 노드를 가리킨다</title>
 
@@ -715,22 +714,22 @@
   <text class="t-b" x="156" y="282">주소 0x7200을 찾는다</text>
   <text class="t-s t-ink" x="156" y="303">① 피벗을 왼쪽부터 훑어 0x7200 이상인 첫 칸을 고른다 → 0x8fff</text>
   <text class="t-s t-ink" x="156" y="322">② 같은 칸의 슬롯이 답이다 → VMA B</text>
-</svg></div><figcaption><b>그림 17-5</b>메이플 트리의 노드. 피벗 배열을 훑어 주소가 속한 칸을 찾고 그 칸의 슬롯을 따라 내려갑니다. 내부 노드의 <code>gap</code>은 그 아래에서 가장 큰 빈 범위의 크기입니다.</figcaption></figure>
-<p><code>mm</code>의 트리는 <code>MM_MT_FLAGS</code>로 초기화됩니다. 그 안의 <code>MT_FLAGS_ALLOC_RANGE</code>는 내부 노드를 <code>maple_arange_64</code>로 만들어 <code>gap</code> 배열을 두게 합니다. <code>mmap()</code>이 "길이 N 이상인 빈 자리"를 찾을 때 이 값만 보고 가망 없는 서브트리를 건너뜁니다. <code>MT_FLAGS_USE_RCU</code>는 읽는 쪽이 락 없이 내려갈 수 있게 노드를 RCU 규칙대로 교체하게 합니다. 쓰는 쪽은 <code>mmap_lock</code>을 쓰기로 잡아 서로를 배제합니다(<code>MT_FLAGS_LOCK_EXTERN</code>).</p>
+</svg></div><figcaption><b>그림 17-5</b>메이플 트리의 노드. 검색 코드는 주소를 피벗 값과 차례로 비교해 그 주소가 속한 슬롯을 고르고, 그 슬롯이 가리키는 자식 노드에서 검색을 이어 갑니다. 내부 노드는 슬롯마다 그 서브트리에서 가장 큰 빈 범위의 크기를 <code>gap</code> 배열에 저장합니다.</figcaption></figure>
+<p><code>mm</code>의 트리는 <code>MM_MT_FLAGS</code>로 초기화됩니다. 이 값에 포함된 <code>MT_FLAGS_ALLOC_RANGE</code> 때문에 내부 노드는 <code>maple_arange_64</code> 형식이 되어 <code>gap</code> 배열을 갖습니다. <code>mmap()</code>은 "길이 N 이상인 빈 주소 범위"를 찾을 때 이 값만 보고, 그만한 빈 범위가 없는 서브트리는 검색하지 않고 건너뜁니다. <code>MT_FLAGS_USE_RCU</code>는 트리가 노드를 RCU 규칙에 따라 교체하게 해서, 검색하는 스레드가 락 없이 트리를 읽을 수 있게 합니다. 트리를 고치는 스레드끼리는 트리 자체의 락 대신 바깥 락인 <code>mmap_lock</code>을 쓰기로 잡아 서로를 배제합니다(<code>MT_FLAGS_LOCK_EXTERN</code>).</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>오래된 자료는 VMA가 세 군데에 걸려 있다고 설명합니다. 주소순으로 훑기 위한 연결 리스트(<code>vm_next</code>, <code>vm_prev</code>), 주소로 찾기 위한 RB 트리(<code>mm_rb</code>), 직전에 찾은 VMA를 기억하는 캐시(<code>vmacache</code>)입니다. v7.3의 <code>vm_area_struct</code>에는 <code>vm_next</code>도 RB 노드도 없습니다. 6.1에서 셋이 메이플 트리 하나로 합쳐졌습니다. RB 트리는 노드마다 VMA 하나라 트리가 깊고, 세 구조를 함께 고쳐야 해서 읽는 쪽도 락 없이는 일관된 모습을 볼 수 없었습니다. 메이플 트리는 노드 하나에 범위 여러 개를 담아 깊이를 줄였고, 구조가 하나라 RCU로 읽을 수 있습니다. 다음 절의 per-VMA 락이 이 위에 서 있습니다.</p>
+<p>오래된 자료는 VMA 하나가 자료구조 세 개에 함께 등록되어 있다고 설명합니다. 주소 순서대로 훑기 위한 연결 리스트(<code>vm_next</code>, <code>vm_prev</code>), 주소로 찾기 위한 RB 트리(<code>mm_rb</code>), 직전에 찾은 VMA를 기억하는 캐시(<code>vmacache</code>)입니다. v7.3의 <code>vm_area_struct</code>에는 <code>vm_next</code>도 RB 노드도 없습니다. 6.1에서 이 세 구조를 메이플 트리 하나가 대신하게 되었습니다. RB 트리는 노드 하나에 VMA를 하나만 담아서 트리가 깊었습니다. 또 VMA를 바꿀 때마다 세 구조를 함께 고쳐야 했고, 고치는 도중에는 세 구조가 서로 일치하지 않을 수 있었습니다. VMA를 찾는 코드는 이런 중간 상태를 보지 않으려면 락을 잡아야 했습니다. 메이플 트리는 노드 하나에 범위를 여러 개 담아 트리의 깊이를 줄였고, 자료구조가 하나뿐이어서 RCU로 읽을 수 있습니다. 다음 절의 per-VMA 락은 메이플 트리를 RCU로 읽을 수 있다는 이 성질을 이용합니다.</p>
 </div>
-<p>VMA를 훑는 코드는 트리의 내부를 모릅니다. <code>VMA_ITERATOR()</code>로 반복자를 만들고 <code>for_each_vma()</code>로 돕니다. 주소 하나로 찾을 때는 <code>vma_lookup()</code>이나 <code>find_vma()</code>를 씁니다. <code>find_vma()</code>는 이름과 달리 주소를 포함하는 VMA가 없으면 그 <strong>다음</strong> VMA를 돌려주므로, 결과의 <code>vm_start</code>를 확인해야 합니다.</p>
+<p>VMA를 차례로 훑는 코드는 트리의 내부 구조를 몰라도 됩니다. <code>VMA_ITERATOR()</code>로 반복자를 만들고 <code>for_each_vma()</code>로 VMA를 하나씩 방문합니다. 주소 하나로 VMA를 찾을 때는 <code>vma_lookup()</code>이나 <code>find_vma()</code>를 씁니다. <code>find_vma()</code>는 이름과 달리, 주소를 포함하는 VMA가 없으면 그 주소 <strong>다음</strong>에 오는 VMA를 돌려줍니다. 따라서 <code>find_vma()</code>를 부른 코드는 돌려받은 VMA의 <code>vm_start</code>가 찾던 주소 이하인지 확인해야 합니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>자료구조를 바꾸는 작업은 두 단계로 진행되었습니다. 먼저 커널 전체에서 <code>vma-&gt;vm_next</code>를 직접 따라가던 코드를 반복자 API로 바꿨습니다. 이 단계에서는 동작이 달라지지 않습니다. 그다음 API 뒤의 구현을 메이플 트리로 갈아 끼우고 리스트를 지웠습니다. 수백 군데의 사용처와 핵심 자료구조를 한 번에 바꾸면 문제가 생겼을 때 원인을 좁힐 수 없습니다. 인터페이스를 먼저 세워 사용처를 그 뒤로 모으고 구현 교체는 한 곳에서 한다는 순서는 큰 코드베이스의 리팩터링에 그대로 통합니다. 2024년에 VMA 조작 코드를 <code>mm/mmap.c</code>에서 <code>mm/vma.c</code>로 떼어 낸 것도 같은 맥락입니다. 그 덕분에 이 코드를 유저 공간에서 컴파일해 단위 테스트(<code>tools/testing/vma</code>)로 돌릴 수 있게 되었습니다.</p>
+<p>메이플 트리로 바꾸는 작업은 몇 단계로 진행되었습니다. 먼저 VMA를 메이플 트리에도 기록하기 시작하고, 메이플 트리를 훑는 반복자 API를 추가한 뒤 RB 트리를 지웠습니다. 그다음 커널 전체에서 <code>vma-&gt;vm_next</code>를 직접 따라가던 코드를 하나씩 반복자 API로 바꿨습니다. 반복자도 VMA를 주소 순서대로 방문하므로, 이 단계에서는 동작이 달라지지 않습니다. 사용처를 모두 바꾼 뒤에야 마지막으로 <a href="https://github.com/torvalds/linux/commit/763ecb035029f500d7e6dc99acd1ad299b7726a1" rel="noopener" target="_blank">연결 리스트를 지웠습니다</a>. 수백 군데의 사용처와 핵심 자료구조를 한 번에 바꾸면, 문제가 생겼을 때 어느 변경이 원인인지 찾기 어렵습니다. <a href="https://github.com/torvalds/linux/commit/49b1b8d6f6831026cb105b0eafa18f13db612d86" rel="noopener" target="_blank">2024년에는</a> VMA 조작 코드를 <code>mm/mmap.c</code>에서 <code>mm/vma.c</code>로 분리했습니다. 이 코드를 한 파일에 모은 덕분에, 유저 공간에서 컴파일해 단위 테스트(<code>tools/testing/vma</code>)로 실행할 수 있게 되었습니다.</p>
 </div>
 </section>
 <section class="level2" id="vma-lock">
 <h2><span class="sec-n">17.5</span>mmap_lock과 per-VMA 락<a aria-label="이 절의 링크" class="anchor" href="#vma-lock">#</a></h2>
-<p><code>mmap_lock</code>은 주소 공간에 하나뿐입니다. 옛 자료의 <code>mmap_sem</code>이 5.8에서 이름이 바뀐 것입니다. 페이지 폴트는 VMA를 읽기만 하므로 읽기 락을 잡고, <code>mmap()</code>·<code>munmap()</code>·<code>mprotect()</code>는 VMA를 고치므로 쓰기 락을 잡습니다. 읽는 쪽끼리는 동시에 들어갈 수 있지만, 스레드가 많은 프로그램에서는 두 가지 문제가 남습니다.</p>
+<p><code>mmap_lock</code>은 주소 공간마다 하나뿐인 락입니다. 옛 자료에 나오는 <code>mmap_sem</code>이 이 락의 예전 이름이고, <a href="https://github.com/torvalds/linux/commit/da1c55f1b272f4bd54671d459b39ea7b54944ef9" rel="noopener" target="_blank">5.8에서</a> 지금 이름으로 바뀌었습니다. VMA를 고치는 <code>mmap()</code>, <code>munmap()</code>, <code>mprotect()</code> 같은 호출에는 쓰기 락이 필요하지만, 페이지 폴트 처리는 VMA를 읽기만 하므로 읽기 락으로 충분합니다. 읽기 락은 여러 스레드가 동시에 잡을 수 있지만, 스레드가 많은 프로그램에서는 여전히 두 가지 문제가 생깁니다.</p>
 <ul>
-<li>스레드 하나가 <code>mmap()</code>을 부르면 그동안 다른 모든 스레드의 폴트가 멈춥니다. 서로 관계없는 주소인데도 그렇습니다.</li>
-<li>읽기 락도 공짜가 아닙니다. 세마포어의 카운터 하나를 여러 CPU가 번갈아 고치면서 그 캐시 라인이 CPU 사이를 오갑니다.</li>
+<li>스레드 하나가 <code>mmap()</code>을 부르면, 그 호출이 끝날 때까지 다른 모든 스레드의 폴트 처리가 멈춥니다. 폴트가 난 주소가 <code>mmap()</code>의 대상 범위와 아무 관계가 없어도 마찬가지입니다.</li>
+<li>읽기 락에도 비용이 듭니다. 여러 CPU가 세마포어의 카운터 하나를 번갈아 고치므로, 그 카운터가 담긴 캐시 라인이 CPU 사이를 계속 오갑니다.</li>
 </ul>
 <figure class="fig" id="fig-vma-lock-timeline"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 372" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>mmap_lock만 있을 때와 per-VMA 락이 있을 때의 비교: 한 스레드가 mmap()으로 쓰기 락을 쥔 동안 다른 스레드의 페이지 폴트가 기다리는지 여부</title>
@@ -781,8 +780,8 @@
   <text class="t-s t-ink mid" x="405" y="324">B를 읽기로 잠금 · 처리</text>
 
   <text class="t-s mid" x="380" y="358">폴트는 RCU로 VMA를 찾아 그 VMA의 vm_refcnt만 올린다. mmap_lock은 건드리지 않는다</text>
-</svg></div><figcaption><b>그림 17-6</b>스레드 T1이 <code>mmap()</code>으로 새 영역을 만드는 동안 T2와 T3이 다른 영역에서 폴트를 냅니다. <code>mmap_lock</code>만 있으면 둘 다 기다리고, per-VMA 락이 있으면 기다리지 않습니다.</figcaption></figure>
-<p><strong>per-VMA 락</strong>은 폴트가 필요한 VMA 하나만 잠그게 합니다. 폴트 핸들러는 먼저 이 함수를 부릅니다.</p>
+</svg></div><figcaption><b>그림 17-6</b>스레드 T1이 <code>mmap()</code>으로 새 영역을 만드는 동안 T2와 T3이 다른 VMA에서 폴트를 냅니다. per-VMA 락이 있으면 T2와 T3은 각자의 VMA만 잠그고, T1의 <code>mmap()</code>이 끝나기를 기다리지 않은 채 폴트를 처리합니다. <code>mmap_lock</code>만 있던 커널에서는 두 스레드 모두 T1을 기다려야 했습니다.</figcaption></figure>
+<p><strong>per-VMA 락</strong>을 쓰면 폴트 핸들러는 폴트 주소가 속한 VMA 하나만 잠급니다. 폴트 핸들러가 가장 먼저 부르는 함수는 <code>lock_vma_under_rcu()</code>입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/mmap_lock.c#L296" rel="noopener" target="_blank">mm/mmap_lock.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/mmap_lock.c" data-line="296" id="cb6"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb6-1"><span class="kw">struct</span> vm_area_struct <span class="op">*</span>lock_vma_under_rcu<span class="op">(</span><span class="kw">struct</span> mm_struct <span class="op">*</span>mm<span class="op">,</span></span>
 <span id="cb6-2">                      <span class="dt">unsigned</span> <span class="dt">long</span> address<span class="op">)</span></span>
 <span id="cb6-3"><span class="op">{</span></span>
@@ -818,21 +817,20 @@
 <span id="cb6-33">    count_vm_vma_lock_event<span class="op">(</span>VMA_LOCK_ABORT<span class="op">);</span></span>
 <span id="cb6-34">    <span class="cf">return</span> NULL<span class="op">;</span></span>
 <span id="cb6-35"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 세 군데입니다.</p>
 <ul>
-<li><code>mmap_lock</code>을 잡지 않습니다. RCU 읽기 구간 안에서 메이플 트리를 내려가 VMA를 찾습니다(<a href="ch16.html">16장</a>).</li>
-<li><code>vma_start_read()</code>가 그 VMA의 <code>vm_refcnt</code>를 하나 올립니다. 이것이 읽기 락입니다. 올리는 데 성공하면 RCU 구간을 벗어나도 VMA는 사라지지 않습니다.</li>
-<li>실패하면 기다리지 않고 <code>NULL</code>을 돌려줍니다. 호출한 쪽은 예전처럼 <code>mmap_lock</code>을 잡는 길로 갑니다.</li>
+<li>이 함수는 <code>mmap_lock</code>을 잡지 않고, RCU 읽기 구간 안에서 메이플 트리를 검색해 VMA를 찾습니다(<a href="ch16.html">16장</a>).</li>
+<li><code>vma_start_read()</code>는 찾은 VMA의 <code>vm_refcnt</code>를 1 올리고, 이것으로 그 VMA의 읽기 락을 잡습니다. 카운터를 올리는 데 성공하면 <code>rcu_read_unlock()</code>으로 RCU 읽기 구간을 끝낸 뒤에도 VMA가 해제되지 않습니다.</li>
+<li>VMA의 읽기 락을 잡지 못하면 <code>lock_vma_under_rcu()</code>는 기다리지 않고 <code>NULL</code>을 돌려줍니다. 그러면 폴트 핸들러는 per-VMA 락을 포기하고, 예전처럼 <code>mmap_lock</code>을 읽기로 잡습니다.</li>
 </ul>
-<p>쓰는 쪽은 <code>mmap_lock</code>을 쓰기로 잡은 뒤, 고치려는 VMA마다 <code>vma_start_write()</code>를 부릅니다. 이 함수는 그 VMA에 들어와 있는 읽는 쪽이 모두 나갈 때까지 기다린 다음, <code>mm</code>의 순번 <code>mm_lock_seq</code>를 VMA의 <code>vm_lock_seq</code>에 적습니다. 읽는 쪽은 두 순번이 같으면 "지금 쓰는 중"으로 알고 물러납니다. 쓰기 락을 하나하나 푸는 코드는 없습니다. <code>mmap_write_unlock()</code>이 <code>mm_lock_seq</code>를 올리면 그동안 잠근 VMA 전부가 한꺼번에 풀립니다.</p>
-<p>v7.3에서 per-VMA 락을 쓰는 곳은 폴트만이 아닙니다. <code>/proc/PID/maps</code>·<code>smaps</code>·<code>numa_maps</code> 읽기, TCP 수신 제로카피, userfaultfd의 일부 연산이 같은 길을 씁니다. <code>madvise()</code>도 그렇습니다. <code>mm/madvise.c</code>의 <code>get_lock_mode()</code>는 <code>MADV_DONTNEED</code>, <code>MADV_FREE</code>, 가드 영역 설치·제거에 <code>MADVISE_VMA_READ_LOCK</code>을 돌려줍니다. 앞의 둘은 메모리 할당자가 쓰지 않는 페이지를 커널에 돌려줄 때 부르는 연산입니다. 스레드마다 아레나를 두는 할당자에서는 이 호출이 매우 잦으므로, VMA 하나만 잠그고 끝내는 효과가 큽니다.</p>
+<p><code>mmap_lock</code>을 잡지 않고 폴트를 처리하는 스레드와도 충돌하지 않으려면, VMA를 고치는 코드는 <code>mmap_lock</code>을 쓰기로 잡는 데 더해 고칠 VMA마다 <code>vma_start_write()</code>를 불러야 합니다. 이 함수는 그 VMA의 읽기 락을 잡은 스레드가 모두 락을 풀 때까지 기다린 다음, <code>mm</code>의 순번 <code>mm_lock_seq</code>를 VMA의 <code>vm_lock_seq</code>에 적습니다. <code>vma_start_read()</code>는 먼저 이 두 순번을 비교합니다. 순번이 같으면 다른 스레드가 그 VMA를 고치는 중이므로, 락을 잡지 않은 채 실패를 돌려줍니다. VMA마다 쓰기 락을 따로 푸는 코드는 없습니다. <code>mmap_write_unlock()</code>이 <code>mm_lock_seq</code>를 올리는 순간, 그동안 잠근 모든 VMA에서 두 순번이 달라지고 쓰기 락도 한꺼번에 풀립니다.</p>
+<p>v7.3에서는 폴트 처리 말고도 per-VMA 락을 쓰는 곳이 여럿 있습니다. <code>/proc/PID/maps</code>, <code>smaps</code>, <code>numa_maps</code> 읽기와 TCP 수신 제로카피, userfaultfd의 일부 연산도 per-VMA 락을 씁니다. <code>madvise()</code>도 마찬가지입니다. <code>mm/madvise.c</code>의 <code>get_lock_mode()</code>는 <code>MADV_DONTNEED</code>, <code>MADV_FREE</code>, 가드 영역의 설치와 제거에 <code>MADVISE_VMA_READ_LOCK</code>을 돌려줍니다. <code>MADV_DONTNEED</code>와 <code>MADV_FREE</code>는 메모리 할당자가 쓰지 않는 페이지를 커널에 반환할 때 부르는 연산입니다. 스레드마다 아레나를 두는 할당자는 이 연산을 매우 자주 호출하므로, 잠그는 범위를 VMA 하나로 줄인 효과가 큽니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>per-VMA 락은 "빠른 길을 낙관적으로 시도하고, 안 되면 느린 길로 간다"는 패턴의 본보기입니다. 빠른 길은 흔한 경우만 맡습니다. VMA가 있고, 아무도 고치는 중이 아니고, 폴트를 그 자리에서 끝낼 수 있는 경우입니다. 그 밖의 경우(VMA가 없어 스택을 늘려야 할 때, 디스크에서 페이지가 올라오기를 기다려야 할 때)는 빠른 길에서 풀려 하지 않고 <code>mmap_lock</code>을 잡는 원래 경로로 넘깁니다. 느린 길이 그대로 남아 있으므로 빠른 길은 단순하게 유지됩니다. 큰 락을 쪼갤 때 읽기 경로부터, 실패해도 되는 방식으로 시작한 것도 눈여겨볼 점입니다. 락 구조를 한 번에 뒤집지 않고 가장 뜨거운 경로의 경합부터 걷어 냈습니다.</p>
+<p>per-VMA 락은 "빠른 경로를 낙관적으로 시도하고, 실패하면 느린 경로로 처리한다"는 패턴의 본보기입니다. 빠른 경로는 흔한 경우만 처리합니다. 폴트 주소를 포함하는 VMA가 있어야 하고, 다른 스레드가 그 VMA를 고치고 있지 않아야 하며, 기다리지 않고 폴트 처리를 끝낼 수 있어야 합니다. 그 밖의 경우(VMA가 없어 스택을 늘려야 할 때, 디스크에서 페이지를 읽어 오기를 기다려야 할 때)에는 빠른 경로에서 처리하려 하지 않고 <code>mmap_lock</code>을 잡는 원래 경로에 맡깁니다. 느린 경로가 그대로 남아 있는 덕분에 빠른 경로의 코드는 단순하게 유지됩니다. 또 개발자들은 큰 락의 범위를 줄이는 작업을 읽기 경로부터, 실패하면 원래 경로로 돌아가는 방식으로 시작했습니다. 락 구조 전체를 한 번에 바꾸는 대신, 경합이 가장 심한 폴트 경로부터 <code>mmap_lock</code> 없이 처리하게 했습니다.</p>
 </div>
 </section>
 <section class="level2" id="mmap">
 <h2><span class="sec-n">17.6</span>mmap()이 하는 일<a aria-label="이 절의 링크" class="anchor" href="#mmap">#</a></h2>
-<p><code>mmap()</code> 시스템 콜은 VMA 장부만 고칩니다. x86-64에서 호출은 <code>SYSCALL_DEFINE6(mmap)</code> → <code>ksys_mmap_pgoff()</code> → <code>vm_mmap_pgoff()</code>로 이어지고, 여기서 <code>mmap_lock</code>을 쓰기로 잡은 뒤 <code>do_mmap()</code>을 부릅니다. <code>do_mmap()</code>은 인자를 검사하고, 주소가 지정되지 않았으면 빈 자리를 고르고, <code>prot</code>와 <code>flags</code>를 VMA 플래그로 바꿉니다. 실제로 VMA를 만드는 일은 <code>mm/vma.c</code>의 <code>__mmap_region()</code>이 합니다.</p>
+<p><code>mmap()</code> 시스템 콜은 VMA 장부만 고칩니다. x86-64에서는 <code>SYSCALL_DEFINE6(mmap)</code>, <code>ksys_mmap_pgoff()</code>, <code>vm_mmap_pgoff()</code>, <code>do_mmap()</code>이 차례로 불리고, <code>mmap_lock</code>의 쓰기 락은 그 가운데 <code>vm_mmap_pgoff()</code>가 잡습니다. <code>do_mmap()</code>은 인자를 검사하고, 주소가 지정되지 않았으면 비어 있는 주소 범위를 고르고, <code>prot</code>와 <code>flags</code>를 VMA 플래그로 바꿉니다. 실제로 VMA를 만드는 일은 <code>mm/vma.c</code>의 <code>__mmap_region()</code>이 맡습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/vma.c#L2861" rel="noopener" target="_blank">mm/vma.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/vma.c" data-line="2861" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><span class="dt">static</span> <span class="dt">unsigned</span> <span class="dt">long</span> __mmap_region<span class="op">(</span><span class="kw">struct</span> file <span class="op">*</span>file<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">long</span> addr<span class="op">,</span></span>
 <span id="cb7-2">        <span class="dt">unsigned</span> <span class="dt">long</span> len<span class="op">,</span> vma_flags_t vma_flags<span class="op">,</span></span>
 <span id="cb7-3">        <span class="dt">unsigned</span> <span class="dt">long</span> pgoff<span class="op">,</span> <span class="kw">struct</span> list_head <span class="op">*</span>uf<span class="op">)</span></span>
@@ -865,9 +863,9 @@
 <span id="cb7-30">    <span class="cf">return</span> addr<span class="op">;</span></span>
 <span id="cb7-31">    <span class="co">/* ... */</span></span>
 <span id="cb7-32"><span class="op">}</span></span></code></pre></div></div>
-<p>순서는 넷입니다. <code>__mmap_setup()</code>이 요청 범위와 겹치는 기존 매핑을 걷어 낼 준비를 하고(<code>MAP_FIXED</code>), 주소 공간 한도와 메모리 약정량을 확인합니다. 파일 매핑이면 <code>call_mmap_prepare()</code>가 파일시스템이나 드라이버의 <code>mmap_prepare</code> 훅을 불러 <code>vm_ops</code> 같은 값을 받습니다. 그다음이 <strong>병합</strong>입니다. 새 범위가 앞뒤 VMA와 맞닿아 있고 플래그, 파일, 오프셋이 이어지면 이웃을 늘립니다. 병합할 수 없을 때만 <code>__mmap_new_vma()</code>가 VMA를 할당해 메이플 트리에 넣습니다.</p>
-<p>이 함수는 물리 페이지를 할당하지도 페이지 테이블을 건드리지도 않습니다. 그 일은 첫 접근 때의 페이지 폴트로 미룹니다(<code>MAP_POPULATE</code>는 예외). 이것이 <strong>요구 페이징</strong>(demand paging)입니다.</p>
-<p>매핑의 종류는 두 축으로 나뉩니다.</p>
+<p><code>__mmap_region()</code>에서는 먼저 <code>__mmap_setup()</code>이 요청 범위와 겹치는 기존 매핑을 해제할 준비를 하고(<code>MAP_FIXED</code>), 주소 공간 한도와 메모리 약정량을 확인합니다. 파일 매핑이면 <code>call_mmap_prepare()</code>가 파일시스템이나 드라이버의 <code>mmap_prepare</code> 훅을 불러 <code>vm_ops</code> 같은 값을 받아 옵니다. 그다음 단계가 <strong>병합</strong>입니다. 새 범위의 주소가 앞이나 뒤의 VMA와 연속하고, 그 VMA와 플래그, 파일이 같으며 오프셋도 연속하면, 커널은 새 VMA를 만들지 않고 그 VMA의 범위를 늘립니다. 병합할 수 없을 때만 <code>__mmap_new_vma()</code>가 VMA를 새로 할당해 메이플 트리에 넣습니다.</p>
+<p><code>__mmap_region()</code>은 물리 페이지를 할당하지 않고, 페이지 테이블도 고치지 않습니다. 리눅스가 쓰는 <strong>요구 페이징</strong>(demand paging)에서는 이 두 작업을 프로그램이 그 주소에 처음 접근할 때 나는 페이지 폴트에서 합니다. 단, <code>MAP_POPULATE</code>를 주면 커널은 <code>mmap()</code>이 돌아오기 전에 페이지를 미리 채웁니다.</p>
+<p>매핑은 파일 매핑인지 익명 매핑인지, private인지 shared인지에 따라 네 가지로 구분됩니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 33%"/>
@@ -894,14 +892,14 @@
 </tr>
 </tbody>
 </table></div>
-<p>힙은 <code>brk()</code> 시스템 콜로 늘리는 익명 private VMA이고, 스택은 <code>VM_GROWSDOWN</code> 플래그가 붙은 익명 VMA입니다. 스택 아래의 주소에서 폴트가 나면 커널은 <code>expand_downwards()</code>로 VMA의 <code>vm_start</code>를 내려 줍니다. 이때 바로 아래의 다른 매핑과 <code>stack_guard_gap</code>(기본 256페이지)만큼의 간격이 유지되지 않으면 늘려 주지 않습니다. 스택이 자라다가 이웃 매핑을 덮어쓰는 공격을 막는 장치입니다.</p>
+<p>힙은 <code>brk()</code> 시스템 콜로 크기를 늘리는 익명 private VMA이고, 스택은 <code>VM_GROWSDOWN</code> 플래그가 설정된 익명 VMA입니다. 스택 VMA보다 낮은 주소에서 폴트가 나면 커널은 <code>expand_downwards()</code>로 VMA의 <code>vm_start</code>를 그 주소까지 낮춥니다. 이때 더 낮은 주소에 있는 다른 매핑과의 간격이 <code>stack_guard_gap</code>(기본 256페이지)보다 좁아지면 스택을 늘리지 않습니다. 이 검사는 스택이 커지다가 이웃 매핑의 메모리를 덮어쓰게 만드는 공격을 막습니다.</p>
 <div class="callout note"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-book"></use></svg>참고 · 오버커밋</div>
-<p><code>mmap()</code>이 물리 메모리를 주지 않으므로 커널은 가진 것보다 많이 약속할 수 있습니다. <code>vm.overcommit_memory</code>가 그 정책입니다. 기본값 0은 터무니없이 큰 요청만 거절하고, 1은 무엇이든 받아 주고, 2는 스왑과 물리 메모리의 일정 비율(기본 50%)을 넘겨 약속하지 않습니다. 0이나 1에서는 <code>malloc()</code>이 성공하고도 그 메모리를 실제로 건드리는 순간 메모리가 모자랄 수 있습니다. 그때 벌어지는 일이 <a href="ch18.html">18장</a>의 OOM 킬러입니다.</p>
+<p><code>mmap()</code>이 성공한 시점에는 아직 물리 메모리가 할당되지 않습니다. 커널은 이 점을 이용해 실제로 가진 메모리보다 많은 양을 할당해 주겠다고 약정할 수 있습니다. 이 정책을 정하는 값이 <code>vm.overcommit_memory</code>입니다. 기본값 0은 터무니없이 큰 요청만 거절하고, 1은 모든 요청을 받아들입니다. 2는 약정 총량을 <a href="https://docs.kernel.org/mm/overcommit-accounting.html" rel="noopener" target="_blank">스왑 크기에 물리 메모리 크기의 일정 비율(기본 50%)을 더한 값</a> 이하로 제한합니다. 0이나 1에서는 <code>malloc()</code>이 성공한 뒤에도, 그 메모리에 실제로 처음 접근하는 순간 물리 메모리가 모자랄 수 있습니다. 그때 커널은 <a href="ch18.html">18장</a>의 OOM 킬러로 프로세스를 골라 종료합니다.</p>
 </div>
 </section>
 <section class="level2" id="fault">
 <h2><span class="sec-n">17.7</span>페이지 폴트<a aria-label="이 절의 링크" class="anchor" href="#fault">#</a></h2>
-<p>CPU가 가상 주소를 번역하다가 <code>PRESENT</code>가 꺼진 항목이나 권한이 맞지 않는 항목을 만나면 14번 예외를 일으킵니다. 폴트가 난 주소는 <code>CR2</code> 레지스터에, 이유는 오류 코드에 담깁니다. x86-64의 진입점 <code>exc_page_fault()</code>는 주소가 커널 영역인지 유저 영역인지에 따라 <code>do_kern_addr_fault()</code>나 <code>do_user_addr_fault()</code>로 갑니다. 대부분의 폴트는 뒤쪽입니다.</p>
+<p>CPU는 가상 주소를 번역하다가 <code>PRESENT</code>가 꺼진 항목이나 권한이 맞지 않는 항목을 만나면 14번 예외를 일으킵니다. 이때 CPU는 폴트가 난 주소를 <code>CR2</code> 레지스터에 넣고, 폴트의 원인을 오류 코드로 알려 줍니다. x86-64의 진입점 <code>exc_page_fault()</code>는 커널 영역의 주소에서 난 폴트를 <code>do_kern_addr_fault()</code>에 넘기고, 나머지 폴트는 <code>do_user_addr_fault()</code>에 넘깁니다. 폴트는 대부분 유저 주소에서 나며, 아래 코드는 이런 폴트를 처리하는 <code>do_user_addr_fault()</code>의 일부입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/mm/fault.c#L1331" rel="noopener" target="_blank">arch/x86/mm/fault.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/mm/fault.c" data-line="1331" id="cb8"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb8-1">    <span class="cf">if</span> <span class="op">(!(</span>flags <span class="op">&amp;</span> FAULT_FLAG_USER<span class="op">))</span></span>
 <span id="cb8-2">        <span class="cf">goto</span> lock_mmap<span class="op">;</span></span>
 <span id="cb8-3"></span>
@@ -926,12 +924,12 @@
 <span id="cb8-22">        bad_area_nosemaphore<span class="op">(</span>regs<span class="op">,</span> error_code<span class="op">,</span> address<span class="op">);</span></span>
 <span id="cb8-23">        <span class="cf">return</span><span class="op">;</span></span>
 <span id="cb8-24">    <span class="op">}</span></span></code></pre></div></div>
-<p>앞 절에서 본 구조가 그대로 있습니다. 먼저 per-VMA 락으로 시도하고, VMA를 못 잠갔거나 처리 도중 <code>VM_FAULT_RETRY</code>가 돌아오면 <code>lock_mmap</code>으로 내려가 <code>mmap_lock</code>을 잡고 다시 합니다. 두 길 모두 같은 두 가지를 확인합니다.</p>
+<p>이 코드는 앞 절에서 본 구조를 그대로 따릅니다. 커널은 유저 모드에서 난 폴트를 먼저 per-VMA 락으로 처리해 봅니다. VMA를 잠그지 못했거나 처리 도중 <code>VM_FAULT_RETRY</code>가 돌아오면 실행은 <code>lock_mmap</code> 레이블로 건너뛰고, 그 아래의 <code>lock_mm_and_find_vma()</code>가 <code>mmap_lock</code>을 읽기로 잡으면서 VMA를 다시 찾습니다. 두 경로 모두 다음 두 가지를 확인합니다.</p>
 <ul>
-<li><strong>주소를 포함하는 VMA가 있는가.</strong> 없으면 <code>bad_area_nosemaphore()</code>가 <code>SIGSEGV</code>(<code>SEGV_MAPERR</code>)를 보냅니다. 단 <code>lock_mm_and_find_vma()</code>는 바로 위의 VMA가 <code>VM_GROWSDOWN</code>이면 스택 확장을 먼저 시도합니다.</li>
-<li><strong>VMA의 권한이 이 접근을 허용하는가.</strong> <code>access_error()</code>가 오류 코드와 <code>vm_flags</code>를 견줍니다. 읽기 전용 VMA에 쓰려 했다면 <code>SIGSEGV</code>(<code>SEGV_ACCERR</code>)입니다.</li>
+<li><strong>주소를 포함하는 VMA가 있는가.</strong> 없으면 <code>bad_area_nosemaphore()</code>가 <code>SIGSEGV</code>(<code>SEGV_MAPERR</code>)를 보냅니다. 단, 폴트 주소보다 높은 주소에 있는 다음 VMA가 <code>VM_GROWSDOWN</code>이면 <code>lock_mm_and_find_vma()</code>가 먼저 스택 확장을 시도합니다.</li>
+<li><strong>VMA의 권한이 이 접근을 허용하는가.</strong> <code>access_error()</code>가 오류 코드와 <code>vm_flags</code>를 비교합니다. 읽기 전용 VMA에 쓰려 했다면 프로세스는 <code>SIGSEGV</code>(<code>SEGV_ACCERR</code>)를 받습니다.</li>
 </ul>
-<p>둘 다 통과하면 이 폴트는 프로그램의 잘못이 아닙니다. 약속된 주소인데 페이지 테이블이 아직 따라오지 못한 것입니다. 그 간격을 메우는 함수가 <code>handle_mm_fault()</code>입니다.</p>
+<p>두 검사를 모두 통과했다면 이 폴트는 프로그램의 잘못 때문에 난 것이 아닙니다. VMA는 이 접근을 허용하는데, 페이지 테이블에 아직 그 주소의 항목이 없거나 항목이 VMA의 내용을 반영하지 않았을 뿐입니다. 페이지 테이블을 VMA에 맞게 고치는 함수가 <code>handle_mm_fault()</code>입니다.</p>
 <figure class="fig" id="fig-fault-flow"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 470" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>유저 주소 페이지 폴트의 판단 흐름: VMA가 없으면 SEGV_MAPERR, 권한이 맞지 않으면 SEGV_ACCERR, 둘 다 통과하면 handle_mm_fault()가 PTE 상태에 따라 네 가지 처리 함수로 보낸다</title>
 
@@ -1001,8 +999,8 @@
   <text class="t-xs mid" x="656" y="410">복사하거나 재사용 · COW</text>
 
   <text class="t-s mid" x="380" y="452">PTE를 채우고 돌아가면 CPU가 폴트 났던 명령어를 다시 실행한다</text>
-</svg></div><figcaption><b>그림 17-7</b>유저 주소에서 난 페이지 폴트의 판단 흐름. 왼쪽으로 빠지는 두 갈래는 프로그램의 오류이고, 아래로 내려가는 길은 커널이 페이지 테이블을 채워 주는 정상 경로입니다.</figcaption></figure>
-<p><code>handle_mm_fault()</code>가 부르는 <code>__handle_mm_fault()</code>는 위에서부터 표를 내려갑니다. <code>p4d_alloc()</code>, <code>pud_alloc()</code>, <code>pmd_alloc()</code>을 차례로 불러 없는 단계의 표를 만들고, 할당에 실패하면 <code>VM_FAULT_OOM</code>을 돌려줍니다. PMD 자리가 비어 있고 큰 페이지를 쓸 수 있는 VMA라면 <code>create_huge_pmd()</code>로 2MB 페이지를 통째로 넣고 끝냅니다. 아니면 마지막 단계로 내려갑니다. 갈림길은 <code>handle_pte_fault()</code>에 모여 있습니다.</p>
+</svg></div><figcaption><b>그림 17-7</b>유저 주소에서 난 페이지 폴트의 판단 흐름. 그림에서 왼쪽으로 빠지는 두 갈래는 프로그램의 오류이고, 아래로 이어지는 경로는 커널이 페이지 테이블을 채우는 정상 처리입니다.</figcaption></figure>
+<p><code>handle_mm_fault()</code>가 부르는 <code>__handle_mm_fault()</code>는 PGD부터 한 단계씩 페이지 테이블을 따라갑니다. <code>p4d_alloc()</code>, <code>pud_alloc()</code>, <code>pmd_alloc()</code>을 차례로 불러 아직 없는 단계의 표를 만들고, 할당에 실패하면 <code>VM_FAULT_OOM</code>을 돌려줍니다. PMD 항목이 비어 있고 VMA가 큰 페이지를 쓸 수 있으면 <code>create_huge_pmd()</code>로 2MB 페이지 하나를 PMD 항목에 매핑하고 끝냅니다. 그렇지 않으면 마지막 단계인 PTE를 처리하는 <code>handle_pte_fault()</code>를 부릅니다. <code>handle_pte_fault()</code>는 PTE가 비어 있는지, <code>PRESENT</code>인지, 쓰기가 금지되어 있는지에 따라 처리 함수를 고릅니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/memory.c#L6514" rel="noopener" target="_blank">mm/memory.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/memory.c" data-line="6514" id="cb9"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb9-1"><span class="dt">static</span> vm_fault_t handle_pte_fault<span class="op">(</span><span class="kw">struct</span> vm_fault <span class="op">*</span>vmf<span class="op">)</span></span>
 <span id="cb9-2"><span class="op">{</span></span>
 <span id="cb9-3">    <span class="co">/* ... */</span></span>
@@ -1045,17 +1043,17 @@
 <tr class="odd">
 <td>비어 있음, 익명 VMA</td>
 <td><code>do_anonymous_page()</code></td>
-<td>0으로 채운 새 페이지를 붙입니다.</td>
+<td>0으로 채운 새 페이지를 할당해 매핑합니다.</td>
 </tr>
 <tr class="even">
 <td>비어 있음, 파일 VMA</td>
 <td><code>do_fault()</code></td>
-<td><code>vm_ops-&gt;fault</code>를 불러 페이지 캐시의 페이지를 붙입니다. 읽기·private 쓰기·shared 쓰기로 다시 갈립니다.</td>
+<td><code>vm_ops-&gt;fault</code>를 불러 페이지 캐시의 페이지를 매핑합니다. 읽기, private 쓰기, shared 쓰기마다 처리하는 함수가 다릅니다.</td>
 </tr>
 <tr class="odd">
 <td>비어 있지 않으나 <code>PRESENT</code> 아님</td>
 <td><code>do_swap_page()</code></td>
-<td>스왑에서 읽어 옵니다. 이주 중이라는 표시나 가드 영역 표시 같은 특수 항목도 여기서 처리합니다.</td>
+<td>스왑 장치에서 페이지를 읽어 옵니다. 페이지가 이주 중이라는 표시나 가드 영역 표시 같은 특수 항목도 여기서 처리합니다.</td>
 </tr>
 <tr class="even">
 <td>있지만 쓰기 금지, 쓰기 접근</td>
@@ -1064,23 +1062,23 @@
 </tr>
 </tbody>
 </table></div>
-<p><code>mmap_lock</code>이나 VMA 락은 VMA가 사라지지 않게 할 뿐 페이지 테이블 항목을 지켜 주지 않습니다. 항목을 고칠 때는 그 페이지 테이블 페이지에 딸린 스핀락 <code>vmf-&gt;ptl</code>을 잡습니다. 두 스레드가 같은 주소에서 동시에 폴트를 내면 한쪽이 먼저 채우고, 다른 쪽은 항목이 바뀐 것을 보고 그냥 돌아갑니다.</p>
-<p>디스크를 읽지 않고 끝난 폴트를 <strong>minor 폴트</strong>, 파일이나 스왑에서 읽어 와야 했던 폴트를 <strong>major 폴트</strong>라고 합니다. <code>mm_account_fault()</code>가 <code>VM_FAULT_MAJOR</code> 여부를 보고 태스크의 <code>min_flt</code>나 <code>maj_flt</code>를 올립니다. major 폴트는 디스크를 기다리므로 지연 시간을 볼 때 따로 셉니다.</p>
+<p><code>mmap_lock</code>이나 VMA 락은 VMA가 해제되거나 바뀌지 않게 막을 뿐, 페이지 테이블 항목은 보호하지 않습니다. 커널은 항목을 고칠 때 그 항목이 든 페이지 테이블 페이지의 스핀락 <code>vmf-&gt;ptl</code>을 잡습니다. 두 스레드가 같은 주소에서 동시에 폴트를 내면 한 스레드가 먼저 항목을 채웁니다. 늦게 락을 잡은 스레드는 항목이 이미 바뀐 것을 보고, 항목을 고치지 않은 채 폴트 처리를 끝냅니다.</p>
+<p>처리하는 동안 디스크를 읽지 않고 끝난 폴트는 <strong>minor 폴트</strong>입니다. 파일이나 스왑에서 페이지를 읽어 와야 했다면 <strong>major 폴트</strong>가 됩니다. <code>mm_account_fault()</code>는 결과에 <code>VM_FAULT_MAJOR</code>가 있는지 보고 태스크의 <code>min_flt</code>나 <code>maj_flt</code>를 올립니다. 지연 시간을 분석할 때는 major 폴트 수를 따로 봅니다. major 폴트를 낸 스레드는 디스크 I/O가 끝날 때까지 실행을 이어 가지 못합니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>프로그램 하나가 낸 폴트 수를 셉니다.</p>
+<p><code>perf stat</code>으로 프로그램 하나가 낸 폴트 수를 셀 수 있습니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ perf stat -e page-faults,minor-faults,major-faults ls &gt; /dev/null
                112      page-faults
                112      minor-faults
                  0      major-faults</code></pre></div>
-<p><code>ls</code>처럼 작은 프로그램도 백여 번의 폴트를 냅니다. 실행 파일과 라이브러리를 매핑만 해 두고 처음 건드릴 때 채우기 때문입니다. 누가 폴트를 내는지는 추적점으로 봅니다.</p>
+<p><code>ls</code>처럼 작은 프로그램도 폴트를 백 번 넘게 냅니다. 커널은 실행 파일과 라이브러리를 매핑만 해 두고, 프로그램이 각 페이지에 처음 접근할 때 폴트를 처리하면서 페이지 테이블을 채웁니다. <code>perf stat</code>이 프로그램 하나를 세는 것과 달리, 다음 bpftrace 명령은 시스템 전체에서 유저 모드에 난 폴트를 프로세스 이름(<code>comm</code>)별로 집계합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># bpftrace -e 'tracepoint:exceptions:page_fault_user { @[comm] = count(); }'</code></pre></div>
-<p><code>CONFIG_PER_VMA_LOCK_STATS</code>로 빌드한 커널은 <code>/proc/vmstat</code>의 <code>vma_lock_success</code>와 <code>vma_lock_abort</code>로 per-VMA 락의 성공률을 보여 줍니다.</p>
+<p><code>CONFIG_PER_VMA_LOCK_STATS</code>로 빌드한 커널에서는 <code>/proc/vmstat</code>의 <code>vma_lock_success</code>와 <code>vma_lock_abort</code>를 비교해 per-VMA 락으로 폴트를 처리하는 데 얼마나 자주 성공하는지 볼 수 있습니다.</p>
 </div>
-<p>커널 모드에서 유저 주소를 건드리다 난 폴트도 같은 경로를 탑니다. <code>copy_from_user()</code>가 아직 채워지지 않은 유저 페이지를 읽는 경우입니다. 주소가 아예 유효하지 않으면 커널 코드에는 시그널을 보낼 수 없습니다. 이때 <code>kernelmode_fixup_or_oops()</code>가 예외 테이블에서 폴트가 난 명령어를 찾아, 있으면 미리 정해 둔 복구 지점으로 건너뛰고 없으면 oops를 냅니다. 예외 테이블은 <a href="ch19.html">19장</a>에서 다룹니다.</p>
+<p>커널 모드에서 유저 주소에 접근하다 난 폴트도 같은 경로로 처리됩니다. <code>copy_from_user()</code>가 아직 페이지 테이블이 채워지지 않은 유저 페이지를 읽는 경우가 그렇습니다. 주소가 아예 유효하지 않을 때, 유저 코드가 낸 폴트라면 프로세스에 <code>SIGSEGV</code>를 보내겠지만 커널 코드가 낸 폴트에는 시그널을 쓸 수 없습니다. 이때 <code>kernelmode_fixup_or_oops()</code>가 예외 테이블(<a href="ch19.html">19장</a>)에서 폴트가 난 명령어를 찾고, 그 명령어에 미리 정해 둔 복구 코드가 있으면 그 코드로 건너뜁니다. 예외 테이블에 등록되지 않은 명령어에서 난 폴트라면 oops를 냅니다.</p>
 </section>
 <section class="level2" id="cow">
 <h2><span class="sec-n">17.8</span>쓰기 시 복사<a aria-label="이 절의 링크" class="anchor" href="#cow">#</a></h2>
-<p><code>fork()</code>는 부모의 주소 공간을 자식에게 복사합니다. 메모리 내용을 정말로 복사하면 느리고, 자식이 곧바로 <code>exec()</code>을 부르면 헛일이 됩니다. 그래서 커널은 페이지 테이블만 복사하고 물리 페이지는 공유합니다(<a href="ch01.html">1장</a>). 그 대신 양쪽 모두에서 쓰기를 막습니다.</p>
+<p><code>fork()</code>는 부모의 주소 공간을 자식에게 복사합니다. 메모리 내용을 모두 복사하면 느리고, 자식이 곧바로 <code>exec()</code>을 부르면 복사한 내용을 쓰지도 않고 버리게 됩니다. 이 때문에 커널은 페이지 테이블만 복사하고, 물리 페이지는 부모와 자식이 공유하게 합니다(<a href="ch01.html">1장</a>). 그 대신 부모와 자식 양쪽의 페이지 테이블에서 쓰기를 막습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/memory.c#L1161" rel="noopener" target="_blank">mm/memory.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/memory.c" data-line="1161" id="cb12"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb12-1"><span class="dt">static</span> __always_inline <span class="dt">void</span> __copy_present_ptes<span class="op">(</span><span class="kw">struct</span> vm_area_struct <span class="op">*</span>dst_vma<span class="op">,</span></span>
 <span id="cb12-2">        <span class="kw">struct</span> vm_area_struct <span class="op">*</span>src_vma<span class="op">,</span> pte_t <span class="op">*</span>dst_pte<span class="op">,</span> pte_t <span class="op">*</span>src_pte<span class="op">,</span></span>
 <span id="cb12-3">        pte_t pte<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">long</span> addr<span class="op">,</span> <span class="dt">int</span> nr<span class="op">)</span></span>
@@ -1094,7 +1092,7 @@
 <span id="cb12-11">    <span class="co">/* ... */</span></span>
 <span id="cb12-12">    set_ptes<span class="op">(</span>dst_vma<span class="op">-&gt;</span>vm_mm<span class="op">,</span> addr<span class="op">,</span> dst_pte<span class="op">,</span> pte<span class="op">,</span> nr<span class="op">);</span></span>
 <span id="cb12-13"><span class="op">}</span></span></code></pre></div></div>
-<p>VMA는 여전히 <code>VM_WRITE</code>인데 PTE의 <code>RW</code> 비트만 꺼집니다. 두 장부를 일부러 어긋나게 만든 것입니다. 이후 어느 쪽이든 그 페이지에 쓰면 CPU가 폴트를 내고, VMA가 쓰기를 허용하므로 <code>access_error()</code>는 통과하며, <code>handle_pte_fault()</code>가 "있지만 쓰기 금지"를 보고 <code>do_wp_page()</code>를 부릅니다. 이것이 <strong>쓰기 시 복사</strong>(copy-on-write, COW)입니다.</p>
+<p>VMA에는 여전히 <code>VM_WRITE</code>가 있는데 PTE의 <code>RW</code> 비트만 꺼집니다. <strong>쓰기 시 복사</strong>(copy-on-write, COW)는 이렇게 두 장부의 내용을 일부러 다르게 만들어 두는 기법입니다. 이후 부모와 자식 가운데 어느 쪽이든 그 페이지에 쓰면 CPU가 폴트를 냅니다. VMA가 쓰기를 허용하므로 <code>access_error()</code>는 통과하고, <code>handle_pte_fault()</code>는 PTE가 "있지만 쓰기 금지" 상태인 것을 보고 <code>do_wp_page()</code>를 부릅니다.</p>
 <figure class="fig" id="fig-cow"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 290" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>쓰기 시 복사: fork() 직후 부모와 자식의 PTE가 같은 물리 페이지를 쓰기 금지로 가리키고, 자식이 쓰면 자식만 새 페이지를 받는다</title>
 
@@ -1143,7 +1141,7 @@
   <text class="t-xs mid" x="580" y="234">부모가 나중에 쓰면 복사 없이 RW만 켠다</text>
 
   <text class="t-s mid" x="380" y="274">VMA는 쓰기 가능, PTE는 쓰기 금지. 두 장부가 어긋나 있는 것이 COW 대기 중이라는 표시다</text>
-</svg></div><figcaption><b>그림 17-8</b><code>fork()</code> 직후에는 부모와 자식의 PTE가 같은 물리 페이지를 읽기 전용으로 가리킵니다. 자식이 쓰면 자식만 새 페이지를 받고, 부모의 PTE는 그대로입니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 17-8</b><code>fork()</code> 직후에는 부모와 자식의 PTE가 같은 물리 페이지를 읽기 전용으로 가리킵니다. 자식이 그 페이지에 쓰면 자식의 PTE만 새로 할당한 페이지를 가리키게 되고, 부모의 PTE는 바뀌지 않습니다.</figcaption></figure>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/memory.c#L4380" rel="noopener" target="_blank">mm/memory.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/memory.c" data-line="4380" id="cb13"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb13-1"><span class="dt">static</span> vm_fault_t do_wp_page<span class="op">(</span><span class="kw">struct</span> vm_fault <span class="op">*</span>vmf<span class="op">)</span></span>
 <span id="cb13-2">    __releases<span class="op">(</span>vmf<span class="op">-&gt;</span>ptl<span class="op">)</span></span>
 <span id="cb13-3"><span class="op">{</span></span>
@@ -1162,8 +1160,8 @@
 <span id="cb13-16">    <span class="co">/* ... */</span></span>
 <span id="cb13-17">    <span class="cf">return</span> wp_page_copy<span class="op">(</span>vmf<span class="op">);</span></span>
 <span id="cb13-18"><span class="op">}</span></span></code></pre></div></div>
-<p>복사하기 전에 먼저 <strong>복사할 필요가 있는지</strong> 봅니다. 상대가 이미 자기 사본을 받아 갔거나 종료했다면 이 페이지를 쓰는 것은 나뿐입니다. 그때는 <code>wp_page_reuse()</code>가 <code>RW</code> 비트만 다시 켭니다. 정말 공유 중일 때만 <code>wp_page_copy()</code>가 새 페이지를 할당해 내용을 복사하고 PTE를 새 페이지로 돌립니다.</p>
-<p>같은 발상이 익명 메모리의 첫 접근에도 쓰입니다.</p>
+<p><code>do_wp_page()</code>는 복사하기 전에 먼저 <strong>복사할 필요가 있는지</strong> 확인합니다. 상대 프로세스가 이미 자기 사본을 받았거나 종료했다면, 이 페이지를 쓰는 프로세스는 폴트를 낸 프로세스 하나만 남습니다. 그때는 <code>wp_page_reuse()</code>가 PTE의 <code>RW</code> 비트만 다시 켭니다. 페이지를 실제로 다른 프로세스와 공유하고 있을 때만 <code>wp_page_copy()</code>가 새 페이지를 할당해 내용을 복사하고, PTE가 새 페이지를 가리키도록 바꿉니다.</p>
+<p>익명 메모리에 처음 접근할 때도 커널은 같은 방법으로 할당을 미룹니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/memory.c#L5427" rel="noopener" target="_blank">mm/memory.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/memory.c" data-line="5427" id="cb14"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb14-1"><span class="dt">static</span> vm_fault_t do_anonymous_page<span class="op">(</span><span class="kw">struct</span> vm_fault <span class="op">*</span>vmf<span class="op">)</span></span>
 <span id="cb14-2"><span class="op">{</span></span>
 <span id="cb14-3">    <span class="co">/* ... */</span></span>
@@ -1183,14 +1181,14 @@
 <span id="cb14-17">    folio <span class="op">=</span> alloc_anon_folio<span class="op">(</span>vmf<span class="op">);</span></span>
 <span id="cb14-18">    <span class="co">/* ... */</span></span>
 <span id="cb14-19"><span class="op">}</span></span></code></pre></div></div>
-<p>아직 쓴 적 없는 익명 페이지를 <strong>읽으면</strong> 새 페이지를 주지 않습니다. 시스템에 하나뿐인, 0으로 채워진 <strong>제로 페이지</strong>를 읽기 전용으로 붙입니다. 나중에 쓰면 그때 COW로 진짜 페이지를 받습니다. 처음부터 쓰기 접근이면 <code>alloc_anon_folio()</code>가 바로 페이지를 할당합니다. v7.3에서는 이 함수가 한 페이지가 아니라 여러 페이지짜리 폴리오를 줄 수도 있습니다(<a href="ch18.html">18장</a>).</p>
+<p>프로그램이 아직 쓴 적 없는 익명 페이지를 <strong>읽으면</strong> 커널은 새 페이지를 할당하는 대신 <strong>제로 페이지</strong>를 읽기 전용으로 매핑합니다. 제로 페이지는 0으로 채워져 있고, 시스템 전체에 하나만 있습니다. 나중에 그 주소에 쓰면 그때 COW로 프로세스 전용 페이지를 받습니다. 처음부터 쓰기 접근이면 <code>alloc_anon_folio()</code>가 바로 페이지를 할당합니다. v7.3에서는 이 함수가 한 페이지짜리 대신 여러 페이지짜리 폴리오를 할당할 수도 있습니다(<a href="ch18.html">18장</a>).</p>
 <div class="callout myth"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-cross"></use></svg>흔한 오해</div>
-<p>"<code>fork()</code>는 메모리를 두 배로 쓴다." 아닙니다. 복사되는 것은 VMA와 페이지 테이블이고, 물리 페이지는 누군가 쓸 때 한 장씩 갈라집니다. 다만 페이지 테이블 복사는 매핑된 크기에 비례하므로, 큰 프로세스의 <code>fork()</code>는 그것만으로도 느립니다.</p>
+<p>"<code>fork()</code>는 메모리를 두 배로 쓴다." <code>fork()</code>가 복사하는 것은 VMA와 페이지 테이블이고, 물리 페이지는 부모나 자식이 그 페이지에 쓸 때 한 페이지씩 복사됩니다. 그래도 페이지 테이블을 복사하는 시간은 매핑된 크기에 비례하므로, 메모리를 많이 쓰는 프로세스의 <code>fork()</code>는 페이지 테이블 복사만으로도 느립니다.</p>
 </div>
 </section>
 <section class="level2" id="apis">
 <h2><span class="sec-n">17.9</span>주소 공간을 다루는 그 밖의 인터페이스<a aria-label="이 절의 링크" class="anchor" href="#apis">#</a></h2>
-<p><code>mmap()</code>, <code>munmap()</code>, <code>mprotect()</code>, <code>brk()</code>가 기본이고, 그 위에 용도가 좁은 시스템 콜이 계속 붙어 왔습니다. v7.3에 있는 것 가운데 몇 가지입니다.</p>
+<p>주소 공간을 다루는 기본 시스템 콜은 <code>mmap()</code>, <code>munmap()</code>, <code>mprotect()</code>, <code>brk()</code>이고, v7.3에는 이 밖에도 용도가 좁은 인터페이스가 여럿 있습니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 50%"/>
@@ -1205,15 +1203,15 @@
 <tbody>
 <tr class="odd">
 <td><code>madvise()</code></td>
-<td>범위에 대한 힌트와 요청. <code>MADV_DONTNEED</code>(지금 돌려줌), <code>MADV_FREE</code>(모자라면 가져가도 됨) 등</td>
+<td>주소 범위를 어떻게 쓸지 커널에 알리거나 처리를 요청합니다. <code>MADV_DONTNEED</code>(지금 바로 반환), <code>MADV_FREE</code>(메모리가 모자라면 회수해도 됨) 등</td>
 </tr>
 <tr class="even">
 <td><code>process_madvise()</code></td>
-<td>다른 프로세스의 주소 공간에 <code>madvise()</code>를 겁니다.</td>
+<td>다른 프로세스의 주소 공간에 <code>madvise()</code>와 같은 요청을 적용합니다.</td>
 </tr>
 <tr class="odd">
 <td><code>MADV_GUARD_INSTALL</code></td>
-<td><strong>가드 영역</strong>. VMA를 쪼개지 않고 페이지 테이블에 표시만 남겨, 그 페이지에 접근하면 <code>SIGSEGV</code>가 나게 합니다. 스레드 스택 끝이나 할당자의 버퍼 사이에 가드 페이지를 두어도 VMA 수가 늘지 않습니다.</td>
+<td><strong>가드 영역</strong>. VMA를 쪼개지 않고 페이지 테이블에 표시만 기록해, 그 페이지에 접근하면 <code>SIGSEGV</code>가 나게 합니다. 스레드 스택 끝이나 할당자의 버퍼 사이에 가드 페이지를 두어도 VMA 수가 늘지 않습니다.</td>
 </tr>
 <tr class="even">
 <td><code>mseal()</code></td>
@@ -1225,7 +1223,7 @@
 </tr>
 <tr class="even">
 <td><code>memfd_secret()</code></td>
-<td>커널의 직접 매핑에서도 빠지는 메모리를 만듭니다.</td>
+<td>커널의 직접 매핑에서도 제외되는 메모리를 만듭니다.</td>
 </tr>
 <tr class="odd">
 <td><code>map_shadow_stack()</code></td>
@@ -1233,36 +1231,36 @@
 </tr>
 </tbody>
 </table></div>
-<p>가드 영역은 두 장부의 구도를 잘 보여 줍니다. 예전에는 가드 페이지를 <code>PROT_NONE</code> 매핑으로 만들었고, 그러면 VMA가 셋으로 쪼개졌습니다. 가드 영역은 VMA 장부를 건드리지 않고 페이지 테이블의 빈 항목에 표시만 적습니다. 폴트가 나면 <code>do_swap_page()</code>가 이 표시를 보고 <code>SIGSEGV</code>를 보냅니다.</p>
+<p>가드 영역은 두 장부가 따로 있다는 점을 이용합니다. 예전에는 가드 페이지를 <code>PROT_NONE</code> 매핑으로 만들었고, 그러면 VMA 하나가 셋으로 쪼개졌습니다. 커널은 가드 영역을 설치할 때 VMA를 그대로 두고, 페이지 테이블의 빈 항목에 가드 표시만 적습니다. 그 주소에 접근해 폴트가 나면 <code>do_swap_page()</code>가 이 표시를 보고 <code>SIGSEGV</code>를 보냅니다.</p>
 <div class="history"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-branch"></use></svg>변천사</div>
 <dl>
 <dt>4.14 · 2017</dt>
 <dd>
-x86-64에 5단계 페이지 테이블 지원이 들어옵니다.
+x86-64에 <a href="https://kernelnewbies.org/Linux_4.14#Bigger_memory_limits" rel="noopener" target="_blank">5단계 페이지 테이블 지원</a>이 추가됩니다.
 </dd>
 <dt>4.15 · 2018</dt>
 <dd>
-KPTI. Meltdown에 대응해 유저용과 커널용 페이지 테이블을 나눕니다.
+<a href="https://kernelnewbies.org/Linux_4.15#Meltdown.2FSpectre" rel="noopener" target="_blank">KPTI</a>. Meltdown에 대응해 유저 모드용과 커널 모드용 페이지 테이블을 따로 둡니다.
 </dd>
 <dt>6.1 · 2022</dt>
 <dd>
-메이플 트리. VMA의 연결 리스트와 RB 트리, 조회 캐시를 대신합니다.
+<a href="https://kernelnewbies.org/Linux_6.1#Maple_trees.2C_a_more_efficient_tree_data_structure" rel="noopener" target="_blank">메이플 트리</a>. VMA의 연결 리스트와 RB 트리, 조회 캐시를 대신합니다.
 </dd>
 <dt>6.4 · 2023</dt>
 <dd>
-per-VMA 락. 페이지 폴트가 <code>mmap_lock</code> 없이 처리되기 시작합니다.
+<a href="https://kernelnewbies.org/Linux_6.4#More_scalable_memory_management_with_per-VMA_locks" rel="noopener" target="_blank">per-VMA 락</a>. 페이지 폴트가 <code>mmap_lock</code> 없이 처리되기 시작합니다.
 </dd>
 <dt>6.10 · 2024</dt>
 <dd>
-<code>mseal()</code>.
+<a href="https://kernelnewbies.org/Linux_6.10#mseal.282.29_to_protect_memory_from_unwanted_modificatinos" rel="noopener" target="_blank"><code>mseal()</code></a>로 주소 범위를 봉인할 수 있게 됩니다.
 </dd>
 <dt>6.12 · 2024</dt>
 <dd>
-VMA 조작 코드가 <code>mm/vma.c</code>로 분리되고 유저 공간 단위 테스트가 붙습니다.
+VMA 조작 코드가 <code>mm/vma.c</code>로 분리되고, 이 코드를 유저 공간에서 실행하는 <a href="https://github.com/torvalds/linux/commit/9325b8b5a1cba1fbabe6e8217e248c5f90fd0e13" rel="noopener" target="_blank">단위 테스트</a>가 생깁니다.
 </dd>
 <dt>6.13 · 2025</dt>
 <dd>
-가드 영역(<code>MADV_GUARD_INSTALL</code>).
+<a href="https://kernelnewbies.org/Linux_6.13#Lightweight_guard_pages" rel="noopener" target="_blank">가드 영역</a>(<code>MADV_GUARD_INSTALL</code>).
 </dd>
 </dl>
 </div>
@@ -1270,13 +1268,13 @@ VMA 조작 코드가 <code>mm/vma.c</code>로 분리되고 유저 공간 단위 
 <section class="level2" id="summary">
 <h2>정리<a aria-label="이 절의 링크" class="anchor" href="#summary">#</a></h2>
 <ul>
-<li>x86-64의 주소 공간은 정규 주소 규칙 때문에 아래쪽 유저 절반과 위쪽 커널 절반으로 나뉩니다.</li>
-<li>페이지 테이블은 단계마다 주소 9비트를 색인으로 쓰는 트리입니다. KPTI는 최상위 표를 유저용과 커널용 두 장으로 나눕니다.</li>
-<li>커널은 장부를 두 벌 둡니다. VMA는 유효한 주소 범위와 그 성질을, 페이지 테이블은 지금 붙어 있는 물리 페이지를 적습니다.</li>
-<li>VMA는 <code>mm_struct</code>의 메이플 트리에 들어 있습니다. 범위를 키로 하고 RCU로 읽을 수 있습니다.</li>
-<li>페이지 폴트는 먼저 RCU와 per-VMA 락으로 처리를 시도하고, 안 되면 <code>mmap_lock</code>을 잡는 경로로 갑니다.</li>
-<li><code>mmap()</code>은 VMA만 만들고, 물리 페이지는 첫 접근의 폴트에서 붙습니다. <code>handle_pte_fault()</code>가 PTE의 상태를 보고 익명·파일·스왑·COW로 가릅니다.</li>
-<li>COW는 VMA는 쓰기 가능으로 두고 PTE만 쓰기 금지로 만들어 둔 뒤, 쓰기 폴트에서 복사하거나 재사용하는 기법입니다.</li>
+<li>x86-64에서 쓸 수 있는 가상 주소는 정규 주소뿐입니다. 4단계 페이지 테이블에서 정규 주소는 128TB 크기의 두 범위이고, 리눅스는 높은 범위를 모든 프로세스가 공유하는 커널 공간으로 쓰며 프로세스마다 다른 매핑은 낮은 범위에만 둡니다.</li>
+<li>4단계 페이지 테이블에서 TLB에 번역이 없으면, CPU는 가상 주소를 9비트씩 끊어 표 네 장을 차례로 읽고 마지막 12비트를 페이지 안의 오프셋으로 씁니다. KPTI를 켠 프로세스는 PGD를 두 장 갖고, 유저 모드에서는 커널 매핑을 대부분 뺀 PGD를 씁니다.</li>
+<li>VMA는 유효한 주소 범위와 그 범위의 권한, 매핑 대상을 기록합니다. 페이지 테이블은 각 주소에 지금 매핑된 물리 페이지를 따로 적어 둡니다. VMA가 허용한 주소라도 페이지 테이블에 매핑이 없으면, 그 주소에 처음 접근할 때 폴트가 납니다.</li>
+<li>커널은 프로세스의 VMA를 주소 범위를 키로 삼아 <code>mm_struct</code>의 메이플 트리(<code>mm_mt</code>)에 저장합니다. 노드 하나가 범위를 여러 개 담아 RB 트리보다 트리가 얕고, 폴트 핸들러는 이 트리를 RCU 읽기 구간 안에서 락 없이 검색합니다.</li>
+<li>유저 모드에서 난 페이지 폴트는 먼저 RCU로 찾은 VMA 하나만 잠그고 처리합니다. VMA를 잠글 수 없거나 처리 도중 재시도가 필요하면 그때 <code>mmap_lock</code>을 잡습니다.</li>
+<li><code>mmap()</code>은 VMA만 만들고, 물리 페이지는 처음 접근할 때 나는 폴트에서 할당됩니다. <code>handle_pte_fault()</code>는 PTE의 상태를 보고 익명 페이지, 파일 페이지, 스왑, COW 가운데 어느 처리 함수를 부를지 정합니다.</li>
+<li>COW에서는 VMA가 쓰기를 허용하고 PTE만 쓰기를 금지합니다. 쓰기 폴트가 나면 커널은 페이지를 복사하거나 기존 페이지를 재사용합니다.</li>
 </ul>
 </section>
 <section class="level2" id="quiz">
@@ -1285,22 +1283,22 @@ VMA 조작 코드가 <code>mm/vma.c</code>로 분리되고 유저 공간 단위 
 <p>1GB를 <code>mmap(MAP_PRIVATE|MAP_ANONYMOUS)</code>로 받은 직후와, 그 영역 전체에 1바이트씩 쓴 뒤에 <code>VmSize</code>와 <code>VmRSS</code>는 각각 어떻게 달라집니까? 커널의 어느 자료구조가 바뀐 결과입니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>mmap()</code> 직후에는 <code>VmSize</code>만 1GB 늘어납니다. 메이플 트리에 VMA 하나가 들어가거나 이웃 VMA가 늘어난 것이 전부이고 페이지 테이블은 그대로입니다. 영역에 쓰면 페이지마다 폴트가 나고 <code>do_anonymous_page()</code>가 물리 페이지를 할당해 PTE를 채웁니다. 이때 <code>rss_stat</code>의 익명 페이지 카운터가 올라가 <code>VmRSS</code>가 1GB 늘어납니다.</p>
+<p><code>mmap()</code> 직후에는 <code>VmSize</code>만 1GB 늘어납니다. 메이플 트리에 VMA가 하나 추가되거나 이웃 VMA의 범위가 늘어났을 뿐이고, 페이지 테이블은 바뀌지 않습니다. 영역 전체에 쓰면 페이지마다 폴트가 나고, <code>do_anonymous_page()</code>가 물리 페이지를 할당해 PTE를 채웁니다. 할당한 페이지 수만큼 <code>rss_stat</code>의 익명 페이지 카운터가 올라가, <code>VmRSS</code>도 1GB 늘어납니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>읽기 전용으로 매핑한 파일 영역에 쓰려고 한 경우와, <code>fork()</code> 직후 부모가 자기 힙에 쓰려고 한 경우는 CPU 입장에서 둘 다 "쓰기 금지 PTE에 쓰기"입니다. 커널은 어디에서 둘을 구분합니까?</p>
+<p>읽기 전용으로 매핑한 파일 영역에 쓰려고 한 경우와, <code>fork()</code> 직후 부모가 자기 힙에 쓰려고 한 경우는 CPU가 보기에 똑같습니다. 두 경우 모두 PTE에서 쓰기가 금지된 페이지에 쓰려고 했습니다. 커널은 어디에서 둘을 구분합니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>access_error()</code>에서 구분합니다. 이 함수는 PTE가 아니라 VMA의 <code>vm_flags</code>를 봅니다. 앞의 경우는 VMA에 <code>VM_WRITE</code>가 없으므로 <code>bad_area_access_error()</code>로 가서 <code>SIGSEGV</code>(<code>SEGV_ACCERR</code>)가 나갑니다. 뒤의 경우는 VMA가 <code>VM_WRITE</code>이므로 통과하고, <code>handle_pte_fault()</code>가 PTE가 쓰기 금지인 것을 보고 <code>do_wp_page()</code>로 보냅니다. VMA가 "허용된 것"을, PTE가 "지금 상태"를 적기 때문에 가능한 구분입니다.</p>
+<p><code>access_error()</code>에서 구분합니다. 이 함수는 PTE 대신 VMA의 <code>vm_flags</code>를 검사합니다. 읽기 전용 파일 매핑의 VMA에는 <code>VM_WRITE</code>가 없으므로, 커널은 <code>bad_area_access_error()</code>를 불러 프로세스에 <code>SIGSEGV</code>(<code>SEGV_ACCERR</code>)를 보냅니다. 반면 부모의 힙 VMA는 <code>VM_WRITE</code>를 갖고 있어 이 검사를 통과합니다. 이어서 <code>handle_pte_fault()</code>가 PTE에서 쓰기가 금지된 것을 보고 <code>do_wp_page()</code>를 부릅니다. PTE만 보면 두 쓰기는 똑같이 금지되어 있지만, VMA까지 보면 부모의 힙에 쓴 경우만 허용된 접근입니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p><code>lock_vma_under_rcu()</code>가 VMA를 찾은 뒤에 <code>address</code>가 <code>[vm_start, vm_end)</code> 안에 있는지 다시 확인하는 이유는 무엇입니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>VMA를 찾은 시점과 잠근 시점 사이에 빈틈이 있기 때문입니다. 트리를 내려가는 동안에는 RCU만 쥐고 있으므로 다른 스레드가 그 VMA를 줄이거나 쪼갤 수 있습니다. RCU는 구조체가 해제되지 않게 할 뿐 내용이 바뀌는 것은 막지 않습니다. <code>vm_refcnt</code>를 올린 뒤에야 범위가 고정되므로, 그때 다시 확인해 어긋나 있으면 <code>mmap_lock</code> 경로로 물러납니다.</p>
+<p><code>lock_vma_under_rcu()</code>는 메이플 트리를 RCU 읽기 구간 안에서 검색하고, VMA 락은 검색이 끝난 뒤 <code>vma_start_read()</code>에서야 잡습니다. 검색과 잠금 사이에 다른 스레드가 그 VMA의 범위를 줄이거나 VMA를 둘로 쪼개면, 찾아 둔 VMA가 폴트 주소를 더는 포함하지 않게 됩니다. 게다가 v7.3은 VMA 구조체를 <a href="https://github.com/torvalds/linux/commit/3104138517fc66aad21f4a2487bb572e9fc2e3ec" rel="noopener" target="_blank"><code>SLAB_TYPESAFE_BY_RCU</code></a> 캐시에서 할당합니다. 이 캐시에서는 그사이 VMA가 해제되고, 그 메모리가 다른 VMA로 재사용되었을 수도 있습니다. RCU는 그 메모리가 VMA 구조체로 남아 있게 할 뿐, 내용이 바뀌는 것은 막지 않습니다. VMA의 주소 범위는 <code>vm_refcnt</code>를 올려 VMA 락을 잡은 순간부터 바뀌지 않습니다. 따라서 커널은 그때 폴트 주소가 여전히 그 VMA에 속하는지 다시 확인합니다. 속하지 않으면 VMA 락을 풀고 <code>NULL</code>을 돌려주며, 호출한 <code>do_user_addr_fault()</code>는 per-VMA 락 대신 <code>mmap_lock</code>으로 폴트를 처리합니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>스레드 64개가 각자 자기 아레나에서 <code>malloc()</code>과 <code>free()</code>를 반복하는 프로그램이 있습니다. per-VMA 락이 없던 커널에서 이 프로그램이 <code>mmap_lock</code>에서 경합하던 지점 두 곳과, v7.3에서 각각이 어떻게 달라졌는지 설명해 보세요.</p>
+<p>스레드 64개가 각자 자기 아레나에서 <code>malloc()</code>과 <code>free()</code>를 반복하는 프로그램이 있습니다. per-VMA 락이 없던 커널에서는 이 프로그램의 스레드들이 어떤 두 경우에 <code>mmap_lock</code>을 잡으려고 경합했습니까? v7.3에서는 각 경우에 락을 잡는 방식이 어떻게 달라졌습니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>첫째는 페이지 폴트입니다. 새로 받은 메모리를 처음 건드릴 때마다 <code>mmap_lock</code>을 읽기로 잡았고, 다른 스레드가 <code>mmap()</code>으로 쓰기 락을 쥐면 전부 멈췄습니다. v7.3에서는 <code>lock_vma_under_rcu()</code>로 자기 아레나의 VMA만 잠급니다. 둘째는 할당자가 빈 페이지를 돌려주는 <code>madvise(MADV_DONTNEED)</code>나 <code>MADV_FREE</code>입니다. <code>get_lock_mode()</code>가 이 연산에 <code>MADVISE_VMA_READ_LOCK</code>을 돌려주므로 역시 VMA 하나만 읽기로 잠급니다. <code>mmap()</code>과 <code>munmap()</code> 자체는 여전히 <code>mmap_lock</code>을 쓰기로 잡습니다.</p>
+<p>첫째는 페이지 폴트입니다. 예전에는 새로 받은 메모리에 처음 접근할 때마다 <code>mmap_lock</code>을 읽기로 잡았고, 다른 스레드가 <code>mmap()</code>으로 쓰기 락을 잡으면 모든 스레드의 폴트 처리가 멈췄습니다. v7.3에서는 <code>lock_vma_under_rcu()</code>로 자기 아레나의 VMA만 잠급니다. 둘째는 할당자가 쓰지 않는 페이지를 커널에 반환하는 <code>madvise(MADV_DONTNEED)</code>나 <code>MADV_FREE</code>입니다. v7.3의 <code>madvise()</code>는 이 두 연산을 처리할 때 주소 공간 전체 대신 VMA 하나만 읽기로 잠급니다(<code>get_lock_mode()</code>가 <code>MADVISE_VMA_READ_LOCK</code>을 고릅니다). 단, <code>mmap()</code>과 <code>munmap()</code> 자체는 지금도 <code>mmap_lock</code>을 쓰기로 잡습니다.</p>
 </div></details></div></div>
 
 
@@ -1311,7 +1309,7 @@ VMA 조작 코드가 <code>mm/vma.c</code>로 분리되고 유저 공간 단위 
 <dl class="terms">
 <dt>직접 매핑<small>direct mapping</small></dt>
 <dd>
-물리 메모리 전체를 커널 주소 공간의 한 영역에 차례대로 매핑해 둔 것.
+물리 메모리 전체를 커널 주소 공간의 한 영역에 주소 순서대로 매핑해 둔 것.
 </dd>
 <dt>페이지 테이블<small>page table</small></dt>
 <dd>
@@ -1323,11 +1321,11 @@ VMA 조작 코드가 <code>mm/vma.c</code>로 분리되고 유저 공간 단위 
 </dd>
 <dt>mm_struct</dt>
 <dd>
-주소 공간 하나를 대표하는 구조체. VMA 트리와 페이지 테이블의 뿌리를 가진다.
+주소 공간 하나를 나타내는 구조체. VMA를 담은 메이플 트리와 페이지 테이블의 최상위 표를 가리킨다.
 </dd>
 <dt>VMA<small>virtual memory area</small></dt>
 <dd>
-권한과 뒷받침하는 대상이 같은 연속한 가상 주소 범위. <code>struct vm_area_struct</code>.
+권한과 매핑 대상이 같은, 연속한 가상 주소 범위. <code>struct vm_area_struct</code>.
 </dd>
 <dt>메이플 트리<small>maple tree</small></dt>
 <dd>
@@ -1335,11 +1333,11 @@ VMA 조작 코드가 <code>mm/vma.c</code>로 분리되고 유저 공간 단위 
 </dd>
 <dt>per-VMA 락</dt>
 <dd>
-주소 공간 전체가 아니라 VMA 하나를 잠그는 락. 읽기 쪽은 <code>vm_refcnt</code>를 올려서 잡는다.
+주소 공간 전체 대신 VMA 하나만 잠그는 락. 읽기 락은 <code>vm_refcnt</code>를 올려서 잡는다.
 </dd>
 <dt>요구 페이징<small>demand paging</small></dt>
 <dd>
-매핑할 때가 아니라 처음 접근할 때 물리 페이지를 붙이는 방식.
+매핑할 때 미리 할당하지 않고, 처음 접근할 때 물리 페이지를 할당하는 방식.
 </dd>
 <dt>쓰기 시 복사<small>copy-on-write</small></dt>
 <dd>

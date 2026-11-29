@@ -122,10 +122,10 @@
 <div class="ch-kicker"><span class="ch-no">06</span><span class="part">2부 · 스케줄러</span></div>
 <h1>커널 선점</h1>
 <p class="ch-sub">preempt_count, 선점 모델, 그리고 PREEMPT_LAZY</p>
-<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 50분</span></div>
+<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 55분</span></div>
 <div class="ch-files"><span class="chip-label">읽는 소스</span><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c" target="_blank" rel="noopener">kernel/sched/core.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/preempt.h" target="_blank" rel="noopener">include/linux/preempt.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/include/asm/preempt.h" target="_blank" rel="noopener">arch/x86/include/asm/preempt.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/spinlock_api_smp.h" target="_blank" rel="noopener">include/linux/spinlock_api_smp.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/entry/common.c" target="_blank" rel="noopener">kernel/entry/common.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c" target="_blank" rel="noopener">kernel/sched/fair.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/Kconfig.preempt" target="_blank" rel="noopener">kernel/Kconfig.preempt</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/locking/spinlock_rt.c" target="_blank" rel="noopener">kernel/locking/spinlock_rt.c</a></div>
 </header><div class="lead">
-<p>유저 프로그램은 어느 명령어에서든 끊길 수 있습니다. 타이머 인터럽트가 오면 커널이 CPU를 가져가 다른 태스크에 넘깁니다. 그러면 커널 코드는 어떨까요. 시스템 콜을 처리하던 커널 함수 한가운데에서 다른 태스크로 넘어가도 될까요. 리눅스는 이 질문에 "안 된다"로 시작해서 "스케줄러가 정한다"까지 왔습니다. 이 장은 그 판단이 코드 어디에서 내려지는지 따라갑니다.</p>
+<p>유저 프로그램은 어느 명령어에서든 끊길 수 있습니다. 타이머 인터럽트가 오면 커널이 CPU를 가져가 다른 태스크에 넘깁니다. 그러면 커널 코드는 어떨까요. 시스템 콜을 처리하던 커널 함수 한가운데에서 다른 태스크로 전환해도 될까요. 리눅스의 답은 처음에는 "안 된다"였고, 지금은 "스케줄러가 정한다"입니다. 이 장에서는 그 판단을 내리는 코드를 따라갑니다.</p>
 </div>
 <div class="goals"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-search"></use></svg>이 장에서 답하는 질문</div>
 <ul>
@@ -138,11 +138,11 @@
 </div>
 <section class="level2" id="user-vs-kernel">
 <h2><span class="sec-n">6.1</span>유저 선점과 커널 선점<a aria-label="이 절의 링크" class="anchor" href="#user-vs-kernel">#</a></h2>
-<p><strong>선점</strong>(preemption)은 실행 중인 태스크가 스스로 양보하지 않았는데 스케줄러가 CPU를 빼앗아 다른 태스크에 주는 일입니다. 태스크가 <code>read()</code>에서 데이터를 기다리며 잠드는 것은 선점이 아닙니다. 그것은 자발적인 양보입니다.</p>
-<p>선점은 태스크가 끊긴 자리에 따라 둘로 나뉩니다.</p>
+<p><strong>선점</strong>(preemption)은 실행 중인 태스크가 스스로 양보하지 않았는데 스케줄러가 CPU를 빼앗아 다른 태스크에 주는 일입니다. 태스크가 <code>read()</code>에서 데이터를 기다리며 잠드는 것은 선점이 아닌 자발적인 양보입니다.</p>
+<p>태스크가 어느 모드에서 끊겼는지에 따라 선점을 두 가지로 구분합니다.</p>
 <ul>
-<li><strong>유저 선점</strong>: 태스크가 유저 모드로 돌아가려는 순간에 일어납니다. 시스템 콜이 끝났거나 인터럽트 처리가 끝나 유저 코드로 복귀하기 직전입니다. 이때 커널은 자기 일을 다 마친 상태이므로 언제나 안전합니다. 리눅스는 처음부터 유저 선점을 했습니다.</li>
-<li><strong>커널 선점</strong>: 태스크가 커널 모드에서 실행되는 도중에 일어납니다. 시스템 콜을 처리하던 함수 한가운데일 수 있습니다. 커널이 자료구조를 고치던 중이었다면 위험합니다.</li>
+<li><strong>유저 선점</strong>: 태스크가 유저 모드로 돌아가려는 순간, 곧 시스템 콜이나 인터럽트 처리를 마치고 유저 코드로 복귀하기 직전에 일어납니다. 이 시점에는 커널이 하던 일을 다 마쳤으므로 태스크를 바꿔도 언제나 안전합니다. 리눅스는 처음부터 유저 선점을 지원했습니다.</li>
+<li><strong>커널 선점</strong>: 태스크가 커널 모드에서 실행되는 도중에 일어납니다. 시스템 콜을 처리하던 함수의 한가운데에서 끊길 수도 있습니다. 커널이 자료구조를 고치던 중이었다면 그때 끊는 것은 위험합니다.</li>
 </ul>
 <figure class="fig" id="fig-return-paths"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 408" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>인터럽트에서 돌아가는 두 갈래 길: 유저 모드로 복귀할 때의 유저 선점과 커널 모드로 복귀할 때의 커널 선점</title>
@@ -194,16 +194,16 @@
   <rect class="box gray" x="606" y="332" width="118" height="52" rx="10"/>
   <text class="t-b mid" x="665" y="354">하나라도 거짓</text>
   <text class="t-s mid" x="665" y="373">커널 코드로 복귀</text>
-</svg></div><figcaption><b>그림 6-1</b>인터럽트 처리를 마친 커널은 끊긴 자리가 유저 모드였는지 커널 모드였는지에 따라 다른 길로 돌아갑니다. 커널 선점은 오른쪽 길에서 일어납니다.</figcaption></figure>
-<p>그림의 왼쪽 길은 조건이 하나입니다. 다시 스케줄해 달라는 요청이 있으면 <code>schedule()</code>을 부릅니다. 오른쪽 길은 조건이 둘입니다. 요청이 있어야 하고, <strong>지금 끊어도 안전해야</strong> 합니다. 커널 선점을 이해한다는 것은 이 두 번째 조건을 이해하는 일입니다.</p>
-<p>커널 선점이 없으면 어떻게 될까요. 우선순위가 낮은 태스크가 커널 안에서 긴 반복문을 돌고 있다고 합시다. 그 사이에 오디오 재생 태스크가 깨어나도, 앞의 태스크가 유저 모드로 돌아가거나 스스로 잠들 때까지 기다려야 합니다. 이 기다림이 수십 밀리초가 되면 소리가 끊깁니다. 반대로 커널 선점을 켜면 응답은 빨라지지만 컨텍스트 스위치가 늘고, 커널 곳곳에 "여기서는 끊지 마시오" 표시를 정확히 해 두어야 합니다.</p>
+</svg></div><figcaption><b>그림 6-1</b>인터럽트 처리를 마친 커널은 중단된 코드가 유저 모드였는지 커널 모드였는지에 따라 다른 경로로 복귀합니다. 커널 선점은 오른쪽 경로에서 일어납니다.</figcaption></figure>
+<p>그림의 왼쪽 경로에서는 조건 하나만 확인합니다. 다시 스케줄해 달라는 요청이 있으면 <code>schedule()</code>을 부릅니다. 오른쪽 경로에서는 조건 두 개를 모두 확인합니다. 요청이 있어야 하고, <strong>지금 끊어도 안전해야</strong> 합니다. 커널 선점에서 까다로운 부분은 이 두 번째 조건입니다.</p>
+<p>커널 선점이 없으면 어떻게 될까요. 우선순위가 낮은 태스크가 커널 모드에서 긴 반복문을 돌고 있다고 합시다. 그 사이에 오디오 재생 태스크가 깨어나도, 우선순위가 낮은 태스크가 유저 모드로 돌아가거나 스스로 잠들 때까지 기다려야 합니다. 이 기다림이 수십 밀리초가 되면 소리가 끊깁니다. 반대로 커널 선점을 켜면 응답은 빨라지지만 컨텍스트 스위치가 늘고, 커널 곳곳에 "여기서는 끊지 마시오" 표시를 정확히 해 두어야 합니다.</p>
 </section>
 <section class="level2" id="two-variables">
 <h2><span class="sec-n">6.2</span>두 개의 변수<a aria-label="이 절의 링크" class="anchor" href="#two-variables">#</a></h2>
 <p>커널 선점 여부는 변수 두 개로 정해집니다.</p>
 <ol type="1">
-<li><strong><code>preempt_count</code></strong>: 지금 끊어도 <em>되는가</em>. 0이면 됩니다. 0이 아니면 락을 쥐고 있거나 인터럽트를 처리하는 중이라는 뜻입니다.</li>
-<li><strong><code>TIF_NEED_RESCHED</code></strong>: 지금 끊어야 <em>하는가</em>. 이 플래그가 서 있으면 더 급한 태스크가 기다리고 있다는 뜻입니다.</li>
+<li><strong><code>preempt_count</code></strong>: 지금 끊어도 <em>되는가</em>. 0이면 끊어도 됩니다. 0이 아니면 태스크가 락을 쥐고 있거나 커널이 인터럽트를 처리하는 중입니다.</li>
+<li><strong><code>TIF_NEED_RESCHED</code></strong>: 지금 끊어야 <em>하는가</em>. 현재 태스크보다 급한 태스크가 CPU를 기다린다는 표시입니다.</li>
 </ol>
 <figure class="fig" id="fig-two-variables"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 250" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>커널 선점의 두 조건: preempt_count가 0이고 TIF_NEED_RESCHED가 서 있어야 한다</title>
@@ -231,13 +231,13 @@
   <text class="t-code mid" x="648" y="130">__schedule(SM_PREEMPT)</text>
 
   <text class="t-s mid" x="380" y="236">한쪽이라도 거짓이면 실행 중인 커널 코드는 끊기지 않고 계속된다</text>
-</svg></div><figcaption><b>그림 6-2</b>두 조건이 모두 참일 때만 커널 선점이 일어납니다. 한쪽이라도 거짓이면 실행 중인 커널 코드는 계속 갑니다.</figcaption></figure>
-<p><code>TIF_NEED_RESCHED</code>는 태스크마다 있는 <code>thread_info</code>의 플래그 비트입니다. 스케줄러가 "지금 도는 태스크를 바꿔야겠다"고 판단하면 이 비트를 세웁니다. 판단이 내려지는 곳은 주로 두 군데입니다.</p>
+</svg></div><figcaption><b>그림 6-2</b><code>preempt_count</code>가 0이고 <code>TIF_NEED_RESCHED</code>도 서 있어야 커널 선점이 일어납니다. 한쪽이라도 거짓이면 실행 중인 커널 코드는 끊기지 않고 계속 실행됩니다.</figcaption></figure>
+<p><code>TIF_NEED_RESCHED</code>는 태스크마다 있는 <code>thread_info</code>의 플래그 비트입니다. 스케줄러가 "지금 도는 태스크를 바꿔야겠다"고 판단하면 이 비트를 세웁니다. 스케줄러는 주로 두 시점에 이 판단을 내립니다.</p>
 <ul>
 <li>태스크가 깨어날 때. 깨어난 태스크가 현재 태스크보다 먼저 돌아야 하면 세웁니다.</li>
 <li>틱마다. 현재 태스크가 자기 몫의 시간을 다 썼으면 세웁니다.</li>
 </ul>
-<p>비트를 세우는 함수가 <code>resched_curr()</code>입니다.</p>
+<p>이 비트를 세우는 함수는 <code>resched_curr()</code>입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L1195" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="1195" id="cb1"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><span class="dt">static</span> <span class="dt">void</span> __resched_curr<span class="op">(</span><span class="kw">struct</span> rq <span class="op">*</span>rq<span class="op">,</span> <span class="dt">int</span> tif<span class="op">)</span></span>
 <span id="cb1-2"><span class="op">{</span></span>
 <span id="cb1-3">    <span class="kw">struct</span> task_struct <span class="op">*</span>curr <span class="op">=</span> rq<span class="op">-&gt;</span>curr<span class="op">;</span></span>
@@ -269,16 +269,15 @@
 <span id="cb1-29"><span class="op">{</span></span>
 <span id="cb1-30">    __resched_curr<span class="op">(</span>rq<span class="op">,</span> TIF_NEED_RESCHED<span class="op">);</span></span>
 <span id="cb1-31"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 세 군데입니다.</p>
 <ul>
-<li>이 함수는 <strong>플래그만 세웁니다.</strong> 태스크를 바꾸지 않습니다. 실제 전환은 나중에 누군가 이 플래그를 확인하고 <code>schedule()</code>을 부를 때 일어납니다.</li>
-<li>대상이 다른 CPU에서 도는 태스크라면 <code>smp_send_reschedule()</code>로 그 CPU에 인터럽트(IPI)를 보냅니다. 인터럽트를 받은 CPU는 처리를 마치고 돌아가는 길에 플래그를 확인합니다. 그림 6-1의 바로 그 갈림길입니다.</li>
-<li>인자 <code>tif</code>가 있습니다. 예전에는 플래그가 하나였지만 지금은 <code>TIF_NEED_RESCHED</code>와 <code>TIF_NEED_RESCHED_LAZY</code> 둘 중 하나를 고릅니다. 뒤의 <a href="#lazy">PREEMPT_LAZY 절</a>에서 다룹니다.</li>
+<li><strong><code>resched_curr()</code>를 불러도 태스크는 곧바로 바뀌지 않습니다.</strong> <code>resched_curr()</code>가 플래그를 세워 두면, 나중에 다른 코드가 이 플래그를 확인하고 <code>schedule()</code>을 부를 때 실제 전환이 일어납니다.</li>
+<li>대상이 다른 CPU에서 도는 태스크라면 <code>smp_send_reschedule()</code>로 그 CPU에 인터럽트(IPI)를 보냅니다. 인터럽트를 받은 CPU는 인터럽트 처리를 마치고 복귀하면서, 그림 6-1의 두 복귀 경로 가운데 하나에서 이 플래그를 확인합니다.</li>
+<li>인자 <code>tif</code>는 세울 플래그를 정합니다. 예전에는 플래그가 하나뿐이었지만, 지금은 <code>TIF_NEED_RESCHED</code>와 <code>TIF_NEED_RESCHED_LAZY</code> 가운데 하나를 세웁니다(<a href="#lazy">PREEMPT_LAZY 절</a>).</li>
 </ul>
 </section>
 <section class="level2" id="preempt-count">
 <h2><span class="sec-n">6.3</span>preempt_count의 비트<a aria-label="이 절의 링크" class="anchor" href="#preempt-count">#</a></h2>
-<p><code>preempt_count</code>는 단순한 카운터가 아닙니다. 정수 하나를 여러 칸으로 나눠 서로 다른 것을 셉니다.</p>
+<p><code>preempt_count</code>는 정수 하나의 비트를 여러 칸으로 구분해, 칸마다 서로 다른 것을 세는 변수입니다.</p>
 <figure class="fig" id="fig-preempt-count-bits"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 292" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>x86-64 v7.3의 preempt_count 비트 배치: 선점 0–7, softirq 8–15, hardirq 비활성 16–23, hardirq 24–27, NMI 28–31, 비트 63에 PREEMPT_NEED_RESCHED</title>
 
@@ -378,37 +377,37 @@
 <tbody>
 <tr class="odd">
 <td>선점 카운트</td>
-<td>0–7</td>
+<td>0~7</td>
 <td><code>preempt_disable()</code>, <code>spin_lock()</code></td>
-<td>선점을 끈 횟수. 중첩될 수 있어 카운터입니다.</td>
+<td>선점 끄기의 중첩 깊이. 끌 때마다 1씩 늘고, 다시 켤 때마다 1씩 줄어듭니다.</td>
 </tr>
 <tr class="even">
 <td>softirq 카운트</td>
-<td>8–15</td>
+<td>8~15</td>
 <td><code>local_bh_disable()</code>, softirq 진입</td>
 <td>softirq를 실행 중이거나 막아 둔 상태 (<a href="ch11.html">11장</a>)</td>
 </tr>
 <tr class="odd">
 <td>hardirq 비활성 카운트</td>
-<td>16–23</td>
+<td>16~23</td>
 <td><code>local_interrupt_disable()</code></td>
-<td>인터럽트를 끈 횟수. 중첩을 세기 위한 칸입니다.</td>
+<td>인터럽트 끄기의 중첩 깊이</td>
 </tr>
 <tr class="even">
 <td>hardirq 카운트</td>
-<td>24–27</td>
+<td>24~27</td>
 <td><code>irq_enter()</code></td>
-<td>하드웨어 인터럽트 핸들러 안 (<a href="ch10.html">10장</a>)</td>
+<td>하드웨어 인터럽트 핸들러를 실행 중 (<a href="ch10.html">10장</a>)</td>
 </tr>
 <tr class="odd">
 <td>NMI</td>
-<td>28–</td>
+<td>28~</td>
 <td><code>nmi_enter()</code></td>
-<td>마스크할 수 없는 인터럽트 안</td>
+<td>마스크할 수 없는 인터럽트(NMI)를 처리 중</td>
 </tr>
 </tbody>
 </table></div>
-<p>한 정수에 모아 둔 덕분에 "지금 어떤 컨텍스트인가"를 묻는 질문이 모두 비트 연산 한 번으로 끝납니다.</p>
+<p>이 값들을 모두 정수 하나에 기록하므로, 지금 NMI나 hardirq, softirq를 처리하는 중인지는 비트 연산 한 번으로 알아낼 수 있습니다. 아래 <code>in_task()</code>처럼 여러 칸을 한 번에 검사할 수도 있습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/preempt.h#L154" rel="noopener" target="_blank">include/linux/preempt.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/preempt.h" data-line="154" id="cb3"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb3-1"><span class="pp">#define in_nmi</span><span class="op">()</span><span class="pp">        </span><span class="op">(</span><span class="pp">nmi_count</span><span class="op">())</span></span>
 <span id="cb3-2"><span class="pp">#define in_hardirq</span><span class="op">()</span><span class="pp">        </span><span class="op">(</span><span class="pp">hardirq_count</span><span class="op">())</span></span>
 <span id="cb3-3"><span class="pp">#define in_serving_softirq</span><span class="op">()</span><span class="pp">    </span><span class="op">(</span><span class="pp">softirq_count</span><span class="op">()</span><span class="pp"> </span><span class="op">&amp;</span><span class="pp"> SOFTIRQ_OFFSET</span><span class="op">)</span></span>
@@ -419,13 +418,13 @@
 <span id="cb3-8"><span class="pp">#endif</span></span>
 <span id="cb3-9"><span class="co">/* ... */</span></span>
 <span id="cb3-10"><span class="pp">#define preemptible</span><span class="op">()</span><span class="pp">   </span><span class="op">(</span><span class="pp">preempt_count</span><span class="op">()</span><span class="pp"> </span><span class="op">==</span><span class="pp"> </span><span class="dv">0</span><span class="pp"> </span><span class="op">&amp;&amp;</span><span class="pp"> </span><span class="op">!</span><span class="pp">irqs_disabled</span><span class="op">())</span></span></code></pre></div></div>
-<p><code>preemptible()</code>이 이 절의 결론입니다. 모든 칸이 0이고 인터럽트가 켜져 있을 때만 끊을 수 있습니다. 인터럽트 핸들러 안에서는 hardirq 칸이 0이 아니므로, 인터럽트 핸들러가 선점당하는 일은 없습니다. 인터럽트 컨텍스트와 태스크 컨텍스트의 차이는 <a href="ch13.html">13장</a>에서 자세히 봅니다.</p>
+<p><code>preemptible()</code>은 모든 칸이 0이고 인터럽트가 켜져 있을 때만 참이며, 이때만 태스크를 끊을 수 있습니다. 인터럽트 핸들러도 이 검사 때문에 선점당하지 않습니다. 핸들러가 실행되는 동안에는 hardirq 칸이 0이 아니어서 <code>preemptible()</code>이 언제나 거짓입니다. <a href="ch13.html">13장</a>의 실행 컨텍스트 절은 인터럽트 컨텍스트와 태스크 컨텍스트의 차이를 자세히 설명합니다.</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>많은 자료가 hardirq 카운트를 비트 16–19에, NMI 카운트를 비트 20–23에 그립니다. v7.3에서는 그 자리에 hardirq 비활성 카운트 8비트가 들어왔고, hardirq 카운트는 24–27로 밀렸습니다. NMI는 중첩 깊이를 따로 떼어 CPU별 변수 <code>nmi_nesting</code>에 두고, <code>preempt_count</code>에는 "NMI 안"이라는 사실만 남겼습니다. 비트 번호를 외우지 말고 <code>include/linux/preempt.h</code>의 주석을 확인하는 편이 안전합니다.</p>
+<p>많은 자료가 hardirq 카운트를 비트 16~19에, NMI 카운트를 비트 20~23에 그립니다. <a href="https://github.com/torvalds/linux/commit/9634d860ac15" rel="noopener" target="_blank">v7.3은</a> 비트 16~23에 8비트짜리 hardirq 비활성 카운트를 새로 두었고, 그 위의 비트 24~27을 hardirq 카운트에 씁니다. NMI 칸의 쓰임은 앞의 <code>NMI_BITS</code> 정의에서 보듯 설정에 따라 다릅니다. <code>CONFIG_HAS_SEPARATE_PREEMPT_RESCHED_BITS</code>를 켜는 64비트 아키텍처(x86-64, arm64, s390)에서는 비트 28~31의 4비트가 <a href="https://github.com/torvalds/linux/commit/3b0e2a22d408" rel="noopener" target="_blank">NMI 중첩 깊이를 셉니다</a>. 그 밖의 아키텍처에서는 비트 28 하나가 NMI를 처리 중인지를 나타내고, 중첩 깊이는 CPU별 변수 <code>nmi_nesting</code>이 셉니다. 그림 6-3도 x86-64의 v7.3 배치이므로, 다른 아키텍처나 버전을 읽을 때는 그 커널의 <code>include/linux/preempt.h</code> 주석에서 비트 번호를 확인해야 합니다.</p>
 </div>
 <section class="level3" id="need_resched를-같은-변수에-접어-넣기">
 <h3>need_resched를 같은 변수에 접어 넣기</h3>
-<p>x86에서는 <code>preempt_count</code>가 CPU별 변수 <code>__preempt_count</code>입니다. 여기에 요령이 하나 있습니다. "끊어야 하는가"를 나타내는 비트를 <code>preempt_count</code>의 맨 위 비트에 <strong>뒤집어서</strong> 같이 넣어 둡니다.</p>
+<p>x86에서는 <code>preempt_count</code>가 CPU별 변수 <code>__preempt_count</code>입니다. x86은 "끊어야 하는가"를 나타내는 값도 이 변수의 최상위 비트에 <strong>뒤집어서</strong> 함께 넣어 둡니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/include/asm/preempt.h#L68" rel="noopener" target="_blank">arch/x86/include/asm/preempt.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/include/asm/preempt.h" data-line="68" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><span class="co">/*</span></span>
 <span id="cb4-2"><span class="co"> * We fold the NEED_RESCHED bit into the preempt count such that</span></span>
 <span id="cb4-3"><span class="co"> * preempt_enable() can decrement and test for needing to reschedule with a</span></span>
@@ -440,15 +439,15 @@
 <span id="cb4-12">    <span class="cf">return</span> GEN_UNARY_RMWcc<span class="op">(</span>__pc_dec<span class="op">,</span> __my_cpu_var<span class="op">(</span>__preempt_count<span class="op">),</span> e<span class="op">,</span></span>
 <span id="cb4-13">                   __percpu_arg<span class="op">([</span>var<span class="op">]));</span></span>
 <span id="cb4-14"><span class="op">}</span></span></code></pre></div></div>
-<p>맨 위 비트는 평소에 1입니다. 재스케줄 요청이 오면 0으로 내립니다. 그러면 "카운터가 0이고 요청이 있다"는 두 조건이 "변수 전체가 0이다"라는 조건 하나로 합쳐집니다. <code>preempt_enable()</code>은 <code>dec</code> 명령어 하나로 카운터를 내리고, 그 결과가 0인지 CPU의 제로 플래그만 보면 됩니다.</p>
+<p>최상위 비트는 평소에 1이고, 재스케줄 요청이 오면 0이 됩니다. 그러면 "카운터가 0이고 요청이 있다"는 두 조건이 "변수 전체가 0이다"라는 조건 하나로 합쳐집니다. <code>preempt_enable()</code>은 <code>dec</code> 명령어 하나로 카운터를 내린 뒤, 결과가 0인지는 CPU의 제로 플래그로 바로 판단합니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p><code>preempt_enable()</code>은 커널에서 가장 자주 실행되는 코드에 속합니다. 락을 풀 때마다 불리기 때문입니다. 이런 경로에서는 조건 두 개를 따로 읽고 비교하는 비용도 아깝습니다. 그래서 두 조건을 한 변수에 접어 넣어 명령어 하나로 판정하게 했습니다. 자주 도는 경로일수록 자료의 표현을 바꿔 검사를 싸게 만든다는 발상은 커널 곳곳에 반복해서 나옵니다. 다만 이런 최적화는 읽기 어렵게 만드는 값을 치릅니다. 그래서 위 코드처럼 주석이 구현보다 긴 것이 보통입니다.</p>
+<p><code>preempt_enable()</code>은 락을 풀 때마다 불리므로 커널에서 가장 자주 실행되는 코드에 속합니다. 이런 경로에서는 조건 두 개를 따로 읽고 비교하는 비용도 아깝습니다. 따라서 x86은 두 조건을 한 변수에 접어 넣어 명령어 하나로 판정합니다. 자주 실행되는 경로에서 자료의 표현을 바꿔 검사 비용을 줄이는 기법은 커널 곳곳에서 쓰입니다. 대신 이런 최적화는 코드를 읽기 어렵게 만들어서, 위 코드처럼 구현보다 주석이 긴 경우가 많습니다.</p>
 </div>
 </section>
 </section>
 <section class="level2" id="disable">
 <h2><span class="sec-n">6.4</span>선점을 끄는 코드<a aria-label="이 절의 링크" class="anchor" href="#disable">#</a></h2>
-<p>커널 코드가 "여기서는 끊지 마시오"라고 표시하는 방법이 <code>preempt_disable()</code>입니다.</p>
+<p>커널 코드는 <code>preempt_disable()</code>로 "여기서는 끊지 마시오"라고 표시합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/preempt.h#L239" rel="noopener" target="_blank">include/linux/preempt.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/preempt.h" data-line="239" id="cb5"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb5-1"><span class="pp">#define preempt_disable</span><span class="op">()</span><span class="pp"> </span><span class="op">\</span></span>
 <span id="cb5-2"><span class="cf">do</span><span class="pp"> </span><span class="op">{</span><span class="pp"> </span><span class="op">\</span></span>
 <span id="cb5-3"><span class="pp">    preempt_count_inc</span><span class="op">();</span><span class="pp"> </span><span class="op">\</span></span>
@@ -462,8 +461,8 @@
 <span id="cb5-11"><span class="pp">    </span><span class="cf">if</span><span class="pp"> </span><span class="op">(</span>unlikely<span class="op">(</span><span class="pp">preempt_count_dec_and_test</span><span class="op">()))</span><span class="pp"> </span><span class="op">\</span></span>
 <span id="cb5-12"><span class="pp">        __preempt_schedule</span><span class="op">();</span><span class="pp"> </span><span class="op">\</span></span>
 <span id="cb5-13"><span class="op">}</span><span class="pp"> </span><span class="cf">while</span><span class="pp"> </span><span class="op">(</span><span class="dv">0</span><span class="op">)</span></span></code></pre></div></div>
-<p>끄는 쪽은 카운터를 올리기만 합니다. 켜는 쪽이 중요합니다. 카운터를 내렸더니 0이 되었고 그 사이에 재스케줄 요청이 와 있었다면, 그 자리에서 바로 스케줄러를 부릅니다. 선점을 꺼 둔 동안 미뤄진 요청이 선점을 다시 켜는 순간 처리되는 구조입니다.</p>
-<p><code>barrier()</code>는 컴파일러에게 "이 지점을 넘어 코드를 재배치하지 마시오"라고 알리는 표시입니다. 보호하려는 코드가 최적화 과정에서 카운터 증가보다 앞으로 옮겨지면 안 되기 때문입니다.</p>
+<p><code>preempt_disable()</code>은 카운터를 올린 뒤 아무것도 확인하지 않습니다. 반면 <code>preempt_enable()</code>은 카운터를 내린 뒤, 그 값이 0이고 재스케줄 요청이 와 있으면 곧바로 스케줄러를 부릅니다. 덕분에 선점을 꺼 둔 동안 미뤄진 요청은 선점을 다시 켜는 순간 처리됩니다.</p>
+<p><code>barrier()</code>는 컴파일러가 이 지점의 앞뒤로 코드 순서를 바꾸지 못하게 하는 표시입니다. 보호하려는 코드가 최적화 과정에서 카운터 증가보다 먼저 실행되도록 재배치되면 안 되기 때문입니다.</p>
 <section class="level3" id="spin_lock이-선점을-끄는-이유">
 <h3>spin_lock()이 선점을 끄는 이유</h3>
 <p><code>preempt_disable()</code>을 직접 부르는 코드는 많지 않습니다. 대부분은 스핀락을 통해 부릅니다.</p>
@@ -474,7 +473,7 @@
 <span id="cb6-5">    spin_acquire<span class="op">(&amp;</span>lock<span class="op">-&gt;</span>dep_map<span class="op">,</span> <span class="dv">0</span><span class="op">,</span> <span class="dv">0</span><span class="op">,</span> _RET_IP_<span class="op">);</span></span>
 <span id="cb6-6">    LOCK_CONTENDED<span class="op">(</span>lock<span class="op">,</span> do_raw_spin_trylock<span class="op">,</span> do_raw_spin_lock<span class="op">);</span></span>
 <span id="cb6-7"><span class="op">}</span></span></code></pre></div></div>
-<p>첫 줄이 <code>preempt_disable()</code>입니다. 락을 잡기도 전에 선점부터 끕니다. 이유는 두 가지입니다.</p>
+<p><code>preempt_disable()</code>이 락을 얻는 <code>LOCK_CONTENDED()</code>보다 먼저 불려서, 태스크가 락을 쥐는 순간에는 선점이 이미 꺼져 있습니다. 스핀락을 쥔 태스크가 선점당하면 다음 두 문제가 생깁니다.</p>
 <figure class="fig" id="fig-lock-holder-preemption"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>락 주인 선점: 스핀락을 쥔 태스크 A가 선점당하면 다른 CPU의 태스크 C가 헛돈다. spin_lock()이 선점을 끄면 A는 락을 풀 때까지 끊기지 않는다.</title>
 
@@ -517,20 +516,20 @@
 
   <path class="ln thin blue dash" d="M300 214 V296"/>
   <text class="t-s mid" x="380" y="316">A가 락을 푸는 순간 C가 락을 얻고, 미뤄 둔 B로의 전환도 그때 일어난다</text>
-</svg></div><figcaption><b>그림 6-4</b>스핀락을 쥔 태스크가 선점당하면, 그 락을 기다리는 다른 CPU는 락 주인이 다시 실행될 때까지 헛돕니다.</figcaption></figure>
-<p><strong>첫째, 락 주인이 선점당하면 기다리는 쪽이 CPU를 태웁니다.</strong> 스핀락은 잠들지 않고 반복문을 돌며 기다립니다. 락 주인이 CPU에서 쫓겨나 있으면 기다리는 쪽은 락이 풀릴 가망이 없는데도 계속 돕니다. 그림의 위쪽이 이 상황입니다. 이것을 <strong>락 주인 선점</strong>(lock holder preemption)이라고 합니다.</p>
-<p><strong>둘째, 같은 CPU 안에서 교착이 생깁니다.</strong> 태스크 A가 락을 쥔 채 선점당하고, 같은 CPU에서 이어 실행된 태스크 B가 같은 락을 잡으려 한다고 합시다. B는 돌면서 기다리고, A는 B가 CPU를 놓아야 실행되는데 B는 놓지 않습니다. 스핀락은 "기다리는 동안 락 주인은 다른 CPU에서 실행 중이다"라는 가정 위에서만 성립합니다.</p>
-<p>두 문제 모두 락을 쥔 동안 선점을 꺼서 막습니다. 그래서 스핀락으로 보호되는 구간은 짧아야 하고, 그 안에서 잠들면 안 됩니다. 스핀락과 뮤텍스의 내부는 <a href="ch14.html">14장</a>에서 다룹니다.</p>
+</svg></div><figcaption><b>그림 6-4</b>선점을 끄지 않으면(위) A가 락을 쥔 채 선점당해 있는 내내 CPU 1의 C가 <code>spin_lock()</code>에서 CPU 시간을 헛되이 씁니다. <code>spin_lock()</code>이 선점을 끄면(아래) B로의 전환이 A가 락을 푸는 순간까지 미뤄지고, C도 그때 락을 얻습니다.</figcaption></figure>
+<p><strong>첫째, 락 주인이 선점당하면 락을 기다리는 태스크가 CPU 시간을 헛되이 씁니다.</strong> 스핀락을 기다리는 태스크는 잠들지 않고, 락이 풀렸는지 반복문을 돌며 계속 확인합니다(그림 위쪽의 C). 그런데 락을 푸는 것은 락 주인의 몫이고, 선점당한 락 주인은 CPU를 다시 받을 때까지 실행되지 않습니다. 그 사이에 되풀이하는 확인은 하나도 성공하지 못합니다. 이 현상을 <strong>락 주인 선점</strong>(lock holder preemption)이라고 합니다.</p>
+<p><strong>둘째, 같은 CPU에서 교착이 생깁니다.</strong> 태스크 A가 락을 쥔 채 선점당하고, 같은 CPU에서 이어 실행된 태스크 B가 같은 락을 잡으려 한다고 합시다. B는 돌면서 락을 기다립니다. A가 다시 실행되려면 B가 CPU를 양보해야 하는데, B는 락을 얻을 때까지 양보하지 않습니다. 스핀락은 "기다리는 동안 락 주인은 다른 CPU에서 실행 중이다"라는 가정이 맞을 때만 제대로 동작합니다.</p>
+<p>커널은 락을 쥔 동안 선점을 꺼서 두 문제를 모두 막습니다. 선점을 꺼 두는 만큼 스핀락으로 보호되는 구간은 짧아야 하고, 그 구간에서 잠들면 안 됩니다. 스핀락과 뮤텍스의 구현은 <a href="ch14.html">14장</a>의 주제입니다.</p>
 </section>
 <section class="level3" id="cpu별-데이터">
 <h3>CPU별 데이터</h3>
-<p>선점을 끄는 또 하나의 이유는 CPU별 데이터입니다. 커널은 락 경합을 피하려고 CPU마다 따로 두는 변수를 많이 씁니다. 그런데 선점을 켜 둔 채로 CPU 0의 변수를 읽고, 선점당해 CPU 1로 옮겨진 뒤에 값을 쓰면, 읽은 것과 쓴 것이 서로 다른 CPU의 변수가 됩니다. 그래서 CPU별 데이터를 만질 때는 <code>get_cpu()</code>와 <code>put_cpu()</code>로 감싸 선점을 끕니다.</p>
-<p>선점을 끄는 대신 <strong>다른 CPU로 옮겨지는 것만</strong> 막는 방법도 있습니다. <code>migrate_disable()</code>입니다. 이 경우 태스크는 선점당할 수 있지만 다시 실행될 때 같은 CPU에서 실행됩니다. 실시간 커널에서 선점을 꺼 두는 구간을 줄이려고 들어온 도구이고, 뒤의 <a href="#rt">PREEMPT_RT 절</a>에서 다시 나옵니다.</p>
+<p>CPU별 데이터를 다룰 때도 선점을 꺼야 합니다. 커널은 락 경합을 피하려고 CPU마다 따로 두는 변수를 많이 씁니다. 그런데 태스크가 선점을 켜 둔 채 CPU 0에서 CPU별 변수를 읽은 뒤 선점당하면, 다시 실행될 때는 CPU 1로 옮겨져 있을 수 있습니다. 그 상태에서 값을 쓰면 읽은 변수는 CPU 0의 것이고 쓴 변수는 CPU 1의 것이 됩니다. 따라서 CPU별 데이터를 읽고 쓰는 코드는 <code>get_cpu()</code>와 <code>put_cpu()</code>로 감싸 그동안 선점을 끕니다.</p>
+<p>선점은 허용하고 <strong>다른 CPU로 옮겨지는 것만</strong> 막는 <code>migrate_disable()</code>도 있습니다. 이 함수로 보호한 구간에서 태스크는 선점당할 수 있지만, 다시 실행될 때도 같은 CPU에서 실행됩니다. <code>migrate_disable()</code>은 실시간 커널에서 선점을 꺼 두는 구간을 줄이려고 도입되었으며, 뒤의 <a href="#rt">PREEMPT_RT 절</a>에서 다시 나옵니다.</p>
 </section>
 </section>
 <section class="level2" id="where">
 <h2><span class="sec-n">6.5</span>선점이 일어나는 자리<a aria-label="이 절의 링크" class="anchor" href="#where">#</a></h2>
-<p>재스케줄 요청은 플래그일 뿐이라고 했습니다. 그 플래그를 확인하는 자리는 정해져 있습니다.</p>
+<p>앞에서 본 대로 재스케줄 요청은 플래그를 세우는 데서 끝납니다. 커널이 그 플래그를 확인하는 지점은 정해져 있습니다.</p>
 <figure class="fig" id="fig-entry-points"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 326" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>스케줄러로 들어가는 네 가지 길: 유저 모드 복귀, 인터럽트에서 커널로 복귀, preempt_enable(), 자발적 양보</title>
 
@@ -569,8 +568,8 @@
   <text class="t-s mid" x="674" y="178">컨텍스트 스위치</text>
 
   <text class="t-s mid" x="380" y="310">②와 ③은 NONE·VOLUNTARY에서 닫혀 있고 FULL·LAZY·RT에서 열린다</text>
-</svg></div><figcaption><b>그림 6-5</b>스케줄러로 들어가는 네 가지 길. 가운데 두 길이 커널 선점이고, 선점 모델에 따라 열리거나 닫힙니다.</figcaption></figure>
-<p><strong>① 유저 모드로 돌아갈 때.</strong> 유저 선점입니다. 모든 선점 모델에서 열려 있습니다.</p>
+</svg></div><figcaption><b>그림 6-5</b>스케줄러로 들어가는 네 가지 경로. 가운데 두 경로가 커널 선점이며, 선점 모델에 따라 켜지거나 꺼집니다.</figcaption></figure>
+<p><strong>① 유저 모드로 돌아갈 때.</strong> 유저 선점이며, 모든 선점 모델에서 일어납니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/entry/common.c#L42" rel="noopener" target="_blank">kernel/entry/common.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/entry/common.c" data-line="42" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><span class="dt">static</span> __always_inline <span class="dt">unsigned</span> <span class="dt">long</span> __exit_to_user_mode_loop<span class="op">(</span><span class="kw">struct</span> pt_regs <span class="op">*</span>regs<span class="op">,</span></span>
 <span id="cb7-2">                                  <span class="dt">unsigned</span> <span class="dt">long</span> ti_work<span class="op">)</span></span>
 <span id="cb7-3"><span class="op">{</span></span>
@@ -590,7 +589,7 @@
 <span id="cb7-17">    <span class="op">}</span></span>
 <span id="cb7-18"><span class="co">/* ... */</span></span>
 <span id="cb7-19"><span class="op">}</span></span></code></pre></div></div>
-<p><strong>② 인터럽트를 마치고 커널 코드로 돌아갈 때.</strong> 커널 선점의 대표적인 자리입니다.</p>
+<p><strong>② 인터럽트를 마치고 커널 코드로 돌아갈 때.</strong> 커널 선점이 일어나는 대표적인 경로입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/entry/common.c#L137" rel="noopener" target="_blank">kernel/entry/common.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/entry/common.c" data-line="137" id="cb8"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb8-1"><span class="dt">void</span> raw_irqentry_exit_cond_resched<span class="op">(</span><span class="dt">void</span><span class="op">)</span></span>
 <span id="cb8-2"><span class="op">{</span></span>
 <span id="cb8-3">    <span class="cf">if</span> <span class="op">(!</span>preempt_count<span class="op">())</span> <span class="op">{</span></span>
@@ -602,7 +601,7 @@
 <span id="cb8-9">            preempt_schedule_irq<span class="op">();</span></span>
 <span id="cb8-10">    <span class="op">}</span></span>
 <span id="cb8-11"><span class="op">}</span></span></code></pre></div></div>
-<p>앞에서 본 두 조건이 그대로 있습니다. <code>!preempt_count()</code>가 "끊어도 되는가"이고 <code>need_resched()</code>가 "끊어야 하는가"입니다.</p>
+<p>이 함수는 앞에서 본 두 조건을 그대로 검사합니다. <code>!preempt_count()</code>가 "끊어도 되는가"이고 <code>need_resched()</code>가 "끊어야 하는가"입니다.</p>
 <p><strong>③ <code>preempt_enable()</code>에서 카운터가 0이 될 때.</strong> 선점을 꺼 둔 동안 요청이 와 있었으면 여기서 처리합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L7445" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="7445" id="cb9"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb9-1"><span class="dt">static</span> <span class="dt">void</span> __sched notrace preempt_schedule_common<span class="op">(</span><span class="dt">void</span><span class="op">)</span></span>
 <span id="cb9-2"><span class="op">{</span></span>
@@ -631,17 +630,17 @@
 <span id="cb9-25">        <span class="cf">return</span><span class="op">;</span></span>
 <span id="cb9-26">    preempt_schedule_common<span class="op">();</span></span>
 <span id="cb9-27"><span class="op">}</span></span></code></pre></div></div>
-<p><strong>④ 스스로 양보할 때.</strong> 태스크가 잠들면서 <code>schedule()</code>을 부르거나, 긴 반복문 중간에 <code>cond_resched()</code>를 부르는 경우입니다. 이것은 선점이 아니라 자발적 양보입니다.</p>
+<p><strong>④ 스스로 양보할 때.</strong> 태스크가 잠들면서 <code>schedule()</code>을 부르거나, 긴 반복문 중간에 <code>cond_resched()</code>를 부르는 경우입니다. 태스크가 스스로 CPU를 양보하므로 엄밀히는 선점으로 치지 않습니다.</p>
 <section class="level3" id="sm_preempt가-구분하는-것">
 <h3>SM_PREEMPT가 구분하는 것</h3>
-<p>②와 ③은 <code>__schedule(SM_PREEMPT)</code>를, ①과 ④는 <code>__schedule(SM_NONE)</code>을 부릅니다. 이 인자는 태스크가 <strong>왜</strong> 스케줄러에 들어왔는지 알려 줍니다.</p>
-<p>태스크가 잠들 때는 보통 이렇게 합니다. 먼저 자기 상태를 <code>TASK_INTERRUPTIBLE</code>로 바꾸고, 조건을 한 번 더 확인하고, <code>schedule()</code>을 부릅니다. 스케줄러는 상태가 <code>TASK_RUNNING</code>이 아닌 태스크를 런큐에서 뺍니다. 그런데 상태를 바꾼 직후, <code>schedule()</code>을 부르기 전에 선점당하면 어떻게 될까요. 스케줄러가 이 태스크를 런큐에서 빼 버리면 아직 조건 확인도 못 한 태스크가 영영 잠들 수 있습니다.</p>
-<p>그래서 <code>SM_PREEMPT</code>로 들어온 경우에는 태스크 상태가 무엇이든 런큐에서 빼지 않습니다. 선점당한 태스크는 여전히 실행 가능한 태스크입니다. 태스크 상태와 대기 큐는 <a href="ch03.html">3장</a>, <code>__schedule()</code>의 전체 흐름은 <a href="ch04.html">4장</a>에서 봅니다.</p>
+<p>②와 ③에서는 <code>__schedule(SM_PREEMPT)</code>를 부릅니다. 유저 모드로 돌아갈 때(①)와 태스크가 잠들 때는 <code>schedule()</code>이 <code>__schedule(SM_NONE)</code>을 부릅니다. 이 인자는 태스크가 <strong>왜</strong> 스케줄러에 들어왔는지 알려 줍니다. ④의 <code>cond_resched()</code>는 자발적 양보이지만, 내부에서 ③과 같은 <code>preempt_schedule_common()</code>을 <a href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L7803" rel="noopener" target="_blank">부르므로</a> <code>SM_PREEMPT</code>로 들어갑니다.</p>
+<p>잠들려는 태스크는 보통 자기 상태부터 <code>TASK_INTERRUPTIBLE</code>로 바꿉니다. 그다음 기다리던 조건을 한 번 더 확인하고, 조건이 아직 참이 아니면 <code>schedule()</code>을 부릅니다. 스케줄러는 상태가 <code>TASK_RUNNING</code>이 아닌 태스크를 런큐에서 뺍니다. 그런데 태스크가 상태를 바꾼 직후, <code>schedule()</code>을 부르기 전에 선점당할 수도 있습니다. 이때 스케줄러가 이 태스크를 런큐에서 빼 버리면, 조건을 다시 확인하지도 못한 태스크가 영영 잠들 수 있습니다.</p>
+<p>이 때문에 <code>__schedule()</code>은 <code>SM_PREEMPT</code>로 불리면 태스크 상태가 무엇이든 그 태스크를 런큐에서 빼지 않습니다. 스케줄러는 선점당한 태스크를 상태값과 상관없이 여전히 실행 가능한 태스크로 다룹니다. 태스크 상태와 대기 큐(<a href="ch03.html">3장</a>), <code>__schedule()</code>의 전체 흐름(<a href="ch04.html">4장</a>)은 앞 장에서 설명했습니다.</p>
 </section>
 </section>
 <section class="level2" id="models">
 <h2><span class="sec-n">6.6</span>선점 모델<a aria-label="이 절의 링크" class="anchor" href="#models">#</a></h2>
-<p>그림 6-5의 가운데 두 길을 얼마나 열어 둘지가 <strong>선점 모델</strong>입니다. 커널을 빌드할 때 고릅니다.</p>
+<p>커널 선점을 어디까지 허용할지, 다시 말해 그림 6-5의 가운데 두 경로를 쓸지 정하는 설정이 <strong>선점 모델</strong>입니다. 선점 모델은 커널을 빌드할 때 고릅니다.</p>
 <figure class="fig" id="fig-models-timeline"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 476" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>선점 모델별로 깨어난 태스크 D가 CPU를 받는 시점: NONE은 유저 모드 복귀, VOLUNTARY는 양보 지점, LAZY는 다음 틱, FULL은 스핀락 해제, RT는 인터럽트 복귀 직후</title>
 
@@ -736,7 +735,7 @@
 <tr class="header">
 <th>모델</th>
 <th>Kconfig</th>
-<th>커널 코드가 끊기는 자리</th>
+<th>커널 코드가 끊기는 지점</th>
 <th>겨냥한 용도</th>
 </tr>
 </thead>
@@ -750,20 +749,20 @@
 <tr class="even">
 <td>VOLUNTARY</td>
 <td><code>PREEMPT_VOLUNTARY</code></td>
-<td>위에 더해 <code>might_sleep()</code> 자리</td>
+<td>NONE의 지점에 더해 <code>might_sleep()</code>을 부르는 지점</td>
 <td>데스크톱</td>
 </tr>
 <tr class="odd">
 <td>FULL</td>
 <td><code>PREEMPT</code></td>
-<td><code>preempt_count</code>가 0인 모든 자리</td>
-<td>지연 시간이 중요한 데스크톱·임베디드</td>
+<td><code>preempt_count</code>가 0인 모든 지점</td>
+<td>지연 시간이 중요한 데스크톱과 임베디드</td>
 </tr>
 <tr class="even">
 <td>LAZY</td>
 <td><code>PREEMPT_LAZY</code></td>
-<td>FULL과 같지만 일반 태스크는 틱 하나만큼 미룸</td>
-<td>FULL의 응답성과 NONE의 처리량 사이</td>
+<td>FULL과 같음. 일반 태스크로 전환할 때는 최대 한 틱까지 미룸</td>
+<td>FULL의 응답성과 NONE의 처리량을 절충</td>
 </tr>
 <tr class="odd">
 <td>RT</td>
@@ -773,10 +772,10 @@
 </tr>
 </tbody>
 </table></div>
-<p>NONE과 VOLUNTARY에는 그림 6-5의 ②와 ③이 없습니다. 대신 커널 코드 곳곳에 <code>cond_resched()</code>가 심어져 있습니다. 긴 반복문을 도는 코드가 "혹시 양보할 일이 있으면 지금 하겠다"고 스스로 확인하는 자리입니다. VOLUNTARY는 <code>might_sleep()</code>도 같은 확인 자리로 씁니다. <code>might_sleep()</code>은 원래 "이 함수는 잠들 수 있으니 원자적 컨텍스트에서 부르지 마시오"라는 디버깅용 표시인데, 잠들어도 되는 자리라면 양보해도 되는 자리이기 때문입니다.</p>
+<p>NONE과 VOLUNTARY에는 그림 6-5의 ②와 ③이 없습니다. 대신 커널 코드 곳곳에서 <code>cond_resched()</code>를 부릅니다. 긴 반복문을 도는 코드는 이 함수로 "혹시 양보할 일이 있으면 지금 하겠다"고 스스로 확인합니다. VOLUNTARY는 <code>might_sleep()</code>을 부르는 지점에서도 같은 확인을 합니다. <code>might_sleep()</code>은 원래 "이 함수는 잠들 수 있으니 원자적 컨텍스트에서 부르지 마시오"라는 디버깅용 표시입니다. 잠들어도 되는 지점이라면 양보해도 안전하므로, VOLUNTARY는 이 표시를 양보 지점으로도 씁니다.</p>
 <section class="level3" id="preempt_dynamic-부팅할-때-고르기">
 <h3>PREEMPT_DYNAMIC: 부팅할 때 고르기</h3>
-<p>배포판은 커널 바이너리 하나로 서버와 데스크톱을 모두 지원하고 싶어 합니다. <code>PREEMPT_DYNAMIC</code>은 선점 모델을 부팅 인자 <code>preempt=</code>로 고르게 해 줍니다. 구현은 소스의 주석에 표로 정리되어 있습니다.</p>
+<p>배포판은 커널 바이너리 하나로 서버와 데스크톱을 모두 지원하고 싶어 합니다. <code>PREEMPT_DYNAMIC</code>은 선점 모델을 부팅 인자 <code>preempt=</code>로 고르게 해 줍니다. 모델마다 무엇이 달라지는지는 소스의 주석에 표로 정리되어 있습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L7938" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="7938" id="cb10"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb10-1"> <span class="op">*</span> NONE<span class="op">:</span></span>
 <span id="cb10-2"> <span class="op">*</span>   cond_resched               <span class="op">&lt;-</span> __cond_resched</span>
 <span id="cb10-3"> <span class="op">*</span>   might_resched              <span class="op">&lt;-</span> RET0</span>
@@ -808,9 +807,9 @@
 <span id="cb10-29"> <span class="op">*</span>   preempt_schedule_notrace   <span class="op">&lt;-</span> preempt_schedule_notrace</span>
 <span id="cb10-30"> <span class="op">*</span>   irqentry_exit_cond_resched <span class="op">&lt;-</span> irqentry_exit_cond_resched</span>
 <span id="cb10-31"> <span class="op">*</span>   dynamic_preempt_lazy       <span class="op">&lt;-</span> true</span></code></pre></div></div>
-<p>이 표가 선점 모델의 정의입니다. 모델의 차이는 함수 다섯 개와 스위치 하나를 켜고 끄는 것이 전부입니다. NONE에서 <code>preempt_schedule</code>이 <code>NOP</code>라는 것은 <code>preempt_enable()</code>이 스케줄러를 부르지 않는다는 뜻이고, FULL에서 <code>cond_resched</code>가 <code>RET0</code>이라는 것은 어차피 어디서든 끊을 수 있으니 자발적 확인이 필요 없다는 뜻입니다.</p>
+<p>이 표를 보면, 모델마다 달라지는 것은 함수 다섯 개가 각각 어떤 구현으로 연결되는지와 스위치 <code>dynamic_preempt_lazy</code>의 값뿐입니다. 예를 들어 NONE에서는 <code>preempt_schedule</code>이 <code>NOP</code>이므로 <code>preempt_enable()</code>이 스케줄러를 부르지 않습니다. FULL에서는 <code>cond_resched</code>가 <code>RET0</code>(아무 일도 하지 않고 0을 돌려줌)입니다. <code>preempt_count</code>가 0인 지점이면 어디서든 선점이 일어날 수 있으므로, 코드가 양보할 일이 있는지 스스로 확인할 필요가 없습니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>모델을 실행 중에 고르게 하려면 가장 단순한 방법은 전역 변수를 읽어 <code>if</code>로 가르는 것입니다. 그런데 이 분기는 <code>preempt_enable()</code>과 인터럽트 복귀 경로에 놓입니다. 초당 수백만 번 도는 자리입니다. 그래서 커널은 <strong>스태틱 콜</strong>(static call)을 씁니다. 함수 호출 명령어의 목적지 주소를 부팅 때 직접 고쳐 써서, 실행 중에는 분기도 간접 호출도 없이 보통의 직접 호출과 같은 비용만 듭니다. 설정 가능성과 성능을 맞바꾸지 않고, 코드를 고쳐 쓰는 복잡함으로 둘 다 얻은 사례입니다. 스태틱 콜을 지원하지 않는 아키텍처는 같은 일을 스태틱 키로 합니다. 이 기법은 <a href="ch25.html">25장</a>에서 다시 봅니다.</p>
+<p>모델을 실행 중에 고르게 하려면 전역 변수를 읽어 <code>if</code>로 분기하는 방법이 가장 단순합니다. 그런데 이 분기는 초당 수백만 번 실행되는 <code>preempt_enable()</code>과 인터럽트 복귀 경로에 들어가야 합니다. 이 비용을 피하려고 커널은 <strong>스태틱 콜</strong>(static call)을 씁니다(<a href="ch25.html">25장</a>). 스태틱 콜은 함수 호출 명령어의 목적지 주소를 부팅 때 직접 고쳐 씁니다. 따라서 실행 중에는 분기나 간접 호출 없이 보통의 직접 호출과 같은 비용만 듭니다. 커널은 실행 중에 코드를 고쳐 쓰는 복잡함을 감수하는 대신, 설정의 유연성과 성능을 함께 얻었습니다. 스태틱 콜을 지원하지 않는 아키텍처는 같은 일을 스태틱 키로 합니다.</p>
 </div>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
 <p>실행 중인 커널의 선점 모델을 확인합니다.</p>
@@ -822,24 +821,24 @@ $ sudo dmesg | grep -i 'dynamic preempt'
 
 $ sudo cat /sys/kernel/debug/sched/preempt
 full (lazy)</code></pre></div>
-<p>마지막 파일에서 괄호로 묶인 것이 현재 모델입니다. 이 파일에 <code>full</code>을 쓰면 재부팅 없이 바뀝니다. x86이나 arm64의 v7.x 커널에서는 목록에 <code>none</code>과 <code>voluntary</code>가 나오지 않습니다. 까닭은 다음 절에 있습니다.</p>
-<p>빌드할 때 고른 값은 <code>grep PREEMPT /boot/config-$(uname -r)</code>로 봅니다.</p>
+<p>마지막 파일은 고를 수 있는 모델을 나열하고, 지금 쓰는 모델을 괄호로 묶어 표시합니다. 이 파일에 <code>full</code>을 쓰면 재부팅하지 않고도 모델이 바뀝니다. x86이나 arm64의 v7.x 커널에서는 목록에 <code>none</code>과 <code>voluntary</code>가 나오지 않습니다. 그 까닭은 다음 절에서 설명합니다.</p>
+<p>빌드할 때 고른 설정은 <code>grep PREEMPT /boot/config-$(uname -r)</code>로 확인합니다.</p>
 </div>
 </section>
 </section>
 <section class="level2" id="lazy">
 <h2><span class="sec-n">6.7</span>PREEMPT_LAZY: 스케줄러가 정하는 선점<a aria-label="이 절의 링크" class="anchor" href="#lazy">#</a></h2>
-<p>오랫동안 선택지는 NONE, VOLUNTARY, FULL 셋이었습니다. 셋 다 불만이 있었습니다.</p>
+<p>오랫동안 선택지는 NONE, VOLUNTARY, FULL 셋이었고, 셋 모두 문제가 있었습니다.</p>
 <ul>
-<li><strong>FULL은 너무 성급합니다.</strong> 일반 태스크 하나가 깨어났다는 이유만으로, 커널 안에서 뮤텍스를 쥐고 일하던 태스크를 즉시 끊습니다. 그 뮤텍스를 기다리던 다른 태스크들은 락 주인이 다시 실행될 때까지 함께 밀립니다. 컨텍스트 스위치도 늘어납니다. 처리량이 중요한 서버에서 FULL이 꺼려진 이유입니다.</li>
-<li><strong>NONE과 VOLUNTARY는 <code>cond_resched()</code>에 기댑니다.</strong> 지연 시간이 "누군가 그 반복문에 <code>cond_resched()</code>를 넣었는가"에 달려 있습니다. 긴 지연이 보고될 때마다 <code>cond_resched()</code>를 하나씩 더 심는 방식으로 수십 년을 버텼고, 그 수는 계속 늘었습니다. 어디에 넣어야 하는지는 원칙이 아니라 경험으로 정해졌습니다.</li>
+<li><strong>FULL은 너무 성급하게 끊습니다.</strong> 일반 태스크 하나가 깨어났다는 이유만으로, 커널 모드에서 뮤텍스를 쥐고 일하던 태스크를 즉시 끊습니다. 락 주인이 끊겨 있는 동안 뮤텍스도 풀리지 않아서, 그 뮤텍스를 기다리던 다른 태스크들까지 함께 늦어집니다. 컨텍스트 스위치도 늘어납니다. 처리량이 중요한 서버에서 FULL을 잘 쓰지 않은 것도 이 때문입니다.</li>
+<li><strong>NONE과 VOLUNTARY는 <code>cond_resched()</code>에 의존합니다.</strong> 지연 시간이 "누군가 그 반복문에 <code>cond_resched()</code>를 넣었는가"에 달려 있습니다. 개발자들은 긴 지연이 보고될 때마다 <code>cond_resched()</code> 호출을 하나씩 추가하는 방식으로 수십 년을 버텼고, 호출 수는 계속 늘었습니다. 어디에 넣을지는 정해진 원칙 없이 <a href="https://lwn.net/Articles/994322/" rel="noopener" target="_blank">경험에 따라</a> 정했습니다.</li>
 </ul>
-<p><code>PREEMPT_LAZY</code>의 발상은 <strong>요청을 두 단계로 나누는 것</strong>입니다.</p>
+<p><code>PREEMPT_LAZY</code>는 <strong>재스케줄 요청을 급한 요청과 느긋한 요청, 두 단계로 구분합니다</strong>.</p>
 <ul>
-<li><code>TIF_NEED_RESCHED</code>: 지금 당장 바꿔 달라. 커널 코드 안이라도 끊습니다.</li>
+<li><code>TIF_NEED_RESCHED</code>: 지금 당장 바꿔 달라. 커널 코드를 실행하는 중이라도 끊습니다.</li>
 <li><code>TIF_NEED_RESCHED_LAZY</code>: 급하지 않으니 적당한 때에 바꿔 달라. 커널 코드는 끊지 않고, 유저 모드로 돌아갈 때 처리합니다.</li>
 </ul>
-<p>누가 어느 쪽을 쓰는지는 스케줄링 클래스가 정합니다. 일반 태스크를 다루는 fair 클래스는 느긋한 쪽을, 실시간 클래스(RT, deadline)는 급한 쪽을 씁니다.</p>
+<p>어느 요청을 쓸지는 스케줄링 클래스가 정합니다. 실시간 클래스(RT, deadline)는 LAZY 이전과 마찬가지로 급한 요청을 씁니다. 새로 생긴 느긋한 요청은 일반 태스크를 다루는 fair 클래스가 쓰며, LAZY 모델에서는 아래 <code>resched_curr_lazy()</code>가 이 요청을 세웁니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L1259" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="1259" id="cb12"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb12-1"><span class="dt">static</span> __always_inline <span class="dt">int</span> get_lazy_tif_bit<span class="op">(</span><span class="dt">void</span><span class="op">)</span></span>
 <span id="cb12-2"><span class="op">{</span></span>
 <span id="cb12-3">    <span class="cf">if</span> <span class="op">(</span>dynamic_preempt_lazy<span class="op">())</span></span>
@@ -852,7 +851,7 @@ full (lazy)</code></pre></div>
 <span id="cb12-10"><span class="op">{</span></span>
 <span id="cb12-11">    __resched_curr<span class="op">(</span>rq<span class="op">,</span> get_lazy_tif_bit<span class="op">());</span></span>
 <span id="cb12-12"><span class="op">}</span></span></code></pre></div></div>
-<p>fair 클래스에서 현재 태스크가 자기 몫을 다 썼을 때 부르는 코드를 보면 <code>resched_curr()</code>가 아니라 <code>resched_curr_lazy()</code>입니다.</p>
+<p>fair 클래스는 현재 태스크가 자기 몫의 시간을 다 썼을 때 <code>resched_curr()</code> 대신 <code>resched_curr_lazy()</code>를 부릅니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L2223" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="2223" id="cb13"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb13-1"><span class="dt">static</span> <span class="dt">void</span> update_curr<span class="op">(</span><span class="kw">struct</span> cfs_rq <span class="op">*</span>cfs_rq<span class="op">)</span></span>
 <span id="cb13-2"><span class="op">{</span></span>
 <span id="cb13-3">    <span class="co">/* ... */</span></span>
@@ -861,7 +860,7 @@ full (lazy)</code></pre></div>
 <span id="cb13-6">        clear_buddies<span class="op">(</span>cfs_rq<span class="op">,</span> curr<span class="op">);</span></span>
 <span id="cb13-7">    <span class="op">}</span></span>
 <span id="cb13-8"><span class="op">}</span></span></code></pre></div></div>
-<p>그런데 느긋한 요청을 받은 태스크가 커널 안에서 유저 모드로 돌아가지 않고 계속 돌면 어떻게 될까요. 기한이 있습니다. <strong>다음 틱</strong>입니다.</p>
+<p>느긋한 요청을 받은 태스크가 유저 모드로 돌아가지 않고 커널 모드에서 오래 실행될 수도 있습니다. 그래도 요청이 끝없이 미뤄지지는 않습니다. 느긋한 요청의 기한은 <strong>다음 틱</strong>입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L5782" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="5782" id="cb14"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb14-1"><span class="dt">void</span> sched_tick<span class="op">(</span><span class="dt">void</span><span class="op">)</span></span>
 <span id="cb14-2"><span class="op">{</span></span>
 <span id="cb14-3">    <span class="co">/* ... */</span></span>
@@ -871,7 +870,7 @@ full (lazy)</code></pre></div>
 <span id="cb14-7">    donor<span class="op">-&gt;</span>sched_class<span class="op">-&gt;</span>task_tick<span class="op">(</span>rq<span class="op">,</span> donor<span class="op">,</span> <span class="dv">0</span><span class="op">);</span></span>
 <span id="cb14-8">    <span class="co">/* ... */</span></span>
 <span id="cb14-9"><span class="op">}</span></span></code></pre></div></div>
-<p>틱이 왔는데 느긋한 요청이 아직 남아 있으면 급한 요청으로 올립니다. 그러면 이 틱 인터럽트에서 돌아가는 길(그림 6-5의 ②)에 태스크가 끊깁니다.</p>
+<p><code>sched_tick()</code>은 느긋한 요청이 아직 처리되지 않았으면 그 요청을 급한 요청으로 올립니다. 그러면 틱 인터럽트에서 복귀하는 경로(그림 6-5의 ②)에서 태스크가 끊깁니다.</p>
 <figure class="fig" id="fig-lazy-flow"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>PREEMPT_LAZY: 일반 태스크가 깨어나면 LAZY 비트만 서고 유저 모드 복귀나 다음 틱에 전환된다. 실시간 태스크가 깨어나면 NEED_RESCHED가 바로 선다.</title>
 
@@ -908,16 +907,15 @@ full (lazy)</code></pre></div>
   <text class="t-s t-ink mid" x="470" y="270">R 실행</text>
   <rect class="solid red" x="180" y="284" width="20" height="6" rx="3"/>
   <text class="t-xs tc-red" x="186" y="308">RT·deadline 클래스는 resched_curr()를 쓴다 → NEED_RESCHED가 바로 선다</text>
-</svg></div><figcaption><b>그림 6-7</b>PREEMPT_LAZY에서 일반 태스크가 깨어났을 때. 현재 태스크는 최대 한 틱 동안 커널 안의 일을 마칠 기회를 얻습니다. 실시간 태스크가 깨어나면 기다리지 않고 바로 끊습니다.</figcaption></figure>
-<p>정리하면 LAZY는 이렇게 동작합니다.</p>
+</svg></div><figcaption><b>그림 6-7</b>PREEMPT_LAZY에서 일반 태스크가 깨어나면, 현재 태스크는 최대 한 틱 동안 커널 모드에서 하던 일을 계속할 수 있습니다. 실시간 태스크가 깨어나면 기다리지 않고 현재 태스크를 바로 끊습니다.</figcaption></figure>
 <ul>
-<li>실시간 태스크가 깨어나면 FULL과 똑같이 즉시 끊습니다. 응답성은 그대로입니다.</li>
-<li>일반 태스크가 깨어나면 현재 태스크에게 최대 한 틱(<code>HZ=1000</code>이면 1ms)을 줍니다. 그 사이에 쥐고 있던 락을 풀고 유저 모드로 돌아가면 거기서 바뀝니다. 락 주인 선점이 줄어듭니다.</li>
-<li>지연 시간의 상한이 <code>cond_resched()</code>가 심어진 위치가 아니라 틱 주기로 정해집니다. <code>cond_resched()</code>가 필요 없어집니다.</li>
+<li>실시간 태스크가 깨어나면 FULL과 똑같이 즉시 끊으므로, 실시간 태스크의 응답성은 FULL과 같습니다.</li>
+<li>일반 태스크가 깨어나면 현재 태스크에게 최대 한 틱(<code>HZ=1000</code>이면 1ms)의 여유를 줍니다. 현재 태스크가 그 사이에 쥐고 있던 락을 풀고 유저 모드로 돌아가면, 태스크 전환은 그 복귀 시점에 일어납니다. 덕분에 락 주인 선점이 줄어듭니다.</li>
+<li>지연 시간의 상한은 <code>cond_resched()</code>를 어디에 넣었는지와 상관없이 틱 주기로 정해집니다. 따라서 <code>cond_resched()</code>가 필요 없어집니다.</li>
 </ul>
 <section class="level3" id="에서-none과-voluntary가-사라진-까닭">
 <h3>7.0에서 NONE과 VOLUNTARY가 사라진 까닭</h3>
-<p>LAZY가 NONE과 VOLUNTARY가 하던 일을 대신할 수 있다면, 선택지를 줄일 수 있습니다. v7.0에서 그렇게 되었습니다.</p>
+<p>LAZY가 NONE과 VOLUNTARY의 역할을 대신할 수 있다면 선택지를 줄여도 됩니다. v7.0에서 실제로 선택지가 줄었습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/Kconfig.preempt#L17" rel="noopener" target="_blank">kernel/Kconfig.preempt</a><span class="code-ver">v7.3</span></div><pre class="kconfig" data-file="kernel/Kconfig.preempt" data-line="17"><code>choice
     prompt "Preemption Model"
     default PREEMPT_LAZY if ARCH_HAS_PREEMPT_LAZY
@@ -934,20 +932,20 @@ config PREEMPT_VOLUNTARY
     depends on !ARCH_HAS_PREEMPT_LAZY
     depends on !ARCH_NO_PREEMPT
     # ...</code></pre></div>
-<p><code>depends on</code> 줄을 읽으면 됩니다. NONE은 선점을 아예 지원하지 않는 아키텍처(<code>ARCH_NO_PREEMPT</code>)에서만, VOLUNTARY는 LAZY를 지원하지 않는 아키텍처에서만 고를 수 있습니다. v7.3에서 LAZY를 지원하는 아키텍처는 x86, arm64, riscv, s390, powerpc, loongarch입니다. 이 아키텍처들에서는 FULL, LAZY, RT만 남았고 기본값은 LAZY입니다.</p>
-<p>이 변화의 목적지는 커널 소스에서 <code>cond_resched()</code>를 걷어 내는 것입니다. 선점 모델이 하나의 메커니즘으로 모이면, 곳곳에 흩어진 자발적 양보 지점과 그것을 둘러싼 "여기에도 넣어야 하나"라는 판단이 사라집니다.</p>
+<p><code>depends on</code> 줄을 보면, NONE은 이제 선점을 아예 지원하지 않는 아키텍처(<code>ARCH_NO_PREEMPT</code>)에서나 고를 수 있습니다. VOLUNTARY는 <code>!ARCH_HAS_PREEMPT_LAZY</code> 조건 때문에 LAZY를 지원하는 아키텍처의 메뉴에서 빠집니다. v7.3에서 LAZY를 지원하는 아키텍처는 x86, arm64, riscv, s390, powerpc, loongarch입니다. 이 여섯 아키텍처에서는 메뉴에 FULL과 LAZY가 남고, <code>default</code> 줄에 따라 LAZY가 기본값이 됩니다. RT는 이 메뉴와 별개인 <a href="https://github.com/torvalds/linux/blob/v7.3/kernel/Kconfig.preempt#L92" rel="noopener" target="_blank"><code>PREEMPT_RT</code> 옵션</a>으로 켭니다. v7.3에서 이 옵션을 켤 수 있는 아키텍처(<code>ARCH_SUPPORTS_RT</code>)는 여섯 가운데 x86, arm64, riscv, loongarch입니다.</p>
+<p>스케줄러 개발자들은 이 변경에 이어 VOLUNTARY 모델과 <a href="https://github.com/torvalds/linux/commit/7dadeaa6e851" rel="noopener" target="_blank"><code>cond_resched()</code>를 커널에서 완전히 없애려 합니다</a>. 선점 시점을 스케줄러가 한 가지 방식으로 정하게 되면, 커널 곳곳의 자발적 양보 지점도, 새 반복문을 쓸 때마다 "여기에도 넣어야 하나"를 따지던 일도 필요 없어집니다.</p>
 <div class="callout note"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-book"></use></svg>참고 · 기본값을 바꾼 대가</div>
-<p>기본값이 바뀌자 회귀 보고가 나왔습니다. v7.0 무렵, LAZY가 기본값이 된 뒤 PostgreSQL 벤치마크의 성능이 절반으로 떨어졌다는 보고가 메일링 리스트에 올라왔습니다. 보고자는 PostgreSQL이 유저 공간에서 쓰는 자체 스핀락의 경합이 크게 늘었다고 했습니다. 락을 쥔 스레드가 선점당해 나머지가 헛도는, 앞에서 본 락 주인 선점이 유저 공간에서 일어난다는 해석이었습니다.</p>
-<p>스케줄러 메인테이너는 기본값을 되돌리는 대신 같은 릴리스에 들어간 <strong>타임 슬라이스 연장</strong>을 쓰라고 권했습니다. 유저 프로그램이 짧은 임계 구역에 들어가며 "잠깐만 끊지 말아 달라"고 표시해 두면, 커널이 유저 모드 복귀 길에서 선점을 잠깐 미뤄 주는 기능입니다. 미루는 시간은 기본 5마이크로초이고 50마이크로초까지 늘릴 수 있습니다. 앞의 <code>__exit_to_user_mode_loop()</code>에 있던 <code>rseq_grant_slice_extension()</code>이 그 자리입니다.</p>
-<p>그런데 PostgreSQL 개발자가 재현해 보니 조건이 하나 더 있었습니다. 문제는 100GB쯤 되는 버퍼 풀을 huge page 없이 쓸 때만 나타났고, huge page를 켜면 사라졌습니다. huge page가 없으면 TLB 미스와 페이지 폴트가 늘어 임계 구역이 길어지고, 그만큼 임계 구역 안에서 선점당할 가능성이 커진 것입니다. 유저 공간 스핀락을 쓰지 않아도 같은 현상이 났으므로 타임 슬라이스 연장은 이 경우의 답이 아니었습니다. 기본값은 되돌려지지 않았습니다.</p>
-<p>볼 것은 둘입니다. 커널 내부의 선택지를 줄인 결정이 유저 공간 프로그램의 성능 특성을 바꿀 수 있다는 점, 그리고 처음의 그럴듯한 진단이 재현 실험에서 뒤집혔다는 점입니다. 경과는 LWN의 <a href="https://lwn.net/Articles/1067029/" rel="noopener" target="_blank">The 7.0 scheduler regression that wasn't</a>에 정리되어 있습니다. 커널이 회귀를 어떻게 다루는지는 <a href="ch26.html">26장</a>에서 봅니다.</p>
+<p>v7.0에서 LAZY가 기본값이 된 뒤, PostgreSQL 벤치마크의 성능이 절반으로 떨어졌다는 회귀(<a href="ch26.html">26장</a>) 보고가 메일링 리스트에 올라왔습니다. 보고자는 PostgreSQL이 유저 공간에서 쓰는 자체 스핀락의 경합이 크게 늘었다고 했습니다. 처음에는 앞에서 본 락 주인 선점이 유저 공간에서 일어난 것으로 보였습니다. 기본값이 바뀌어 선점이 잦아지면, 스핀락을 쥔 PostgreSQL 프로세스가 락을 풀기 전에 끊기는 일도 늘어납니다. 같은 락을 원하는 다른 프로세스들은 그동안 락을 얻지 못한 채 계속 돕니다.</p>
+<p>스케줄러 메인테이너는 기본값을 되돌리는 대신, 같은 릴리스에 추가된 <strong>타임 슬라이스 연장</strong>을 쓰라고 권했습니다. 타임 슬라이스 연장은 유저 프로그램이 짧은 임계 구역에 들어가면서 "잠깐만 끊지 말아 달라"고 표시해 두면, 커널이 유저 모드 복귀 경로에서 선점을 잠깐 미뤄 주는 기능입니다. 미루는 시간은 <a href="https://docs.kernel.org/userspace-api/rseq.html#scheduler-time-slice-extensions" rel="noopener" target="_blank">기본 5마이크로초이고 50마이크로초까지 늘릴 수 있습니다</a>. 앞에서 본 <code>__exit_to_user_mode_loop()</code>의 <code>rseq_grant_slice_extension()</code> 호출이 이 연장을 허용하는 코드입니다.</p>
+<p>그런데 PostgreSQL 개발자가 재현해 보니, 문제가 나타나려면 조건이 하나 더 필요했습니다. 성능 저하는 100GB쯤 되는 버퍼 풀을 huge page 없이 쓸 때만 나타났고, huge page를 켜면 사라졌습니다. huge page가 없으면 TLB 미스와 페이지 폴트가 늘어 임계 구역의 실행 시간이 길어지고, 그만큼 임계 구역을 실행하는 도중에 선점당할 가능성도 커집니다. 유저 공간 스핀락을 빼고 시험해도 성능이 똑같이 떨어졌으므로, 타임 슬라이스 연장으로는 이 문제를 풀 수 없었습니다. LAZY 기본값은 되돌려지지 않았습니다.</p>
+<p>이 일에서 보듯, 커널 내부의 선택지를 줄인 결정도 유저 공간 프로그램의 성능 특성을 바꿀 수 있습니다. 경과는 LWN의 <a href="https://lwn.net/Articles/1067029/" rel="noopener" target="_blank">The 7.0 scheduler regression that wasn't</a>에 정리되어 있습니다.</p>
 </div>
 </section>
 </section>
 <section class="level2" id="rt">
 <h2><span class="sec-n">6.8</span>PREEMPT_RT: 스핀락을 쥔 구간도 끊는 커널<a aria-label="이 절의 링크" class="anchor" href="#rt">#</a></h2>
-<p>FULL에서도 끊을 수 없는 구간이 남습니다. 스핀락을 쥔 구간, 인터럽트 핸들러, softirq입니다. 이 구간의 길이가 곧 최악의 지연 시간입니다. 공장 로봇이나 오디오 장비처럼 "100마이크로초 안에 반드시 반응한다"는 보장이 필요한 시스템에는 이것도 깁니다.</p>
-<p><code>PREEMPT_RT</code>는 그 남은 구간을 끊을 수 있게 만듭니다. 방법은 <strong>끊을 수 없는 것들을 끊을 수 있는 것으로 바꿔치기</strong>하는 것입니다.</p>
+<p>FULL에서도 스핀락을 쥔 구간, 인터럽트 핸들러, softirq는 끊을 수 없습니다. 이런 구간 가운데 가장 긴 구간의 길이가 곧 최악의 지연 시간입니다. 공장 로봇이나 오디오 장비처럼 "100마이크로초 안에 반드시 반응한다"는 보장이 필요한 시스템에는 이 지연도 너무 깁니다.</p>
+<p><code>PREEMPT_RT</code>는 <strong>스핀락, 인터럽트 핸들러, softirq의 구현을 바꿔서</strong> 이 세 구간에서도 선점이 일어날 수 있게 합니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 33%"/>
@@ -965,12 +963,12 @@ config PREEMPT_VOLUNTARY
 <tr class="odd">
 <td><code>spinlock_t</code></td>
 <td>돌면서 기다림, 선점 끔</td>
-<td>잠들 수 있는 락(<code>rt_mutex</code> 기반), 선점 유지</td>
+<td>잠들면서 기다림(<code>rt_mutex</code> 기반), 선점 끄지 않음</td>
 </tr>
 <tr class="even">
 <td><code>raw_spinlock_t</code></td>
 <td>돌면서 기다림, 선점 끔</td>
-<td>그대로. 정말 끊기면 안 되는 곳에만 씁니다.</td>
+<td>일반 커널과 같음. 절대 끊기면 안 되는 곳에만 씁니다.</td>
 </tr>
 <tr class="odd">
 <td>인터럽트 핸들러</td>
@@ -979,12 +977,12 @@ config PREEMPT_VOLUNTARY
 </tr>
 <tr class="even">
 <td>softirq</td>
-<td>인터럽트 복귀 길에 실행</td>
+<td>인터럽트 복귀 경로에서 실행</td>
 <td>선점 가능한 태스크 컨텍스트에서 실행</td>
 </tr>
 </tbody>
 </table></div>
-<p>RT 커널의 <code>spin_lock()</code>은 이렇게 생겼습니다.</p>
+<p>RT 커널에서 <code>spin_lock()</code>은 <code>rt_spin_lock()</code>을 거쳐 <code>__rt_spin_lock()</code>을 부릅니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/locking/spinlock_rt.c#L46" rel="noopener" target="_blank">kernel/locking/spinlock_rt.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/locking/spinlock_rt.c" data-line="46" id="cb16"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb16-1"><span class="dt">static</span> __always_inline <span class="dt">void</span> __rt_spin_lock<span class="op">(</span>spinlock_t <span class="op">*</span>lock<span class="op">)</span></span>
 <span id="cb16-2"><span class="op">{</span></span>
 <span id="cb16-3">    rtlock_might_resched<span class="op">();</span></span>
@@ -992,15 +990,15 @@ config PREEMPT_VOLUNTARY
 <span id="cb16-5">    rcu_read_lock<span class="op">();</span></span>
 <span id="cb16-6">    migrate_disable<span class="op">();</span></span>
 <span id="cb16-7"><span class="op">}</span></span></code></pre></div></div>
-<p>앞에서 본 <code>__raw_spin_lock()</code>과 견주어 보면 <code>preempt_disable()</code>이 없습니다. 대신 <code>migrate_disable()</code>이 있습니다. 락을 쥔 태스크는 선점당할 수 있고, 다만 다른 CPU로 옮겨지지 않습니다. 락을 기다리는 쪽은 돌지 않고 잠듭니다. 그래서 락 주인 선점으로 CPU를 태우는 일도, 같은 CPU 안의 교착도 생기지 않습니다. 락을 쥔 낮은 우선순위 태스크 때문에 높은 우선순위 태스크가 오래 기다리는 문제는 우선순위 상속으로 풉니다. <a href="ch15.html">15장</a>의 주제입니다.</p>
-<p>이 설계에서 주목할 점은 드라이버 코드가 바뀌지 않았다는 것입니다. 수만 군데의 <code>spin_lock()</code> 호출은 그대로이고, 그 뜻만 빌드 설정에 따라 달라집니다. 대신 20년에 걸쳐 "여기는 정말 돌면서 기다려야 한다"는 자리를 찾아 <code>raw_spinlock_t</code>로 바꾸는 작업이 필요했습니다.</p>
+<p>앞에서 본 <code>__raw_spin_lock()</code>과 달리 이 함수는 <code>preempt_disable()</code>을 부르지 않고, 그 대신 <code>migrate_disable()</code>을 부릅니다. 따라서 락을 쥔 태스크도 선점당할 수 있지만, 다른 CPU로 옮겨지지는 않습니다. 락을 기다리는 태스크는 돌지 않고 잠듭니다. 그러면 락 주인이 선점당해도 기다리는 태스크가 CPU 시간을 헛되이 쓰지 않고, 같은 CPU에서의 교착도 생기지 않습니다. 락을 쥔 낮은 우선순위 태스크 때문에 높은 우선순위 태스크가 오래 기다리는 문제는 우선순위 상속으로 풉니다(<a href="ch15.html">15장</a>).</p>
+<p>이 설계 덕분에 드라이버 코드는 바꿀 필요가 없었습니다. 수만 군데에서 부르는 <code>spin_lock()</code>은 소스를 고치지 않아도, <code>PREEMPT_RT</code>로 빌드하면 <code>rt_spin_lock()</code>을 거쳐 잠드는 락으로 동작합니다. 대신 "여기는 반드시 돌면서 기다려야 한다"는 곳을 하나하나 찾아 <code>raw_spinlock_t</code>로 바꾸는 작업을 20년에 걸쳐 해야 했습니다.</p>
 <div class="callout myth"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-cross"></use></svg>흔한 오해</div>
-<p>"실시간 커널은 더 빠른 커널이다." 아닙니다. PREEMPT_RT는 평균 처리량을 내주고 최악의 지연 시간을 줄입니다. 스핀락이 잠드는 락이 되면서 락 하나의 비용은 오히려 늘어납니다. 실시간의 뜻은 "빠르다"가 아니라 "기한을 넘기지 않는다"입니다.</p>
+<p>"실시간 커널은 더 빠른 커널이다." PREEMPT_RT는 평균 처리량을 일부 희생해 최악의 지연 시간을 줄입니다. 스핀락이 잠드는 락으로 바뀌면서 락을 잡고 푸는 비용은 도리어 늘어납니다. 실시간 시스템은 빠르기보다 기한을 반드시 지킨다는 보장을 요구합니다.</p>
 </div>
 </section>
 <section class="level2" id="tradeoff">
 <h2><span class="sec-n">6.9</span>지연 시간과 처리량<a aria-label="이 절의 링크" class="anchor" href="#tradeoff">#</a></h2>
-<p>선점 모델은 결국 하나의 축 위에서 자리를 고르는 일입니다. 한쪽 끝은 처리량, 다른 쪽 끝은 최악의 지연 시간입니다.</p>
+<p>선점 모델을 고를 때는 처리량과 최악의 지연 시간 가운데 어느 쪽을 더 중시할지 정해야 합니다.</p>
 <div class="table-wrap"><table style="width:100%;">
 <colgroup>
 <col style="width: 16%"/>
@@ -1041,9 +1039,9 @@ config PREEMPT_VOLUNTARY
 <td>선점 불가 구간</td>
 <td>커널 코드 전체</td>
 <td>커널 코드 전체</td>
-<td>락·IRQ 구간</td>
-<td>락·IRQ 구간</td>
-<td>raw 락·저수준 코드만</td>
+<td>락과 IRQ 구간</td>
+<td>락과 IRQ 구간</td>
+<td>raw 락과 저수준 코드만</td>
 </tr>
 <tr class="even">
 <td>컨텍스트 스위치</td>
@@ -1055,7 +1053,7 @@ config PREEMPT_VOLUNTARY
 </tr>
 </tbody>
 </table></div>
-<p>선점을 더 허용할수록 급한 태스크는 빨리 실행되지만, 전체가 단위 시간에 처리하는 일은 줄어드는 경향이 있습니다. 컨텍스트 스위치 자체의 비용, 캐시가 식는 비용, 락 주인이 끊겨 다른 태스크가 밀리는 비용 때문입니다. LAZY는 "실시간 태스크에게는 FULL처럼, 일반 태스크에게는 NONE에 가깝게"라는 절충입니다.</p>
+<p>선점을 더 허용할수록 급한 태스크는 빨리 실행되지만, 시스템 전체가 단위 시간에 처리하는 일의 양은 줄어드는 경향이 있습니다. 컨텍스트 스위치 자체의 비용, 전환 뒤 캐시를 다시 채우는 비용, 락 주인이 끊겨 다른 태스크가 기다리는 비용이 늘기 때문입니다. LAZY는 실시간 태스크를 FULL처럼, 일반 태스크를 NONE과 비슷하게 다루는 절충안입니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
 <p>선점이 꺼져 있던 가장 긴 구간을 <code>ftrace</code>로 잽니다. 커널이 <code>CONFIG_PREEMPT_TRACER</code>로 빌드되어 있어야 합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># cd /sys/kernel/tracing
@@ -1065,35 +1063,35 @@ config PREEMPT_VOLUNTARY
 # cat tracing_max_latency
 217
 # cat trace | head -30</code></pre></div>
-<p><code>tracing_max_latency</code>는 마이크로초 단위이고, <code>trace</code>에는 그 구간이 어느 함수에서 시작해 어디서 끝났는지가 남습니다. <code>irqsoff</code>는 인터럽트가 꺼져 있던 구간을, <code>preemptirqsoff</code>는 둘 중 하나라도 꺼져 있던 구간을 잽니다.</p>
-<p>유저 공간에서 본 지연은 <code>cyclictest</code>나 <code>rtla timerlat</code>으로 잽니다.</p>
+<p><code>tracing_max_latency</code>는 마이크로초 단위이고, <code>trace</code>에는 그 구간이 어느 함수에서 시작해 어디서 끝났는지가 기록됩니다. <code>current_tracer</code>에 <code>preemptoff</code> 대신 <code>irqsoff</code>를 쓰면 인터럽트가 꺼져 있던 구간이 기록됩니다. 선점과 인터럽트 가운데 하나라도 꺼져 있던 구간을 재려면 <code>preemptirqsoff</code>를 씁니다.</p>
+<p>유저 공간 프로그램이 겪는 지연은 <code>cyclictest</code>나 <code>rtla timerlat</code>으로 잽니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># rtla timerlat top -d 30s</code></pre></div>
 </div>
 <div class="history"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-branch"></use></svg>변천사</div>
 <dl>
 <dt>2.5.4 · 2002</dt>
 <dd>
-커널 선점(<code>CONFIG_PREEMPT</code>)이 들어옵니다. SMP용으로 이미 표시해 둔 스핀락 구간을 "선점하면 안 되는 구간"으로 다시 쓴다는 발상이었습니다.
+커널 선점(<code>CONFIG_PREEMPT</code>)이 <a href="https://lwn.net/2002/0214/kernel.php3" rel="noopener" target="_blank">병합됩니다</a>. SMP를 위해 이미 스핀락으로 보호해 둔 구간을 "선점하면 안 되는 구간"으로 재활용한다는 발상이었습니다.
 </dd>
 <dt>2.6.13 · 2005</dt>
 <dd>
-<code>PREEMPT_VOLUNTARY</code>. <code>might_sleep()</code> 자리를 양보 지점으로 씁니다.
+<code>PREEMPT_VOLUNTARY</code>가 <a href="https://kernelnewbies.org/Linux_2_6_13" rel="noopener" target="_blank">추가됩니다</a>. <code>might_sleep()</code>을 부르는 지점을 양보 지점으로 씁니다.
 </dd>
 <dt>5.12 · 2021</dt>
 <dd>
-<code>PREEMPT_DYNAMIC</code>. 스태틱 콜로 부팅 때 모델을 고릅니다.
+<code>PREEMPT_DYNAMIC</code>이 <a href="https://kernelnewbies.org/Linux_5.12" rel="noopener" target="_blank">도입됩니다</a>. 스태틱 콜을 이용해 부팅할 때 모델을 고릅니다.
 </dd>
 <dt>6.12 · 2024</dt>
 <dd>
-<code>PREEMPT_RT</code>가 메인라인에서 켤 수 있게 됩니다. 20년 가까이 커널 바깥 패치로 관리되던 실시간 지원이 x86, arm64, riscv에서 완성되었습니다.
+메인라인 커널에서 <code>PREEMPT_RT</code>를 <a href="https://github.com/torvalds/linux/commit/baeb9a7d8b60" rel="noopener" target="_blank">켤 수 있게 됩니다</a>. 20년 가까이 별도 패치 세트로 관리되던 실시간 지원이 x86, arm64, riscv에서 정식 기능이 되었습니다.
 </dd>
 <dt>6.13 · 2025</dt>
 <dd>
-<code>PREEMPT_LAZY</code>와 <code>TIF_NEED_RESCHED_LAZY</code>.
+<code>PREEMPT_LAZY</code>와 <code>TIF_NEED_RESCHED_LAZY</code>가 <a href="https://kernelnewbies.org/Linux_6.13" rel="noopener" target="_blank">추가됩니다</a>.
 </dd>
 <dt>7.0 · 2026</dt>
 <dd>
-LAZY를 지원하는 아키텍처에서 NONE과 VOLUNTARY 선택지가 빠지고 LAZY가 기본값이 됩니다. rseq 타임 슬라이스 연장이 들어옵니다.
+LAZY를 지원하는 아키텍처에서 NONE과 VOLUNTARY 선택지가 <a href="https://github.com/torvalds/linux/commit/7dadeaa6e851" rel="noopener" target="_blank">빠지고</a> LAZY가 기본값이 됩니다. rseq 타임 슬라이스 연장도 추가됩니다.
 </dd>
 </dl>
 </div>
@@ -1101,39 +1099,39 @@ LAZY를 지원하는 아키텍처에서 NONE과 VOLUNTARY 선택지가 빠지고
 <section class="level2" id="summary">
 <h2>정리<a aria-label="이 절의 링크" class="anchor" href="#summary">#</a></h2>
 <ul>
-<li>커널 선점은 두 조건이 모두 참일 때 일어납니다. <code>preempt_count</code>가 0이고(끊어도 된다), 재스케줄 요청이 있을 때(끊어야 한다)입니다.</li>
-<li><code>preempt_count</code>는 선점 끔, softirq, hardirq 비활성, hardirq, NMI를 한 정수의 칸으로 나눠 셉니다. 실행 컨텍스트를 묻는 매크로는 모두 이 정수를 봅니다.</li>
-<li><code>spin_lock()</code>은 락을 잡기 전에 선점부터 끕니다. 락 주인 선점과 같은 CPU 안의 교착을 막기 위해서입니다.</li>
-<li>재스케줄 요청은 플래그일 뿐이고, 확인하는 자리는 유저 모드 복귀, 인터럽트 복귀, <code>preempt_enable()</code>, 자발적 양보 넷입니다.</li>
-<li>선점 모델은 이 자리들 가운데 어느 것을 열어 둘지를 정합니다. <code>PREEMPT_DYNAMIC</code>은 스태틱 콜로 부팅 때 고르게 합니다.</li>
-<li><code>PREEMPT_LAZY</code>는 요청을 급한 것과 느긋한 것으로 나눕니다. 일반 태스크의 요청은 유저 모드 복귀나 다음 틱까지 미룹니다. v7.0부터 주요 아키텍처의 기본값입니다.</li>
+<li>커널 선점이 일어나려면 <code>preempt_count</code>가 0이어서 끊어도 되는 상태에서, 끊어야 할 이유인 재스케줄 요청까지 와 있어야 합니다.</li>
+<li><code>preempt_count</code>는 정수 하나를 여러 칸으로 구분해 선점 비활성, softirq, hardirq 비활성, hardirq의 중첩 깊이를 따로 세고, NMI를 처리 중인지도 표시합니다. 실행 컨텍스트를 묻는 매크로는 모두 이 정수를 읽습니다.</li>
+<li>스핀락을 쥔 태스크가 선점당하면 락 주인 선점이 일어나거나 같은 CPU에서 교착이 생깁니다. <code>spin_lock()</code>은 두 문제를 막으려고 락을 얻기 전에 <code>preempt_disable()</code>을 부릅니다.</li>
+<li>재스케줄 요청은 스레드 플래그로 기록되고, 커널이 그 플래그를 확인해야 처리됩니다. 커널은 유저 모드로 돌아갈 때, 인터럽트를 마치고 커널 코드로 돌아갈 때, <code>preempt_enable()</code>로 선점을 다시 켤 때, 태스크가 스스로 양보할 때 플래그를 확인합니다.</li>
+<li>선점 모델은 이 가운데 어느 경로를 쓸지 정합니다. <code>PREEMPT_DYNAMIC</code>을 켜면 스태틱 콜을 이용해 부팅할 때 모델을 고를 수 있습니다.</li>
+<li><code>PREEMPT_LAZY</code>는 요청을 급한 것과 느긋한 것으로 구분하고, 일반 태스크의 요청은 유저 모드 복귀나 다음 틱까지 미룹니다. v7.0부터 LAZY는 주요 아키텍처의 기본값입니다.</li>
 <li><code>PREEMPT_RT</code>는 <code>spinlock_t</code>를 잠들 수 있는 락으로 바꿔 락 구간까지 선점할 수 있게 합니다.</li>
 </ul>
 </section>
 <section class="level2" id="quiz">
 <h2>확인 문제<a aria-label="이 절의 링크" class="anchor" href="#quiz">#</a></h2>
 <div class="quiz"><div class="q"><div class="q-body">
-<p>인터럽트 핸들러 안에서 <code>resched_curr()</code>가 불려 <code>TIF_NEED_RESCHED</code>가 섰습니다. 태스크 전환은 언제 일어납니까? 핸들러 안에서 바로 일어나지 않는 이유는 무엇입니까?</p>
+<p>인터럽트 핸들러에서 <code>resched_curr()</code>가 불려 <code>TIF_NEED_RESCHED</code>가 섰습니다. 태스크 전환은 언제 일어납니까? 핸들러를 실행하는 도중에 바로 일어나지 않는 이유는 무엇입니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>핸들러가 끝나고 인터럽트에서 복귀하는 길에 일어납니다. 핸들러 안에서는 <code>preempt_count</code>의 hardirq 칸이 0이 아니므로 <code>preemptible()</code>이 거짓입니다. <code>resched_curr()</code>는 플래그만 세우고, 복귀 길의 <code>raw_irqentry_exit_cond_resched()</code>(커널로 복귀)나 <code>__exit_to_user_mode_loop()</code>(유저로 복귀)가 그 플래그를 확인합니다.</p>
+<p>핸들러가 끝나고 인터럽트에서 복귀하는 경로에서 일어납니다. 인터럽트에 들어올 때 커널이 <code>preempt_count</code>의 hardirq 칸을 올리고, 이 칸은 핸들러가 끝날 때까지 0이 아닙니다. 그동안에는 <code>preemptible()</code>이 거짓이어서, 플래그가 섰어도 핸들러는 끊기지 않습니다. 중단된 코드가 커널 코드였다면 복귀 경로의 <code>raw_irqentry_exit_cond_resched()</code>가 이 플래그를 봅니다. 유저 모드로 돌아가는 경로에서 같은 일을 하는 함수는 <code>__exit_to_user_mode_loop()</code>입니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p><code>spin_lock()</code>으로 보호되는 구간 안에서 <code>kmalloc(size, GFP_KERNEL)</code>을 부르면 안 되는 이유를 <code>preempt_count</code>로 설명해 보세요.</p>
+<p><code>spin_lock()</code>으로 보호되는 구간에서 <code>kmalloc(size, GFP_KERNEL)</code>을 부르면 안 되는 이유를 <code>preempt_count</code>로 설명해 보세요.</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>GFP_KERNEL</code> 할당은 메모리가 부족하면 잠들 수 있습니다. 잠든다는 것은 <code>schedule()</code>을 부른다는 뜻입니다. 그런데 <code>spin_lock()</code>이 <code>preempt_count</code>를 올려 둔 상태이므로 지금은 다른 태스크로 넘어가면 안 되는 구간입니다. 락을 쥔 채 잠들면 그 락을 기다리는 다른 CPU가 한없이 돕니다. 디버그 옵션을 켠 커널은 이때 "scheduling while atomic" 경고를 냅니다. RT 커널에서는 <code>spinlock_t</code>가 잠들 수 있는 락이 되므로 사정이 달라지지만, <code>raw_spinlock_t</code> 구간에서는 여전히 안 됩니다.</p>
+<p><code>GFP_KERNEL</code> 할당은 메모리가 부족하면 잠들 수 있고, 잠들려면 <code>schedule()</code>을 불러야 합니다. 그런데 <code>spin_lock()</code>이 <code>preempt_count</code>를 올려 두었으므로, 지금은 다른 태스크로 전환하면 안 되는 구간입니다. 락을 쥔 채 잠든 태스크가 언제 깨어날지는 알 수 없고, 그 시간 내내 같은 락을 원하는 다른 CPU는 반복문을 돌며 기다립니다. <code>preempt_count</code>가 0이 아닌 채로 스케줄러에 들어가면 커널은 "scheduling while atomic" 오류를 출력합니다. <code>CONFIG_DEBUG_ATOMIC_SLEEP</code>을 켠 커널은 실제로 잠들기 전, 할당 함수가 불리는 순간 "sleeping function called from invalid context" 경고를 냅니다. RT 커널에서는 <code>spinlock_t</code>가 잠들 수 있는 락이 되므로 사정이 달라지지만, <code>raw_spinlock_t</code> 구간에서는 여전히 안 됩니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>PREEMPT_LAZY 커널에서 일반 태스크 A가 커널 모드로 긴 작업을 하고 있습니다. (1) 일반 태스크 B가 깨어난 경우와 (2) <code>SCHED_FIFO</code> 태스크 R이 깨어난 경우, A는 각각 언제 CPU를 내줍니까?</p>
+<p>PREEMPT_LAZY 커널에서 일반 태스크 A가 커널 모드로 긴 작업을 하고 있습니다. (1) 일반 태스크 B가 깨어난 경우와 (2) <code>SCHED_FIFO</code> 태스크 R이 깨어난 경우, A는 각각 언제 선점됩니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
 <ol type="1">
-<li>fair 클래스가 <code>resched_curr_lazy()</code>를 불러 <code>TIF_NEED_RESCHED_LAZY</code>만 섭니다. A는 계속 실행하다가 유저 모드로 돌아가는 길에 내주거나, 그 전에 틱이 오면 <code>sched_tick()</code>이 요청을 <code>TIF_NEED_RESCHED</code>로 올려 그 틱 인터럽트의 복귀 길에 내줍니다. 최대 한 틱쯤 걸립니다. (2) RT 클래스는 <code>resched_curr()</code>를 불러 <code>TIF_NEED_RESCHED</code>를 바로 세웁니다. A가 <code>preempt_count</code> 0인 자리에 있으면 즉시, 선점을 꺼 둔 구간이면 그 구간이 끝나는 <code>preempt_enable()</code>에서 내줍니다.</li>
+<li>B가 깨어나면 fair 클래스가 <code>resched_curr_lazy()</code>를 부르고, A에게는 느긋한 요청인 <code>TIF_NEED_RESCHED_LAZY</code>가 섭니다. 다음 틱이 오기 전에 A가 유저 모드로 돌아가면 그때 선점됩니다. A가 유저 모드로 돌아가기 전에 틱이 오면 <code>sched_tick()</code>이 요청을 <code>TIF_NEED_RESCHED</code>로 올립니다. 그러면 A는 틱 인터럽트를 마치고 커널 코드로 돌아갈 때 선점됩니다. 최대 한 틱쯤 걸립니다. (2) RT 클래스는 <code>resched_curr()</code>를 불러 <code>TIF_NEED_RESCHED</code>를 바로 세웁니다. <code>preempt_count</code>가 0인 코드를 실행 중이면 A는 즉시 선점됩니다. 선점을 꺼 둔 구간을 실행 중이면, 그 구간이 끝나 <code>preempt_enable()</code>로 선점을 다시 켤 때 선점됩니다.</li>
 </ol>
 </div></details></div><div class="q"><div class="q-body">
 <p>x86에서 <code>PREEMPT_NEED_RESCHED</code> 비트를 뒤집어서 <code>preempt_count</code>에 넣어 두는 이유는 무엇입니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>"카운터가 0이다"와 "재스케줄 요청이 있다"를 한 번에 판정하기 위해서입니다. 요청이 있을 때 비트가 0이 되도록 뒤집어 두면, 두 조건이 모두 참일 때 변수 전체가 0이 됩니다. <code>preempt_enable()</code>은 카운터를 내리는 <code>dec</code> 명령어의 제로 플래그만 보면 되므로, 가장 자주 도는 경로가 명령어 하나와 조건 분기 하나로 끝납니다.</p>
+<p>"카운터가 0이다"와 "재스케줄 요청이 있다"를 한 번에 판정하기 위해서입니다. 요청이 있을 때 비트가 0이 되도록 뒤집어 두면, 두 조건이 모두 참일 때 변수 전체가 0이 됩니다. 가장 자주 도는 경로인 <code>preempt_enable()</code>은 이제 카운터를 내리는 <code>dec</code> 명령어 하나와 조건 분기 하나로 끝납니다. 값을 다시 읽어 비교하는 명령어는 필요 없습니다.</p>
 </div></details></div></div>
 
 
@@ -1152,7 +1150,7 @@ LAZY를 지원하는 아키텍처에서 NONE과 VOLUNTARY 선택지가 빠지고
 </dd>
 <dt>preempt_count</dt>
 <dd>
-선점 끔, softirq, hardirq, NMI의 중첩 깊이를 한 정수에 나눠 담은 카운터. 0일 때만 선점할 수 있다.
+선점 비활성, softirq, hardirq 비활성, hardirq의 중첩 깊이를 각각 세고 NMI 처리 여부도 표시하는 정수 카운터. 0일 때만 선점할 수 있다.
 </dd>
 <dt>TIF_NEED_RESCHED</dt>
 <dd>
@@ -1164,11 +1162,11 @@ LAZY를 지원하는 아키텍처에서 NONE과 VOLUNTARY 선택지가 빠지고
 </dd>
 <dt>선점 모델<small>preemption model</small></dt>
 <dd>
-커널 코드를 어느 자리에서 끊을 수 있게 할지에 대한 빌드·부팅 설정.
+커널 코드를 어느 지점에서 끊을 수 있게 할지 정하는 빌드 또는 부팅 설정.
 </dd>
 <dt>락 주인 선점<small>lock holder preemption</small></dt>
 <dd>
-락을 쥔 태스크가 선점당해, 그 락을 기다리는 쪽이 헛되이 기다리게 되는 현상.
+락을 쥔 태스크가 선점당해, 그 락을 기다리는 태스크가 CPU 시간을 헛되이 쓰게 되는 현상.
 </dd>
 <dt>스태틱 콜<small>static call</small></dt>
 <dd>
@@ -1176,7 +1174,7 @@ LAZY를 지원하는 아키텍처에서 NONE과 VOLUNTARY 선택지가 빠지고
 </dd>
 <dt>cond_resched</dt>
 <dd>
-재스케줄 요청이 있으면 양보하는 자발적 확인 지점.
+태스크가 재스케줄 요청을 확인하고, 요청이 있으면 스스로 CPU를 양보하려고 부르는 함수.
 </dd>
 </dl>
 </section>

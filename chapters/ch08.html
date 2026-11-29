@@ -122,10 +122,10 @@
 <div class="ch-kicker"><span class="ch-no">08</span><span class="part">3부 · 시간과 인터럽트</span></div>
 <h1>시간과 타이머</h1>
 <p class="ch-sub">jiffies와 틱에서 고해상도 타이머와 틱 없는 커널까지</p>
-<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 55분</span></div>
+<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 65분</span></div>
 <div class="ch-files"><span class="chip-label">읽는 소스</span><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/kernel/tsc.c" target="_blank" rel="noopener">arch/x86/kernel/tsc.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/kernel/apic/apic.c" target="_blank" rel="noopener">arch/x86/kernel/apic/apic.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/Kconfig.hz" target="_blank" rel="noopener">kernel/Kconfig.hz</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/jiffies.h" target="_blank" rel="noopener">include/linux/jiffies.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/tick-sched.c" target="_blank" rel="noopener">kernel/time/tick-sched.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/timer.c" target="_blank" rel="noopener">kernel/time/timer.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/hrtimer.c" target="_blank" rel="noopener">kernel/time/hrtimer.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/timekeeping.c" target="_blank" rel="noopener">kernel/time/timekeeping.c</a></div>
 </header><div class="lead">
-<p>커널은 시간에 대해 두 가지를 알아야 합니다. 지금이 몇 시인지, 그리고 정해 둔 때가 되면 누가 깨워 줄 것인지입니다. 오랫동안 두 질문의 답은 하나였습니다. 1초에 수백 번 울리는 타이머 인터럽트, 곧 틱입니다. 그런데 틱만으로는 마이크로초 단위의 타이머를 만들 수 없고, 할 일이 없는 CPU까지 1초에 수백 번 깨우게 됩니다. 이 장은 틱 하나에 묶여 있던 일들이 어떻게 갈라져 나갔는지, 그리고 v7.3에서 틱이 무엇으로 남았는지를 따라갑니다.</p>
+<p>커널은 시간에 대해 두 가지를 알아야 합니다. 하나는 지금 시각이고, 다른 하나는 정해 둔 시각이 되었을 때 무엇이 커널을 깨워 줄지입니다. 오랫동안 두 질문의 답은 모두 틱이었습니다. 틱은 1초에 수백 번 울리는 타이머 인터럽트입니다. 그런데 틱만으로는 마이크로초 단위의 타이머를 만들 수 없고, 할 일이 없는 CPU까지 1초에 수백 번 깨우게 됩니다. 지금의 커널에서는 장치 인터페이스 두 개(clocksource, clockevent)와 타이머 자료구조 두 개(타이머 휠, hrtimer)가 이 두 질문에 답합니다. 틱은 v7.3에도 남아 있지만, 고해상도 모드에서는 CPU마다 하나씩 있는 hrtimer로 만들어지고 쉬는 CPU에서는 멈출 수도 있습니다.</p>
 </div>
 <div class="goals"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-search"></use></svg>이 장에서 답하는 질문</div>
 <ul>
@@ -139,12 +139,12 @@
 </div>
 <section class="level2" id="two-jobs">
 <h2><span class="sec-n">8.1</span>시간으로 하는 두 가지 일<a aria-label="이 절의 링크" class="anchor" href="#two-jobs">#</a></h2>
-<p>커널이 시간으로 하는 일은 둘로 나뉩니다.</p>
+<p>커널은 시간을 두 가지 일에 씁니다.</p>
 <ul>
-<li><strong>시각 읽기</strong>(timekeeping): 지금이 몇 시인지 아는 일입니다. <code>clock_gettime()</code>, 파일의 수정 시각, 스케줄러의 실행 시간 계산이 여기에 기댑니다.</li>
-<li><strong>이벤트 예약</strong>: 정한 시각이 되면 코드가 실행되게 하는 일입니다. 네트워크 타임아웃, <code>nanosleep()</code>, 스케줄러의 틱이 여기에 속합니다.</li>
+<li><strong>시각 읽기</strong>(timekeeping): 지금이 몇 시인지 알아내는 일입니다. <code>clock_gettime()</code>, 파일 수정 시각 기록, 스케줄러의 실행 시간 계산이 모두 이렇게 읽은 시각을 씁니다.</li>
+<li><strong>이벤트 예약</strong>: 정한 시각이 되면 코드가 실행되게 하는 일입니다. 네트워크 타임아웃, <code>nanosleep()</code>, 스케줄러의 틱이 모두 이벤트 예약을 씁니다.</li>
 </ul>
-<p>하드웨어도 둘로 나뉩니다. 계속 올라가는 숫자를 읽게 해 주는 카운터가 있고, 정한 시각에 인터럽트를 거는 타이머 장치가 있습니다. 커널은 앞의 것을 <strong>clocksource</strong>, 뒤의 것을 <strong>clockevent</strong>라는 인터페이스로 감쌉니다. 구조체 이름은 <code>struct clocksource</code>와 <code>struct clock_event_device</code>입니다.</p>
+<p>시간 하드웨어도 이 두 가지 일에 맞춰 두 종류가 있습니다. 시각 읽기에 쓰는 카운터는 값이 계속 올라가며, 읽으면 그 순간의 값을 알려 줍니다. 이벤트 예약에는 정한 시각에 인터럽트를 거는 타이머 장치를 씁니다. 커널은 카운터를 <strong>clocksource</strong>, 타이머 장치를 <strong>clockevent</strong>라는 인터페이스로 감쌉니다. 두 인터페이스의 구조체는 각각 <code>struct clocksource</code>와 <code>struct clock_event_device</code>입니다.</p>
 <figure class="fig" id="fig-clock-source-event"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 392" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>시간 하드웨어의 두 역할: 카운터를 읽는 clocksource는 timekeeper를 거쳐 시각을 알려 주고, 인터럽트를 예약하는 clock_event_device는 틱과 타이머를 깨운다</title>
 
@@ -210,8 +210,8 @@
   <text class="t-xs tc-red" x="650" y="130">콜백</text>
 
   <text class="t-s mid" x="380" y="378">같은 칩(HPET, arm arch timer)이 두 역할을 다 해도 커널에는 따로 등록된다</text>
-</svg></div><figcaption><b>그림 8-1</b>시간 하드웨어의 두 역할. 왼쪽은 읽기만 하고, 오른쪽은 예약을 내려보내고 인터럽트를 올려 받습니다.</figcaption></figure>
-<p>x86 PC에서 clocksource로 주로 쓰이는 것은 TSC입니다. CPU 안에 있는 64비트 카운터이고 <code>rdtsc</code> 명령어 하나로 읽습니다.</p>
+</svg></div><figcaption><b>그림 8-1</b>시간 하드웨어의 두 역할. 커널은 clocksource(왼쪽)의 카운터를 읽어 시각을 계산하고, clockevent 장치(오른쪽)에는 인터럽트를 받을 시각을 예약합니다. HPET처럼 두 역할을 함께 하는 칩도 커널에는 따로 등록됩니다.</figcaption></figure>
+<p>x86 PC에서는 주로 TSC를 clocksource로 씁니다. TSC는 CPU 안에 있는 64비트 카운터이고, <code>rdtsc</code> 명령어 하나로 읽을 수 있습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/kernel/tsc.c#L1176" rel="noopener" target="_blank">arch/x86/kernel/tsc.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/kernel/tsc.c" data-line="1176" id="cb1"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><span class="dt">static</span> <span class="kw">struct</span> clocksource clocksource_tsc <span class="op">=</span> <span class="op">{</span></span>
 <span id="cb1-2">    <span class="op">.</span>name           <span class="op">=</span> <span class="st">"tsc"</span><span class="op">,</span></span>
 <span id="cb1-3">    <span class="op">.</span>rating         <span class="op">=</span> <span class="dv">300</span><span class="op">,</span></span>
@@ -225,13 +225,12 @@
 <span id="cb1-11">    <span class="op">.</span>vdso_clock_mode    <span class="op">=</span> VDSO_CLOCKMODE_TSC<span class="op">,</span></span>
 <span id="cb1-12">    <span class="co">/* ... */</span></span>
 <span id="cb1-13"><span class="op">};</span></span></code></pre></div></div>
-<p>읽을 곳은 세 군데입니다.</p>
 <ul>
-<li><code>.read</code>가 인터페이스의 전부에 가깝습니다. 호출하면 지금의 사이클 값을 돌려줍니다. 사이클을 나노초로 바꾸는 계산은 코어가 합니다.</li>
-<li><code>.rating</code>은 여러 clocksource 가운데 하나를 고르는 점수입니다. v7.3 소스에서 <code>jiffies</code>는 1, PIT는 110, ACPI PM 타이머는 200, HPET은 250, TSC는 300입니다. 커널은 가장 높은 것을 씁니다.</li>
-<li><code>CLOCK_SOURCE_MUST_VERIFY</code>는 검증이 필요하다는 표시입니다. 워치독이 주기적으로 다른 clocksource와 견주어 보고, 어긋나면 불안정하다고 표시한 뒤 다음 순위로 바꿉니다.</li>
+<li>드라이버는 거의 <code>.read</code> 하나만 구현하면 됩니다. <code>.read</code>는 호출한 시점의 사이클 값을 그대로 돌려주고, 시간 코어(<code>kernel/time/</code>)가 그 값을 받아 나노초로 환산합니다.</li>
+<li><code>.rating</code>은 커널이 여러 clocksource 가운데 하나를 고를 때 쓰는 점수입니다. v7.3 소스에 적힌 점수는 <code>jiffies</code> 1, PIT 110, ACPI PM 타이머 200, HPET 250, TSC 300이고, 커널은 점수가 가장 높은 clocksource를 씁니다.</li>
+<li><code>CLOCK_SOURCE_MUST_VERIFY</code>는 이 clocksource를 검증해야 한다는 표시입니다. 워치독이 주기적으로 TSC 값을 다른 clocksource의 값과 비교하고, 두 값의 차이가 허용 범위보다 크면 TSC를 불안정하다고 표시한 뒤 점수가 그다음으로 높은 clocksource로 바꿉니다.</li>
 </ul>
-<p>clockevent 쪽은 CPU마다 하나씩 있는 Local APIC 타이머입니다. APIC 자체는 <a href="ch09.html">9장</a>에서 다룹니다.</p>
+<p>x86에서는 CPU마다 하나씩 있는 Local APIC 타이머(<a href="ch09.html">9장</a>)가 clockevent 장치로 동작합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/kernel/apic/apic.c#L496" rel="noopener" target="_blank">arch/x86/kernel/apic/apic.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/kernel/apic/apic.c" data-line="496" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1"><span class="dt">static</span> <span class="kw">struct</span> clock_event_device lapic_clockevent <span class="op">=</span> <span class="op">{</span></span>
 <span id="cb2-2">    <span class="op">.</span>name               <span class="op">=</span> <span class="st">"lapic"</span><span class="op">,</span></span>
 <span id="cb2-3">    <span class="op">.</span>features           <span class="op">=</span> CLOCK_EVT_FEAT_PERIODIC <span class="op">|</span></span>
@@ -246,24 +245,24 @@
 <span id="cb2-12">    <span class="co">/* ... */</span></span>
 <span id="cb2-13"><span class="op">};</span></span></code></pre></div></div>
 <ul>
-<li>모드가 둘입니다. <code>PERIODIC</code>은 일정한 간격으로 계속 인터럽트를 겁니다. <code>ONESHOT</code>은 한 번만 걸고, 다음 것은 <code>set_next_event()</code>로 다시 예약해야 합니다.</li>
-<li><code>event_handler</code>가 초기화 목록에 없습니다. 이 필드는 코어가 채웁니다. 장치 드라이버는 인터럽트가 오면 <code>evt-&gt;event_handler(evt)</code>를 부르기만 합니다. 여기에 어떤 함수가 걸려 있는지가 뒤에서 볼 틱 모드입니다.</li>
-<li><code>C3STOP</code>은 CPU가 깊은 절전 상태에 들어가면 이 타이머도 멈춘다는 뜻입니다. 그런 CPU는 스스로 깨어날 수 없으므로, 멈추지 않는 다른 장치가 대신 인터럽트를 받아 깨워 줍니다. 이것이 <strong>틱 브로드캐스트</strong>(tick broadcast)입니다. <code>ARAT</code> 기능이 있는 CPU에서는 타이머가 멈추지 않으므로 <code>setup_APIC_timer()</code>가 이 플래그를 지웁니다.</li>
+<li>이 장치는 두 가지 모드로 동작합니다. <code>PERIODIC</code> 모드에서는 일정한 간격으로 계속 인터럽트를 겁니다. <code>ONESHOT</code> 모드에서는 인터럽트를 한 번만 걸고, 다음 인터럽트는 <code>set_next_event()</code>로 다시 예약해야 합니다.</li>
+<li>초기화 목록에 <code>event_handler</code>가 없는 것은 이 필드를 코어가 채우기 때문입니다. 장치 드라이버의 인터럽트 핸들러는 <code>evt-&gt;event_handler(evt)</code>로 코어가 채운 함수를 부릅니다. 커널은 틱 모드를 바꿀 때 이 필드의 함수도 함께 바꾸며, 그 과정은 뒤에서 봅니다.</li>
+<li><code>C3STOP</code>은 CPU가 깊은 절전 상태에 들어가면 이 타이머도 멈춘다는 뜻입니다. 이렇게 잠든 CPU는 자기 타이머로는 깨어날 수 없습니다. 이때는 절전 중에도 멈추지 않는 다른 타이머 장치가 대신 인터럽트를 겁니다. 그 인터럽트를 받은 CPU가 잠든 CPU를 깨웁니다. 이 방식을 <strong>틱 브로드캐스트</strong>(tick broadcast)라고 합니다. <code>ARAT</code> 기능이 있는 CPU에서는 타이머가 멈추지 않으므로 <code>setup_APIC_timer()</code>가 이 플래그를 지웁니다.</li>
 </ul>
-<p>같은 함수는 CPU가 TSC 데드라인 모드를 지원하면 장치 이름을 <code>lapic-deadline</code>으로 바꿉니다. 남은 시간을 세는 대신 "TSC가 이 값에 닿으면 인터럽트를 걸어라"고 MSR에 써 넣는 방식입니다.</p>
+<p><code>setup_APIC_timer()</code>는 CPU가 TSC 데드라인 모드를 지원하면 장치 이름도 <code>lapic-deadline</code>으로 바꿉니다. 이 모드에서는 남은 시간을 세는 대신, "TSC 값이 이 값에 이르면 인터럽트를 걸어라"라는 뜻으로 MSR에 목표 값을 써 넣습니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p><code>drivers/clocksource/</code> 아래에만 드라이버 파일이 백 개 가까이 있습니다. 그런데 코어(<code>kernel/time/</code>)가 장치에 요구하는 것은 둘뿐입니다. "지금 값을 읽어 달라"와 "이때 인터럽트를 걸어 달라"입니다. 인터페이스를 장치의 기능 목록이 아니라 <strong>코어가 필요한 최소한</strong>에 맞췄기 때문에, 주기 모드만 되는 낡은 칩과 나노초 단위로 예약되는 최신 칩이 같은 코드 위에서 돕니다. 장치마다 다른 능력은 <code>features</code> 비트와 <code>rating</code> 점수로 알리고, 무엇을 쓸지는 코어가 고릅니다.</p>
+<p><code>drivers/clocksource/</code> 디렉터리에만 드라이버 파일이 백 개 가까이 있습니다. 그런데 코어(<code>kernel/time/</code>)가 장치에 요구하는 것은 "지금 값을 읽어 달라"와 "이때 인터럽트를 걸어 달라" 두 가지뿐입니다. 인터페이스를 장치의 기능 목록에 맞추지 않고 <strong>코어가 필요한 최소한</strong>으로 정했기 때문에, 주기 모드만 지원하는 낡은 칩과 나노초 단위로 예약할 수 있는 최신 칩을 같은 코어 코드로 함께 쓸 수 있습니다. 드라이버가 장치마다 다른 능력을 <code>features</code> 비트와 <code>rating</code> 점수로 알려 주면, 코어는 이 값을 보고 쓸 장치를 고릅니다.</p>
 </div>
 </section>
 <section class="level2" id="jiffies">
 <h2><span class="sec-n">8.2</span>jiffies와 HZ<a aria-label="이 절의 링크" class="anchor" href="#jiffies">#</a></h2>
-<p><strong>틱</strong>(tick)은 일정한 간격으로 오는 타이머 인터럽트입니다. 1초에 몇 번 오는지가 <code>HZ</code>이고 빌드할 때 정합니다.</p>
+<p><strong>틱</strong>(tick)은 일정한 간격으로 오는 타이머 인터럽트입니다. 틱이 1초에 몇 번 오는지를 <code>HZ</code>라고 하며, 이 값은 커널을 빌드할 때 정합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/Kconfig.hz#L6" rel="noopener" target="_blank">kernel/Kconfig.hz</a><span class="code-ver">v7.3</span></div><pre class="kconfig" data-file="kernel/Kconfig.hz" data-line="6"><code>choice
     prompt "Timer frequency"
     default HZ_250</code></pre></div>
-<p>선택지는 100, 250, 300, 1000이고 기본값은 250입니다. <code>HZ</code>가 크면 타임아웃과 스케줄링의 눈금이 촘촘해지고, 그만큼 인터럽트가 자주 옵니다.</p>
-<p><strong><code>jiffies</code></strong>는 부팅한 뒤로 틱이 몇 번 지났는지 세는 전역 변수입니다. 실체는 64비트 변수 <code>jiffies_64</code>이고, <code>jiffies</code>는 그 아래쪽 <code>unsigned long</code>만큼을 가리키는 이름입니다. 64비트 시스템에서는 둘이 같습니다.</p>
-<p><code>jiffies</code>가 32비트인 시스템에서는 <code>HZ=1000</code>일 때 49.7일마다 값이 0으로 돌아갑니다. 그래서 두 시각을 <code>&gt;</code>로 직접 비교하면 안 됩니다.</p>
+<p>고를 수 있는 값은 100, 250, 300, 1000이고 기본값은 250입니다. <code>HZ</code>가 클수록 타임아웃과 스케줄링을 더 짧은 시간 단위로 다룰 수 있지만, 그만큼 인터럽트도 자주 옵니다.</p>
+<p><strong><code>jiffies</code></strong>는 부팅한 뒤로 틱이 몇 번 지났는지 세는 전역 변수입니다. 실제 저장 공간은 64비트 변수 <code>jiffies_64</code>이고, <code>jiffies</code>는 그중 하위 <code>unsigned long</code> 크기만큼을 가리키는 이름입니다. 64비트 시스템에서는 <code>unsigned long</code>도 64비트이므로 <code>jiffies</code>는 <code>jiffies_64</code> 전체를 가리킵니다.</p>
+<p><code>jiffies</code>가 32비트인 시스템에서는 <code>HZ=1000</code>일 때 49.7일마다 값이 넘쳐 0으로 돌아갑니다. 이 때문에 두 시각을 <code>&gt;</code>로 직접 비교하면 안 됩니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/jiffies.h#L123" rel="noopener" target="_blank">include/linux/jiffies.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/jiffies.h" data-line="123" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><span class="pp">#define time_after</span><span class="op">(</span><span class="pp">a</span><span class="op">,</span><span class="pp">b</span><span class="op">)</span><span class="pp">     </span><span class="op">\</span></span>
 <span id="cb4-2"><span class="pp">    </span><span class="op">(</span><span class="pp">typecheck</span><span class="op">(</span><span class="dt">unsigned</span><span class="pp"> </span><span class="dt">long</span><span class="op">,</span><span class="pp"> a</span><span class="op">)</span><span class="pp"> </span><span class="op">&amp;&amp;</span><span class="pp"> </span><span class="op">\</span></span>
 <span id="cb4-3"><span class="pp">     typecheck</span><span class="op">(</span><span class="dt">unsigned</span><span class="pp"> </span><span class="dt">long</span><span class="op">,</span><span class="pp"> b</span><span class="op">)</span><span class="pp"> </span><span class="op">&amp;&amp;</span><span class="pp"> </span><span class="op">\</span></span>
@@ -274,7 +273,7 @@
 <span id="cb4-8"><span class="co"> * so jiffies wrap bugs show up earlier.</span></span>
 <span id="cb4-9"><span class="co"> */</span></span>
 <span id="cb4-10"><span class="pp">#define INITIAL_JIFFIES </span><span class="op">((</span><span class="dt">unsigned</span><span class="pp"> </span><span class="dt">long</span><span class="op">)(</span><span class="dt">unsigned</span><span class="pp"> </span><span class="dt">int</span><span class="op">)</span><span class="pp"> </span><span class="op">(-</span><span class="dv">300</span><span class="op">*</span><span class="pp">HZ</span><span class="op">))</span></span></code></pre></div></div>
-<p><code>time_after(a, b)</code>는 두 값을 빼서 <strong>부호 있는 정수</strong>로 본 뒤 음수인지만 확인합니다. 부호 없는 뺄셈은 넘침이 있어도 두 값의 간격을 맞게 내놓으므로, 간격이 표현 범위의 절반보다 작으면 결과가 맞습니다.</p>
+<p><code>time_after(a, b)</code>는 <code>b</code>에서 <code>a</code>를 뺀 값을 <strong>부호 있는 정수</strong>로 해석한 뒤 음수인지만 확인합니다. 부호 없는 뺄셈은 중간에 넘침이 있어도 두 값의 차이를 정확히 계산하므로, 두 시각의 차이가 표현 범위의 절반보다 작기만 하면 판정이 맞습니다.</p>
 <figure class="fig" id="fig-jiffies-wrap"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 326" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>32비트 jiffies가 넘칠 때 단순 비교는 틀리고 time_after()의 부호 있는 뺄셈은 맞는다</title>
 
@@ -323,20 +322,20 @@
   <text class="t-xs tc-green" x="474" y="269">음수다 → 만료 (맞음)</text>
 
   <text class="t-s mid" x="380" y="308">두 시각의 간격이 표현 범위의 절반보다 작으면, 부호 있는 뺄셈은 넘침과 상관없이 앞뒤를 맞게 가린다</text>
-</svg></div><figcaption><b>그림 8-2</b>타임아웃을 건 뒤에 <code>jiffies</code>가 넘치는 경우. 단순 비교는 넘치기 전의 큰 값을 "이미 지났다"로 잘못 판정합니다.</figcaption></figure>
-<p><code>INITIAL_JIFFIES</code>는 이 버그를 일찍 드러내려는 장치입니다. <code>jiffies</code>는 0이 아니라 "32비트 값이 넘치기 5분 전"에서 출발합니다. 넘침을 잘못 다루는 코드는 부팅 5분 뒤에 고장 납니다.</p>
+</svg></div><figcaption><b>그림 8-2</b>타임아웃을 걸어 둔 사이에 <code>jiffies</code>가 넘치는 경우. 만료 시각은 계산할 때 이미 넘쳐 작은 값이 되었는데, <code>jiffies</code>는 아직 넘치기 전의 큰 값입니다. 이때 단순 비교는 타임아웃이 "이미 지났다"고 잘못 판정합니다.</figcaption></figure>
+<p><code>INITIAL_JIFFIES</code>는 이 버그를 일찍 드러내려고 정한 초기값입니다. <code>jiffies</code>는 0에서 출발하지 않고, "32비트 값이 넘치기 5분 전"에서 출발합니다. 따라서 넘침을 잘못 다루는 코드는 부팅하고 5분 뒤에 바로 고장 납니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p><code>HZ</code>는 유저 공간에 그대로 보이지 않습니다.</p>
+<p>유저 공간 인터페이스는 커널의 <code>HZ</code> 값을 그대로 드러내지 않습니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ getconf CLK_TCK
 100
 $ grep 'CONFIG_HZ=' /boot/config-$(uname -r)
 CONFIG_HZ=250</code></pre></div>
-<p>첫 번째 값은 <code>USER_HZ</code>입니다. <code>/proc/stat</code>이나 <code>times()</code>처럼 틱 단위로 시간을 알려 주는 인터페이스의 단위이고, 커널의 <code>HZ</code>와 상관없이 100입니다. 내부 구현의 숫자가 유저 공간 인터페이스로 새어 나가면 나중에 바꿀 수 없으므로 둘을 갈라 두었습니다.</p>
+<p>첫 번째 값은 <code>USER_HZ</code>입니다. <code>/proc/stat</code>이나 <code>times()</code>는 시간을 틱 단위로 알려 줍니다. 이때 1초를 몇 틱으로 셀지 정한 값이 <code>USER_HZ</code>이며, 커널의 <code>HZ</code>와 상관없이 100입니다. 커널은 두 값을 따로 둡니다. 내부 구현의 값을 유저 공간 인터페이스에 그대로 드러내면 그 값을 나중에 바꿀 수 없습니다.</p>
 </div>
 </section>
 <section class="level2" id="tick">
 <h2><span class="sec-n">8.3</span>틱 한 번에 일어나는 일<a aria-label="이 절의 링크" class="anchor" href="#tick">#</a></h2>
-<p>틱이 오면 커널은 두 종류의 일을 합니다. 시스템 전체에서 한 번만 하면 되는 일(<code>jiffies</code>를 올리고 시계를 갱신)과, CPU마다 해야 하는 일(지금 돌던 태스크에 대한 처리)입니다. x86-64에서 고해상도 타이머가 켜진 v7.3 커널의 호출 사슬은 다음과 같습니다.</p>
+<p>틱이 오면 커널은 두 종류의 일을 합니다. 하나는 시스템 전체에서 한 번만 하면 되는 일로, <code>jiffies</code>를 올리고 시계를 갱신합니다. 다른 하나는 CPU마다 해야 하는 일로, 그 CPU에서 실행 중이던 태스크가 쓴 CPU 시간을 계산하고 재스케줄이 필요한지 판단합니다. 그림 8-3은 고해상도 타이머를 켠 x86-64용 v7.3 커널에서 이 두 가지 일이 어떤 함수 호출을 거쳐 처리되는지 보여 줍니다.</p>
 <figure class="fig" id="fig-tick-path"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 524" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>v7.3 x86-64 고해상도 모드에서 틱 한 번의 호출 사슬: LAPIC 타이머 인터럽트에서 hrtimer_interrupt, tick_nohz_handler를 거쳐 jiffies 갱신과 update_process_times로 갈라진다</title>
 
@@ -401,8 +400,8 @@ CONFIG_HZ=250</code></pre></div>
   <rect class="box warm" x="20" y="474" width="720" height="36" rx="10"/>
   <text class="t-mono" x="34" y="497">hrtimer_forward(timer, now, TICK_NSEC)</text>
   <text class="t-xs end" x="728" y="497">다음 틱 시각으로 다시 맞춘다 (HRTIMER_RESTART)</text>
-</svg></div><figcaption><b>그림 8-3</b>v7.3의 틱 경로. 틱은 타이머 장치의 주기 인터럽트가 아니라 CPU마다 하나씩 있는 hrtimer의 만료입니다.</figcaption></figure>
-<p>눈여겨볼 것은 가운데의 <code>hrtimer_interrupt()</code>입니다. 타이머 장치는 원샷 모드로 돌고, 인터럽트의 주인은 틱이 아니라 <a href="#hrtimer">고해상도 타이머</a>입니다. 틱은 그 위에 얹힌 타이머 하나(<code>tick_sched</code> 구조체의 <code>sched_timer</code>)일 뿐입니다. 콜백은 이렇게 생겼습니다.</p>
+</svg></div><figcaption><b>그림 8-3</b>v7.3의 틱 경로. 틱은 CPU마다 하나씩 있는 hrtimer가 만료될 때 처리되며, 타이머 장치는 주기 인터럽트를 걸지 않습니다.</figcaption></figure>
+<p>그림 가운데의 <code>hrtimer_interrupt()</code>를 보면, 타이머 장치는 원샷 모드로 동작하고 장치의 인터럽트는 <a href="#hrtimer">고해상도 타이머</a> 코드가 처리합니다. 틱은 고해상도 타이머 코드가 관리하는 여러 타이머 가운데 하나(<code>tick_sched</code> 구조체의 <code>sched_timer</code>)일 뿐입니다. 이 타이머의 콜백 <code>tick_nohz_handler()</code>는 다음과 같습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/tick-sched.c#L304" rel="noopener" target="_blank">kernel/time/tick-sched.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/time/tick-sched.c" data-line="304" id="cb6"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb6-1"><span class="dt">static</span> <span class="kw">enum</span> hrtimer_restart tick_nohz_handler<span class="op">(</span><span class="kw">struct</span> hrtimer <span class="op">*</span>timer<span class="op">)</span></span>
 <span id="cb6-2"><span class="op">{</span></span>
 <span id="cb6-3">    <span class="kw">struct</span> tick_sched <span class="op">*</span>ts <span class="op">=</span> container_of<span class="op">(</span>timer<span class="op">,</span> <span class="kw">struct</span> tick_sched<span class="op">,</span> sched_timer<span class="op">);</span></span>
@@ -429,10 +428,10 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb6-24"></span>
 <span id="cb6-25">    <span class="cf">return</span> HRTIMER_RESTART<span class="op">;</span></span>
 <span id="cb6-26"><span class="op">}</span></span></code></pre></div></div>
-<p><code>tick_sched_do_timer()</code>가 그림의 ①이고 <code>tick_sched_handle()</code>이 ②입니다. 마지막 두 줄은 타이머를 <code>TICK_NSEC</code>(1/HZ초) 뒤로 다시 맞춥니다. 주기적인 틱은 "매번 스스로를 다시 거는 원샷 타이머"입니다. 틱이 멈춘 상태(<code>TS_FLAG_STOPPED</code>)라면 다시 걸지 않습니다. <a href="#nohz">틱 없는 커널 절</a>에서 봅니다.</p>
+<p>콜백은 먼저 <code>tick_sched_do_timer()</code>로 그림의 ① 시스템 전체의 시간을 갱신한 뒤, <code>tick_sched_handle()</code>로 ② 이 CPU에서 돌던 태스크에 대한 일을 처리합니다. 마지막 두 줄은 만료 시각을 <code>TICK_NSEC</code>(1/HZ초)만큼 늦춘 뒤 타이머를 다시 겁니다. 다시 말해 주기적인 틱은 "만료될 때마다 스스로를 다시 거는 원샷 타이머"로 만들어집니다. 틱이 멈춘 상태(<code>TS_FLAG_STOPPED</code>)라면 타이머를 다시 걸지 않으며, 이 경우는 <a href="#nohz">틱 없는 커널 절</a>에서 설명합니다.</p>
 <section class="level3" id="시스템-전체의-시간">
 <h3>시스템 전체의 시간</h3>
-<p><code>jiffies</code>를 올리는 일은 CPU 하나만 맡습니다. 그 번호가 전역 변수 <code>tick_do_timer_cpu</code>에 들어 있고, <code>tick_sched_do_timer()</code>는 자기가 담당일 때만 아래 함수를 부릅니다.</p>
+<p><code>jiffies</code>는 담당 CPU 하나만 올립니다. 담당 CPU의 번호는 전역 변수 <code>tick_do_timer_cpu</code>에 들어 있고, <code>tick_sched_do_timer()</code>는 지금 CPU가 담당일 때만 아래 함수를 부릅니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/tick-sched.c#L57" rel="noopener" target="_blank">kernel/time/tick-sched.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/time/tick-sched.c" data-line="57" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><span class="dt">static</span> <span class="dt">void</span> tick_do_update_jiffies64<span class="op">(</span>ktime_t now<span class="op">)</span></span>
 <span id="cb7-2"><span class="op">{</span></span>
 <span id="cb7-3">    <span class="dt">unsigned</span> <span class="dt">long</span> ticks <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
@@ -464,12 +463,12 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb7-29">    raw_spin_unlock<span class="op">(&amp;</span>jiffies_lock<span class="op">);</span></span>
 <span id="cb7-30">    update_wall_time<span class="op">();</span></span>
 <span id="cb7-31"><span class="op">}</span></span></code></pre></div></div>
-<p><code>jiffies_64 += ticks</code>에서 더하는 값이 1이 아닐 수 있다는 점이 중요합니다. 이 함수는 "틱이 한 번 왔다"고 가정하지 않습니다. 지금 시각(<code>now</code>)과 마지막으로 갱신한 시각의 차이를 틱 길이로 나누어, 지나간 틱 수만큼 한꺼번에 올립니다. 틱이 한참 오지 않았어도 <code>jiffies</code>가 맞게 따라옵니다. <code>jiffies</code>의 뜻이 "인터럽트가 온 횟수"에서 "지나간 시간을 틱 단위로 나타낸 값"으로 바뀐 것입니다.</p>
-<p><code>calc_global_load()</code>는 <code>uptime</code>이 보여 주는 부하 평균을 갱신하고, <code>update_wall_time()</code>은 <a href="#timekeeping">timekeeper</a>를 갱신합니다.</p>
+<p><code>jiffies_64 += ticks</code>에서 더하는 값은 1이 아닐 수 있습니다. <code>tick_do_update_jiffies64()</code>는 "틱이 한 번 왔다"고 가정하지 않고, 지금 시각(<code>now</code>)과 마지막으로 갱신한 시각의 차이를 틱 길이로 나누어 그동안 지나간 틱 수만큼 한꺼번에 더합니다. 덕분에 틱 인터럽트가 한참 오지 않았어도 <code>jiffies</code>는 맞는 값이 됩니다. 이렇게 해서 <code>jiffies</code>의 뜻도 "인터럽트가 온 횟수"에서 "지나간 시간을 틱 단위로 나타낸 값"으로 바뀌었습니다.</p>
+<p><code>tick_do_update_jiffies64()</code>는 <code>jiffies</code>를 올린 뒤 <code>calc_global_load()</code>로 <code>uptime</code>이 보여 주는 부하 평균을 갱신하고, 락을 푼 다음 <code>update_wall_time()</code>으로 <a href="#timekeeping">timekeeper</a>의 값을 고칩니다.</p>
 </section>
 <section class="level3" id="이-cpu의-태스크">
 <h3>이 CPU의 태스크</h3>
-<p>모든 CPU가 틱마다 하는 일은 <code>update_process_times()</code>에 모여 있습니다.</p>
+<p><code>update_process_times()</code>는 각 CPU가 틱마다 해야 할 일을 맡은 함수들을 차례로 부릅니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/timer.c#L2468" rel="noopener" target="_blank">kernel/time/timer.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/time/timer.c" data-line="2468" id="cb8"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb8-1"><span class="dt">void</span> update_process_times<span class="op">(</span><span class="dt">int</span> user_tick<span class="op">)</span></span>
 <span id="cb8-2"><span class="op">{</span></span>
 <span id="cb8-3">    <span class="kw">struct</span> task_struct <span class="op">*</span>p <span class="op">=</span> current<span class="op">;</span></span>
@@ -500,7 +499,7 @@ CONFIG_HZ=250</code></pre></div>
 <tbody>
 <tr class="odd">
 <td><code>account_process_tick()</code></td>
-<td>끊긴 자리가 유저 모드였는지(<code>user_tick</code>)에 따라 현재 태스크의 유저 시간이나 시스템 시간에 틱 하나를 더합니다.</td>
+<td>틱 인터럽트가 왔을 때 CPU가 유저 모드였는지(<code>user_tick</code>)에 따라 현재 태스크의 유저 시간이나 시스템 시간에 틱 하나를 더합니다.</td>
 </tr>
 <tr class="even">
 <td><code>run_local_timers()</code></td>
@@ -512,7 +511,7 @@ CONFIG_HZ=250</code></pre></div>
 </tr>
 <tr class="even">
 <td><code>sched_tick()</code></td>
-<td>현재 태스크가 자기 몫을 다 썼는지 보고 재스케줄을 요청합니다(<a href="ch04.html">4장</a>).</td>
+<td>현재 태스크가 받은 실행 시간을 다 썼는지 확인하고, 다 썼으면 재스케줄을 요청합니다(<a href="ch04.html">4장</a>).</td>
 </tr>
 <tr class="odd">
 <td><code>run_posix_cpu_timers()</code></td>
@@ -521,19 +520,19 @@ CONFIG_HZ=250</code></pre></div>
 </tbody>
 </table></div>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>많은 자료가 틱 핸들러를 이렇게 그립니다. <code>do_timer(struct pt_regs *regs)</code>가 <code>jiffies_64++</code>를 하고, <code>update_process_times(user_mode(regs))</code>를 부르고, <code>update_times()</code>가 <code>wall_jiffies</code>와 견주어 벽시계를 틱 수만큼 전진시킨 뒤 <code>calc_load()</code>를 부릅니다. 2.6 초기의 구조입니다. 이때는 벽시계가 <code>jiffies</code>에서 나왔습니다. 틱을 놓치면 시계가 늦어졌습니다.</p>
-<p>v7.3의 <code>do_timer(unsigned long ticks)</code>는 <code>jiffies_64 += ticks</code>와 <code>calc_global_load()</code> 두 줄뿐입니다(<code>kernel/time/timekeeping.c</code>). <code>regs</code> 인자가 없고 태스크에 대한 일도 하지 않습니다. 부르는 곳도 주기 모드의 <code>tick_periodic()</code>과 일부 옛 아키텍처용 코드뿐입니다. 원샷 모드로 넘어간 시스템에서는 앞에서 본 <code>tick_do_update_jiffies64()</code>가 같은 일을 직접 합니다. 방향도 뒤집혔습니다. 벽시계가 <code>jiffies</code>에서 나오는 것이 아니라, clocksource에서 읽은 시각으로 <code>jiffies</code>를 얼마나 올릴지 정합니다.</p>
+<p>많은 자료가 틱 핸들러를 이렇게 설명합니다. <code>do_timer(struct pt_regs *regs)</code>가 <code>jiffies_64++</code>를 실행하고, <code>update_process_times(user_mode(regs))</code>를 부르고, <code>update_times()</code>가 <code>wall_jiffies</code>와 비교해 벽시계를 틱 수만큼 전진시킨 뒤 <code>calc_load()</code>를 부릅니다. 이것은 2.6 초기의 구조입니다. 그때는 벽시계 시각을 <code>jiffies</code>로 계산했으므로, 틱을 놓치면 시계가 늦어졌습니다.</p>
+<p>v7.3의 <code>do_timer(unsigned long ticks)</code>는 <code>jiffies_64 += ticks</code>와 <code>calc_global_load()</code> 두 줄뿐입니다(<code>kernel/time/timekeeping.c</code>). <code>regs</code> 인자가 없고 태스크에 대한 일도 하지 않습니다. 이 함수를 부르는 곳도 주기 모드의 <code>tick_periodic()</code>과 일부 옛 아키텍처용 코드밖에 없습니다. 원샷 모드로 전환한 시스템에서는 앞에서 본 <code>tick_do_update_jiffies64()</code>가 같은 일을 직접 합니다. 계산의 방향도 반대가 되었습니다. 지금은 벽시계를 <code>jiffies</code>로 계산하지 않고, 거꾸로 clocksource에서 읽은 시각을 기준으로 <code>jiffies</code>를 얼마나 올릴지 정합니다.</p>
 </div>
 </section>
 <section class="level3" id="주기-모드에서-원샷-모드로">
 <h3>주기 모드에서 원샷 모드로</h3>
-<p>CPU마다 틱을 만들어 줄 clockevent 장치를 하나 골라 <code>struct tick_device</code>에 넣어 둡니다. 필드는 장치 포인터(<code>evtdev</code>)와 모드(<code>TICKDEV_MODE_PERIODIC</code>, <code>TICKDEV_MODE_ONESHOT</code>) 둘입니다.</p>
-<p>부팅 직후에는 주기 모드입니다. 장치의 <code>event_handler</code>는 <code>tick_handle_periodic()</code>이고, 이 함수가 <code>do_timer(1)</code>과 <code>update_process_times()</code>를 부릅니다. 쓸 만한 clocksource와 원샷이 되는 장치가 확인되면 커널은 <code>hrtimer_switch_to_hres()</code>로 모드를 바꿉니다. 이때 <code>event_handler</code>가 <code>hrtimer_interrupt()</code>로 바뀌고, 틱은 <code>tick_setup_sched_timer()</code>가 만드는 hrtimer로 옮겨 갑니다. 그림 8-3은 이 전환이 끝난 뒤의 모습입니다.</p>
+<p>커널은 CPU마다 틱을 만들 clockevent 장치를 하나 골라 <code>struct tick_device</code>에 기록해 둡니다. 이 구조체의 필드는 장치 포인터(<code>evtdev</code>)와 모드(<code>TICKDEV_MODE_PERIODIC</code>, <code>TICKDEV_MODE_ONESHOT</code>) 두 개입니다.</p>
+<p>부팅 직후의 틱 장치는 주기 모드로 동작합니다. 이때 장치의 <code>event_handler</code>는 <code>tick_handle_periodic()</code>이고, 이 함수가 <code>do_timer(1)</code>과 <code>update_process_times()</code>를 부릅니다. 고해상도 모드에 쓸 수 있는 clocksource와 원샷 모드를 지원하는 장치가 확인되면 커널은 <code>hrtimer_switch_to_hres()</code>를 불러 고해상도 모드로 바꿉니다. 이때 <code>event_handler</code>가 <code>hrtimer_interrupt()</code>로 바뀌고, 이후의 틱은 <code>tick_setup_sched_timer()</code>가 설정한 hrtimer가 만료될 때마다 처리됩니다. 그림 8-3은 이 전환을 마친 뒤의 틱 경로입니다.</p>
 </section>
 </section>
 <section class="level2" id="nohz">
 <h2><span class="sec-n">8.4</span>틱 없는 커널<a aria-label="이 절의 링크" class="anchor" href="#nohz">#</a></h2>
-<p>주기적인 틱은 낭비가 큽니다. 쉬는 CPU는 깊은 절전 상태로 들어가야 전력을 아끼는데, 1초에 수백 번 깨우면 그럴 수가 없습니다. 계산 작업 하나를 쉬지 않고 돌리는 CPU에서는 틱이 올 때마다 작업이 끊깁니다. 틱 모드는 빌드할 때 <code>HZ_PERIODIC</code>, <code>NO_HZ_IDLE</code>, <code>NO_HZ_FULL</code> 셋 가운데 고릅니다.</p>
+<p>주기적인 틱은 낭비가 큽니다. 쉬는 CPU는 깊은 절전 상태에 들어가야 전력을 아낄 수 있는데, 틱이 1초에 수백 번 깨우면 깊은 절전 상태에 들어갈 수 없습니다. 계산 작업 하나를 쉬지 않고 돌리는 CPU에서는 틱이 올 때마다 그 작업이 중단됩니다. 틱 모드는 커널을 빌드할 때 <code>HZ_PERIODIC</code>, <code>NO_HZ_IDLE</code>, <code>NO_HZ_FULL</code> 가운데 하나로 고릅니다.</p>
 <figure class="fig" id="fig-nohz-timeline"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 348" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>틱 모드 세 가지의 시간선: HZ_PERIODIC은 항상 틱이 오고, NO_HZ_IDLE은 쉬는 동안 틱을 멈추고, NO_HZ_FULL은 태스크 하나만 도는 동안에도 틱을 멈춘다</title>
 
@@ -574,15 +573,15 @@ CONFIG_HZ=250</code></pre></div>
 
   <path class="ln warm" d="M20 338 V326"/>
   <text class="t-xs" x="28" y="337">틱 인터럽트</text>
-</svg></div><figcaption><b>그림 8-4</b>같은 CPU에서 세 가지 틱 모드가 인터럽트를 거는 시점. 아래로 갈수록 "필요할 때만" 겁니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 8-4</b>같은 CPU에서 세 가지 틱 모드가 각각 인터럽트를 거는 시점. 그림의 아래쪽 모드일수록 틱을 멈추는 구간이 길어집니다.</figcaption></figure>
 <section class="level3" id="쉬는-cpu">
 <h3>쉬는 CPU</h3>
-<p><code>NO_HZ_IDLE</code>에서 쉬는 CPU는 idle 루프 안에서 <code>tick_nohz_idle_stop_tick()</code>을 부릅니다. 이 함수는 틱이 챙겨야 하는 가장 이른 시각, 곧 타이머 휠에 걸린 타이머 가운데 가장 이른 만료를 구합니다. 그 시각이 한 틱보다 멀면 <code>sched_timer</code>를 그 시각으로 옮겨 걸고, 걸린 타이머가 없으면 아예 취소합니다. 틱 핸들러는 <code>TS_FLAG_STOPPED</code>가 서 있으면 스스로를 다시 걸지 않으므로, 그때까지 틱은 오지 않습니다.</p>
-<p>여기서 문제가 하나 생깁니다. <code>jiffies</code>를 올리던 담당 CPU가 잠들면 누가 올릴까요. <code>tick_nohz_stop_tick()</code>은 자기가 담당이었으면 <code>tick_do_timer_cpu</code>에 <code>TICK_DO_TIMER_NONE</code>을 써서 자리를 비웁니다. 그 뒤에 틱을 받은 아무 CPU나 <code>tick_sched_do_timer()</code>에서 빈자리를 보고 담당을 넘겨받습니다. 모든 CPU가 잠들어도 괜찮습니다. 누군가 인터럽트로 깨어나면 <code>tick_irq_enter()</code>가 먼저 <code>jiffies</code>를 따라잡습니다. 앞에서 본 "지나간 틱 수만큼 한꺼번에 올리는" 코드가 이때 쓰입니다.</p>
+<p><code>NO_HZ_IDLE</code>에서 쉬는 CPU는 idle 루프 안에서 <code>tick_nohz_idle_stop_tick()</code>을 부릅니다. 이 함수는 틱이 처리해야 할 다음 일의 시각, 곧 타이머 휠에 걸린 타이머 가운데 가장 이른 만료 시각을 구합니다. 그 시각이 한 틱 뒤보다 늦으면 <code>sched_timer</code>가 그 시각에 만료되도록 바꿉니다. 걸린 타이머가 하나도 없으면 <code>sched_timer</code>를 아예 취소합니다. 틱 핸들러는 <code>TS_FLAG_STOPPED</code> 플래그가 켜져 있으면 <code>sched_timer</code>를 다시 걸지 않으므로, 다음 타이머가 만료될 때까지 틱은 오지 않습니다.</p>
+<p>그런데 <code>jiffies</code>를 올리던 담당 CPU가 잠들면 누가 <code>jiffies</code>를 올릴까요? <code>tick_nohz_stop_tick()</code>은 지금 CPU가 담당이었으면 <code>tick_do_timer_cpu</code>에 <code>TICK_DO_TIMER_NONE</code>을 써서 담당이 없다고 표시합니다. 그 뒤에 틱을 처음 받은 CPU가 <code>tick_sched_do_timer()</code>에서 담당이 없음을 확인하고, 자기 번호를 써 넣어 담당을 맡습니다. 모든 CPU가 잠들어도 문제가 없습니다. 어느 CPU든 인터럽트로 깨어나면 <code>tick_irq_enter()</code>가 먼저 그동안 갱신되지 않은 <code>jiffies</code>를 지금 시각에 맞게 고칩니다. 앞에서 본 "지나간 틱 수만큼 한꺼번에 올리는" 코드가 이때 쓰입니다.</p>
 </section>
 <section class="level3" id="태스크-하나만-도는-cpu">
 <h3>태스크 하나만 도는 CPU</h3>
-<p><code>NO_HZ_FULL</code>은 한 걸음 더 갑니다. 런큐에 태스크가 하나뿐이면 바꿔 줄 상대가 없으므로 스케줄러 틱이 필요 없습니다. 틱을 멈춰도 되는지는 인터럽트에서 돌아갈 때마다 다시 판단합니다.</p>
+<p><code>NO_HZ_FULL</code>은 쉬지 않고 일하는 CPU에서도 틱을 멈춥니다. 런큐에 태스크가 하나뿐이면 전환할 다른 태스크가 없으므로 스케줄러 틱이 필요하지 않습니다. 커널은 인터럽트에서 돌아갈 때마다 틱을 멈춰도 되는지 다시 판단합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/tick-sched.c#L381" rel="noopener" target="_blank">kernel/time/tick-sched.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/time/tick-sched.c" data-line="381" id="cb9"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb9-1"><span class="dt">static</span> <span class="dt">bool</span> can_stop_full_tick<span class="op">(</span><span class="dt">int</span> cpu<span class="op">,</span> <span class="kw">struct</span> tick_sched <span class="op">*</span>ts<span class="op">)</span></span>
 <span id="cb9-2"><span class="op">{</span></span>
 <span id="cb9-3">    <span class="co">/* ... */</span></span>
@@ -600,18 +599,18 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb9-15"></span>
 <span id="cb9-16">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb9-17"><span class="op">}</span></span></code></pre></div></div>
-<p>검사하는 것은 <strong>틱 의존성</strong>(tick dependency) 비트입니다. 틱이 필요한 쪽이 자기 비트를 세워 둡니다. 범위는 넷입니다. 시스템 전체, 이 CPU, 현재 태스크, 현재 프로세스입니다. 비트의 종류는 <code>TICK_DEP_BIT_SCHED</code>(런큐에 태스크가 둘 이상), <code>TICK_DEP_BIT_POSIX_TIMER</code>, <code>TICK_DEP_BIT_PERF_EVENTS</code>, <code>TICK_DEP_BIT_RCU</code> 등입니다. 네 곳이 모두 비어 있을 때만 틱을 멈춥니다. 멈춰도 되는 조건을 한곳에 나열하지 않고, 틱이 필요한 쪽이 스스로 등록하게 한 구조입니다.</p>
-<p>틱이 하던 일은 사라지지 않고 다른 CPU로 옮겨 갑니다. <code>nohz_full=</code>에 들지 않은 CPU를 <strong>하우스키핑 CPU</strong>(housekeeping CPU)라고 하는데, <code>jiffies</code> 갱신 담당은 이쪽에서만 맡습니다. 틱을 멈춘 CPU의 스케줄러 통계는 워크큐가 1초에 한 번 <code>sched_tick_remote()</code>로 대신 갱신하고, RCU 콜백은 커널 스레드로 넘어갑니다(<code>RCU_NOCB_CPU</code>). CPU 격리 전반은 <a href="ch07.html">7장</a>에서 다룹니다.</p>
+<p><code>can_stop_full_tick()</code>이 검사하는 것은 <strong>틱 의존성</strong>(tick dependency) 비트입니다. 틱이 필요한 기능은 자기 비트를 켜 둡니다. 이 비트를 담는 마스크는 시스템 전체, 이 CPU, 현재 태스크, 현재 프로세스에 하나씩 모두 네 개가 있습니다. 비트의 종류로는 <code>TICK_DEP_BIT_SCHED</code>(런큐에 태스크가 둘 이상), <code>TICK_DEP_BIT_POSIX_TIMER</code>, <code>TICK_DEP_BIT_PERF_EVENTS</code>, <code>TICK_DEP_BIT_RCU</code> 등이 있습니다. 커널은 네 마스크가 모두 0일 때만 틱을 멈춥니다. 코어는 틱을 멈춰도 되는 조건의 목록을 직접 관리하지 않습니다. 틱이 필요한 기능이 스스로 비트를 켜고 끕니다.</p>
+<p>틱을 멈춰도 <code>jiffies</code> 갱신, 스케줄러 통계 갱신, RCU 콜백 실행 같은 틱의 일은 계속되어야 합니다. <code>jiffies</code>는 CPU 격리(<a href="ch07.html">7장</a>)에 쓰는 <code>nohz_full=</code>에 지정되지 않은 CPU만 갱신하며, 이런 CPU를 <strong>하우스키핑 CPU</strong>(housekeeping CPU)라고 합니다. 틱을 멈춘 CPU의 스케줄러 통계는 워크큐가 1초에 한 번 <code>sched_tick_remote()</code>를 불러 대신 갱신합니다. <code>RCU_NOCB_CPU</code>를 켠 커널에서는 그 CPU의 RCU 콜백도 커널 스레드가 대신 실행합니다.</p>
 <div class="callout warn"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-warn"></use></svg>주의</div>
-<p><code>NO_HZ_FULL</code>은 공짜가 아닙니다. 틱 없이 CPU 시간을 계산하려면 유저 모드와 커널 모드를 오갈 때마다 시각을 기록해야 하므로 시스템 콜과 인터럽트가 무거워집니다. 유저 모드에서 거의 벗어나지 않는 작업을 특정 CPU에 고정할 때 쓰는 기능이고, <code>nohz_full=</code> 부팅 인자를 주지 않으면 <code>NO_HZ_IDLE</code>과 똑같이 동작합니다.</p>
+<p><code>NO_HZ_FULL</code>에는 비용이 따릅니다. 틱 없이 CPU 시간을 계산하려면 유저 모드와 커널 모드를 오갈 때마다 시각을 기록해야 하므로, 시스템 콜과 인터럽트를 처리하는 비용이 커집니다. 이 기능은 커널을 거의 부르지 않고 유저 모드에서 계산만 하는 작업을 특정 CPU에 고정해 돌릴 때 씁니다. <code>nohz_full=</code> 부팅 인자를 주지 않으면 <code>NO_HZ_IDLE</code>과 똑같이 동작합니다.</p>
 </div>
 </section>
 </section>
 <section class="level2" id="wheel">
 <h2><span class="sec-n">8.5</span>타이머 휠<a aria-label="이 절의 링크" class="anchor" href="#wheel">#</a></h2>
-<p>커널 코드가 "나중에 이 함수를 불러 달라"고 예약하는 가장 흔한 방법은 <code>struct timer_list</code>입니다. 만료 시각을 <code>jiffies</code> 단위로 적습니다.</p>
-<p>쓰는 법은 세 단계입니다. <code>timer_setup(&amp;t, 콜백, 0)</code>으로 초기화하고, <code>mod_timer(&amp;t, jiffies + 2 * HZ)</code>로 2초 뒤에 걸고, <code>timer_delete_sync(&amp;t)</code>로 지웁니다. 마지막 함수는 콜백이 다른 CPU에서 돌고 있으면 끝날 때까지 기다립니다. 콜백은 softirq 컨텍스트에서 실행되므로 잠들 수 없습니다.</p>
-<p>이 타이머들은 수가 많고, 거의 다 만료되기 전에 취소됩니다. TCP의 재전송 타이머가 그렇습니다. 패킷이 제때 도착하면 쓸모가 없습니다. 그러니 넣고 빼는 연산이 빨라야 합니다. 정렬된 트리에 넣으면 O(log n)이 듭니다. <strong>타이머 휠</strong>(timer wheel)은 만료 시각을 배열 인덱스로 바꿔 O(1)에 넣습니다.</p>
+<p>커널 코드가 "나중에 이 함수를 불러 달라"고 예약하는 가장 흔한 방법은 <code>struct timer_list</code>입니다. 이 타이머는 만료 시각을 <code>jiffies</code> 단위로 적습니다.</p>
+<p>타이머는 <code>timer_setup(&amp;t, 콜백, 0)</code>으로 초기화하고, <code>mod_timer(&amp;t, jiffies + 2 * HZ)</code>로 2초 뒤에 만료되도록 걸고, <code>timer_delete_sync(&amp;t)</code>로 지웁니다. <code>timer_delete_sync()</code>는 콜백이 다른 CPU에서 실행 중이면 콜백이 끝날 때까지 기다립니다. 콜백은 softirq 컨텍스트에서 실행되므로 콜백 안에서는 잠들 수 없습니다.</p>
+<p>이런 타이머는 수가 많고, 거의 다 만료되기 전에 취소됩니다. TCP의 재전송 타이머가 대표적인 예로, 확인 응답(ACK)이 제때 도착하면 이 타이머는 쓰이지 않고 취소됩니다. 따라서 타이머를 넣고 빼는 연산이 빨라야 합니다. 정렬된 트리에 넣으면 연산마다 O(log n)이 듭니다. <strong>타이머 휠</strong>(timer wheel)은 만료 시각을 배열 인덱스로 바꿔 O(1)에 넣습니다.</p>
 <figure class="fig" id="fig-timer-wheel"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 372" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>HZ=1000일 때 타이머 휠의 아홉 레벨: 레벨마다 버킷 64개가 있고 위로 갈수록 한 칸의 폭이 8배씩 넓어진다. 만료까지 남은 시간이 길수록 높은 레벨에 들어간다</title>
 
@@ -684,8 +683,8 @@ CONFIG_HZ=250</code></pre></div>
   <path class="ln thin muted" d="M20 304 H740"/>
   <text class="t-s" x="20" y="326">타이머를 걸 때 만료까지 남은 시간으로 레벨을 고른다. 한번 넣은 타이머는 다른 레벨로 옮기지 않는다.</text>
   <text class="t-s" x="20" y="348">레벨 n은 8의 n제곱 틱마다 한 칸씩 만료된다. 타이머는 일찍 울리지 않고, 늦어도 한 칸의 폭만큼만 늦는다.</text>
-</svg></div><figcaption><b>그림 8-5</b>타이머 휠의 레벨. 만료가 먼 타이머일수록 폭이 넓은 칸에 들어가고, 그만큼 덜 정확하게 울립니다.</figcaption></figure>
-<p>구조는 소스의 주석에 표로 정리되어 있습니다.</p>
+</svg></div><figcaption><b>그림 8-5</b>타이머 휠의 레벨. 만료까지 남은 시간이 긴 타이머일수록 시간 폭이 넓은 칸에 들어가고, 그만큼 덜 정확한 시각에 울립니다.</figcaption></figure>
+<p>소스 주석에는 레벨마다 칸의 폭과 범위를 정리한 표가 있습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/timer.c#L104" rel="noopener" target="_blank">kernel/time/timer.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/time/timer.c" data-line="104" id="cb10"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb10-1"> <span class="op">*</span> HZ <span class="dv">1000</span> steps</span>
 <span id="cb10-2"> <span class="op">*</span> Level Offset  Granularity            Range</span>
 <span id="cb10-3"> <span class="op">*</span>  <span class="dv">0</span>      <span class="dv">0</span>         <span class="dv">1</span> ms                <span class="dv">0</span> ms <span class="op">-</span>         <span class="dv">63</span> ms</span>
@@ -693,7 +692,7 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb10-5"> <span class="op">*</span>  <span class="dv">2</span>    <span class="dv">128</span>        <span class="dv">64</span> ms              <span class="dv">512</span> ms <span class="op">-</span>       <span class="dv">4095</span> ms <span class="op">(</span><span class="dv">512</span><span class="er">ms</span> <span class="op">-</span> <span class="op">~</span><span class="dv">4</span><span class="er">s</span><span class="op">)</span></span>
 <span id="cb10-6"> <span class="op">*</span>  <span class="dv">3</span>    <span class="dv">192</span>       <span class="dv">512</span> ms             <span class="dv">4096</span> ms <span class="op">-</span>      <span class="dv">32767</span> ms <span class="op">(~</span><span class="dv">4</span><span class="er">s</span> <span class="op">-</span> <span class="op">~</span><span class="dv">32</span><span class="er">s</span><span class="op">)</span></span>
 <span id="cb10-7"> <span class="op">*</span>  <span class="dv">4</span>    <span class="dv">256</span>      <span class="dv">4096</span> ms <span class="op">(~</span><span class="dv">4</span><span class="er">s</span><span class="op">)</span>      <span class="dv">32768</span> ms <span class="op">-</span>     <span class="dv">262143</span> ms <span class="op">(~</span><span class="dv">32</span><span class="er">s</span> <span class="op">-</span> <span class="op">~</span><span class="dv">4</span><span class="er">m</span><span class="op">)</span></span></code></pre></div></div>
-<p>레벨마다 버킷이 64개 있고, 한 레벨 올라갈 때마다 칸의 폭이 8배가 됩니다. 버킷은 타이머의 연결 리스트입니다. 타이머를 걸 때 만료까지 남은 틱 수로 레벨을 고르고, 다음 함수로 그 레벨 안의 칸을 정합니다.</p>
+<p>레벨마다 버킷(칸)이 64개 있고, 레벨이 하나 높아질 때마다 칸의 폭이 8배가 됩니다. 각 버킷은 타이머의 연결 리스트입니다. 커널은 타이머를 걸 때 만료까지 남은 틱 수로 레벨을 고르고, 다음 함수로 그 레벨 안의 칸을 정합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/timer.c#L524" rel="noopener" target="_blank">kernel/time/timer.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/time/timer.c" data-line="524" id="cb11"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb11-1"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">unsigned</span> calc_index<span class="op">(</span><span class="dt">unsigned</span> <span class="dt">long</span> expires<span class="op">,</span> <span class="dt">unsigned</span> lvl<span class="op">,</span></span>
 <span id="cb11-2">                  <span class="dt">unsigned</span> <span class="dt">long</span> <span class="op">*</span>bucket_expiry<span class="op">)</span></span>
 <span id="cb11-3"><span class="op">{</span></span>
@@ -710,21 +709,21 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb11-14">    <span class="op">*</span>bucket_expiry <span class="op">=</span> expires <span class="op">&lt;&lt;</span> LVL_SHIFT<span class="op">(</span>lvl<span class="op">);</span></span>
 <span id="cb11-15">    <span class="cf">return</span> LVL_OFFS<span class="op">(</span>lvl<span class="op">)</span> <span class="op">+</span> <span class="op">(</span>expires <span class="op">&amp;</span> LVL_MASK<span class="op">);</span></span>
 <span id="cb11-16"><span class="op">}</span></span></code></pre></div></div>
-<p>시프트 한 번, 덧셈 한 번, 마스크 한 번입니다. <code>+ 1</code>은 올림입니다. 타이머는 요청한 시각보다 일찍 울리면 안 되므로 항상 다음 칸에 넣습니다. 그 대가로 최대 한 칸의 폭만큼 늦을 수 있습니다. 10초 뒤를 요청한 타이머는 레벨 3에 들어가 최대 0.5초쯤 늦게 울립니다.</p>
+<p>칸을 정하는 데 드는 연산은 시프트, 덧셈, 마스크 한 번씩입니다. <code>+ 1</code>은 올림입니다. 타이머는 요청한 시각보다 일찍 울리면 안 되므로 커널은 타이머를 항상 다음 칸에 넣습니다. 그 대가로 타이머는 최대 한 칸의 폭만큼 늦게 울릴 수 있습니다. <code>HZ=1000</code>에서 10초 뒤를 요청한 타이머는 레벨 3에 들어가 최대 0.5초쯤 늦게 울립니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>이 구조는 <strong>정확도를 버리고 속도를 얻은</strong> 선택입니다. 근거는 쓰임새에 대한 관찰입니다. 소스 주석은 타이머 휠의 주된 용도가 타임아웃이고, 타임아웃은 대부분 만료 전에 취소되며, 만료되었다면 이미 정상 동작이 어긋난 상황이라 조금 늦어도 문제가 없다고 적습니다. 흔한 경우(넣었다가 빼기)를 가장 싸게 만들고, 드문 경우(실제 만료)의 품질을 낮췄습니다. 정확한 만료가 필요한 쓰임새는 다른 도구(hrtimer)로 보냈습니다. 하나의 자료구조로 모든 요구를 만족시키려 하지 않은 것이 요점입니다.</p>
+<p>타이머 휠은 <strong>정확도를 낮추는 대신 속도를 높인</strong> 설계입니다. <a href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/timer.c#L83-L87" rel="noopener" target="_blank">소스 주석</a>은 타이머 휠의 주된 용도로 타임아웃을 꼽고, 타임아웃은 대부분 만료되기 전에 취소된다고 설명합니다. 같은 주석은 타임아웃이 만료되었다면 이미 정상 동작에 문제가 생긴 것이어서, 조금 늦게 울려도 큰 문제가 없다고 덧붙입니다. 이 때문에 흔한 경우(넣었다가 빼기)는 가장 싸게 만들고, 드문 경우(실제 만료)의 정확도는 낮췄습니다. 만료 시각을 정확히 지켜야 하는 코드를 위해 커널은 hrtimer라는 타이머를 따로 둡니다.</p>
 </div>
-<p>만료 처리는 <code>TIMER_SOFTIRQ</code>에서 합니다. 레벨 0은 틱마다, 레벨 1은 8틱마다, 레벨 2는 64틱마다 한 칸씩 차례가 옵니다. 차례가 온 칸의 타이머는 모두 만료된 것이므로 리스트를 통째로 떼어 콜백을 차례로 부릅니다.</p>
+<p>만료 처리는 <code>TIMER_SOFTIRQ</code>에서 합니다. 레벨 0은 틱마다, 레벨 1은 8틱마다, 레벨 2는 64틱마다 칸 하나씩을 처리합니다. 처리할 차례가 된 칸의 타이머는 모두 만료된 것이므로, 커널은 그 칸의 리스트를 통째로 떼어 내 콜백을 차례로 부릅니다.</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>옛 자료의 타이머 휠은 <code>tv1</code>부터 <code>tv5</code>까지 다섯 배열로 되어 있고, 아래 배열이 한 바퀴 돌 때마다 위 배열의 타이머를 아래로 옮겨 담는 <strong>캐스케이드</strong>(cascade)를 합니다. 정확한 틱에 만료시키기 위한 구조였지만 타이머를 한꺼번에 옮기는 비용에 상한이 없었습니다. v7.3의 휠은 타이머를 옮기지 않습니다. 4.8에서 바뀌었습니다.</p>
-<p>API 이름도 달라졌습니다. <code>init_timer()</code>와 <code>setup_timer()</code>는 4.15에서 <code>timer_setup()</code>으로 정리되었고, 콜백의 인자는 <code>unsigned long data</code>에서 <code>struct timer_list *</code>로 바뀌었습니다. <code>del_timer()</code>와 <code>del_timer_sync()</code>는 6.15에서 <code>timer_delete()</code>와 <code>timer_delete_sync()</code>로 완전히 바뀌어 옛 이름이 사라졌습니다. 콜백에서 바깥 구조체를 얻는 <code>from_timer()</code>는 v7.3에서 <code>timer_container_of()</code>입니다.</p>
+<p>옛 자료에 나오는 타이머 휠은 <code>tv1</code>부터 <code>tv5</code>까지 배열 다섯 개로 되어 있고, 하위 배열을 한 바퀴 다 돌 때마다 상위 배열의 타이머를 하위 배열로 옮겨 담는 <strong>캐스케이드</strong>(cascade)를 합니다. 타이머를 정확한 틱에 만료시키기 위한 구조였지만, 한 번에 옮기는 타이머 수에 제한이 없어서 캐스케이드 비용에도 상한이 없었습니다. v7.3의 휠은 타이머를 다른 레벨로 옮기지 않으며, 이 구조는 4.8에서 들어왔습니다.</p>
+<p>API 이름도 달라졌습니다. 4.15에서 <code>init_timer()</code>와 <code>setup_timer()</code>가 없어지고 <code>timer_setup()</code> 하나로 정리되었으며, 콜백의 인자도 <code>unsigned long data</code>에서 <code>struct timer_list *</code>로 바뀌었습니다. v7.3에서 타이머를 지우는 함수는 <code>timer_delete()</code>와 <code>timer_delete_sync()</code>입니다. 옛 이름인 <code>del_timer()</code>와 <code>del_timer_sync()</code>는 6.15에서 커널 전체의 호출을 새 이름으로 바꾼 커밋에서 함께 삭제되었습니다. 콜백에서 타이머가 들어 있는 바깥 구조체를 얻는 <code>from_timer()</code>도 v7.3에서는 <code>timer_container_of()</code>라는 이름입니다.</p>
 </div>
-<p>틱 없는 커널에서 CPU마다 휠은 셋입니다. 이 CPU에 고정된 타이머용(<code>BASE_LOCAL</code>), 어느 CPU에서 만료되어도 되는 타이머용(<code>BASE_GLOBAL</code>), 쉬는 CPU를 깨우지 않아도 되는 타이머용(<code>BASE_DEF</code>)입니다. 자기 타이머 때문에 깨어나야 하는 CPU는 깊이 잠들 수 없습니다. 그래서 고정되지 않은 타이머는 CPU가 잠들 때 <strong>타이머 마이그레이션 계층</strong>(<code>kernel/time/timer_migration.c</code>)에 맡깁니다. CPU들을 8개씩 그룹으로 묶은 트리이고, 그룹마다 깨어 있는 CPU 하나가 잠든 CPU들의 타이머를 대신 만료시킵니다.</p>
+<p>틱 없는 커널에서는 CPU마다 휠이 세 개 있습니다. 이 CPU에 고정된 타이머용(<code>BASE_LOCAL</code>), 어느 CPU에서 만료되어도 되는 타이머용(<code>BASE_GLOBAL</code>), 쉬는 CPU를 깨우지 않아도 되는 타이머용(<code>BASE_DEF</code>)입니다. 자기 타이머를 처리하려고 깨어나야 하는 CPU는 깊은 절전 상태에 오래 머물 수 없습니다. CPU가 깊은 절전 상태에 오래 머물 수 있도록, 커널은 CPU가 잠들 때 고정되지 않은 타이머를 <strong>타이머 마이그레이션 계층</strong>(<code>kernel/time/timer_migration.c</code>)에 맡깁니다. 이 계층은 CPU들을 8개씩 그룹으로 묶은 트리이고, 그룹마다 깨어 있는 CPU 하나가 잠든 CPU들의 타이머를 대신 만료시킵니다.</p>
 </section>
 <section class="level2" id="hrtimer">
 <h2><span class="sec-n">8.6</span>고해상도 타이머<a aria-label="이 절의 링크" class="anchor" href="#hrtimer">#</a></h2>
-<p>타이머 휠의 눈금은 틱입니다. <code>HZ=250</code>이면 4ms보다 짧은 간격을 표현할 수 없습니다. 오디오 재생, 실시간 제어, <code>nanosleep()</code>의 마이크로초 단위 요청에는 모자랍니다. <strong>hrtimer</strong>(high-resolution timer)는 만료 시각을 나노초 단위의 <code>ktime_t</code>로 적고, 그 시각에 맞춰 타이머 장치를 직접 예약합니다.</p>
-<p>요구가 다르니 자료구조도 다릅니다. hrtimer는 대부분 실제로 만료되고, 만료 순서가 정확해야 합니다. 그래서 만료 시각순으로 정렬한 레드블랙 트리에 넣고, 가장 이른 타이머인 맨 왼쪽 노드를 가리키는 포인터를 따로 둡니다.</p>
+<p>타이머 휠의 시간 단위는 틱입니다. <code>HZ=250</code>이면 타이머 휠로는 4ms보다 짧은 간격을 표현할 수 없습니다. 오디오 재생이나 실시간 제어, <code>nanosleep()</code>의 마이크로초 단위 요청을 처리하기에는 이 정밀도가 모자랍니다. <strong>hrtimer</strong>(high-resolution timer)는 만료 시각을 나노초 단위의 <code>ktime_t</code>로 적고, 그 시각에 맞춰 타이머 장치를 직접 예약합니다.</p>
+<p>hrtimer는 요구가 다르므로 자료구조도 다릅니다. hrtimer는 대부분 실제로 만료되고, 정확한 순서로 만료되어야 합니다. 따라서 커널은 hrtimer를 만료 시각순으로 정렬한 레드블랙 트리에 넣고, 가장 이른 타이머인 맨 왼쪽 노드를 가리키는 포인터를 따로 둡니다.</p>
 <figure class="fig" id="fig-hrtimer-next-event"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 404" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>hrtimer의 한 바퀴: CPU별 클록 베이스에서 가장 이른 만료 시각을 clockevent 장치에 예약하고, 인터럽트가 오면 hrtimer_interrupt가 콜백을 실행한 뒤 다음 만료를 다시 예약한다</title>
 
@@ -800,9 +799,9 @@ CONFIG_HZ=250</code></pre></div>
 
   <path class="ln warm dash" d="M700 288 V185" marker-end="url(#ah-warm)"/>
   <text class="t-xs tc-warm end" x="692" y="238">다시 예약</text>
-</svg></div><figcaption><b>그림 8-6</b>hrtimer의 한 바퀴. 가장 이른 만료 시각 하나만 장치에 예약하고, 인터럽트가 오면 다음으로 이른 것을 다시 예약합니다.</figcaption></figure>
-<p>트리는 CPU마다, 그리고 <strong>클록 베이스</strong>마다 따로 있습니다. 클록은 <code>CLOCK_MONOTONIC</code>, <code>CLOCK_REALTIME</code>, <code>CLOCK_BOOTTIME</code>, <code>CLOCK_TAI</code> 넷이고, 타이머를 만들 때 고릅니다. 누군가 벽시계를 한 시간 앞으로 돌리면 <code>REALTIME</code> 타이머는 그만큼 일찍 만료되어야 하지만 <code>MONOTONIC</code> 타이머는 영향을 받지 않아야 하므로 트리를 섞을 수 없습니다.</p>
-<p>타이머 장치가 인터럽트를 걸면 다음 함수가 불립니다. 앞 절에서 본 <code>event_handler</code>입니다.</p>
+</svg></div><figcaption><b>그림 8-6</b>hrtimer의 처리 주기. 커널은 모든 클록 베이스를 통틀어 가장 이른 만료 시각 하나를 타이머 장치에 예약합니다. 인터럽트가 오면 <code>hrtimer_interrupt()</code>가 만료된 타이머의 콜백을 실행하고, 남은 타이머 가운데 가장 이른 만료 시각을 찾아 다시 예약합니다.</figcaption></figure>
+<p>트리는 CPU마다, 그리고 <strong>클록 베이스</strong>마다 따로 있습니다. 클록 베이스의 클록은 <code>CLOCK_MONOTONIC</code>, <code>CLOCK_REALTIME</code>, <code>CLOCK_BOOTTIME</code>, <code>CLOCK_TAI</code> 네 가지이고, 타이머를 만들 때 이 가운데 하나를 고릅니다. 누군가 벽시계를 한 시간 앞으로 돌리면 <code>REALTIME</code> 타이머는 그만큼 일찍 만료되어야 하지만 <code>MONOTONIC</code> 타이머는 영향을 받지 않아야 합니다. 이 때문에 클록이 다른 타이머를 한 트리에 함께 넣을 수 없습니다.</p>
+<p>타이머 장치가 인터럽트를 걸면, 앞 절에서 본 <code>event_handler</code>에 등록된 다음 함수가 불립니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/hrtimer.c#L2220" rel="noopener" target="_blank">kernel/time/hrtimer.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/time/hrtimer.c" data-line="2220" id="cb12"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb12-1"><span class="dt">void</span> hrtimer_interrupt<span class="op">(</span><span class="kw">struct</span> clock_event_device <span class="op">*</span>dev<span class="op">)</span></span>
 <span id="cb12-2"><span class="op">{</span></span>
 <span id="cb12-3">    <span class="kw">struct</span> hrtimer_cpu_base <span class="op">*</span>cpu_base <span class="op">=</span> this_cpu_ptr<span class="op">(&amp;</span>hrtimer_bases<span class="op">);</span></span>
@@ -834,24 +833,23 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb12-29">    hrtimer_interrupt_rearm<span class="op">(</span>cpu_base<span class="op">,</span> expires_next<span class="op">);</span></span>
 <span id="cb12-30">    raw_spin_unlock_irqrestore<span class="op">(&amp;</span>cpu_base<span class="op">-&gt;</span>lock<span class="op">,</span> flags<span class="op">);</span></span>
 <span id="cb12-31"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 네 군데입니다.</p>
 <ul>
-<li><strong>콜백이 도는 컨텍스트가 둘입니다.</strong> <code>HRTIMER_MODE_HARD</code>로 건 타이머는 여기, hardirq 안에서 바로 실행됩니다. <code>HRTIMER_MODE_SOFT</code>로 건 타이머는 <code>HRTIMER_SOFTIRQ</code>를 올려 두고 인터럽트가 끝난 뒤 실행됩니다. 클록 베이스가 4개가 아니라 8개인 까닭입니다. <code>PREEMPT_RT</code> 커널에서는 <code>HARD</code>를 명시하지 않은 타이머가 모두 soft 쪽으로 갑니다.</li>
-<li><strong>콜백을 부르는 동안에는 락을 풉니다.</strong> <code>__run_hrtimer()</code>가 <code>cpu_base-&gt;lock</code>을 풀고 콜백을 부른 뒤 다시 잡습니다. 콜백이 <code>HRTIMER_RESTART</code>를 돌려주면 타이머를 트리에 다시 넣습니다. 틱이 이 방식으로 주기를 만듭니다.</li>
-<li><strong><code>retry</code>.</strong> 콜백을 실행하는 사이에 다음 타이머의 만료 시각이 지났으면 인터럽트를 다시 받지 않고 한 번 더 돕니다. 핸들러에서 빠져나오지 못하는 일이 없도록 세 번까지만 합니다.</li>
-<li><strong>마지막 줄의 <code>hrtimer_interrupt_rearm()</code>은 장치를 바로 다시 맞추지 않습니다.</strong></li>
+<li><strong>콜백은 두 가지 컨텍스트에서 실행됩니다.</strong> <code>HRTIMER_MODE_HARD</code>로 건 타이머의 콜백은 이 함수가 hardirq 컨텍스트에서 바로 부릅니다. <code>HRTIMER_MODE_SOFT</code>로 건 타이머가 만료되었으면 이 함수는 콜백을 직접 부르지 않고 <code>HRTIMER_SOFTIRQ</code>를 올립니다. 그 콜백은 인터럽트 처리가 끝난 뒤 softirq에서 실행됩니다. 클록 베이스도 이 구분에 맞춰 클록마다 hard용과 soft용이 하나씩, 모두 8개 있습니다. <code>PREEMPT_RT</code> 커널에서는 <code>HARD</code>를 명시하지 않은 타이머의 콜백이 모두 softirq에서 실행됩니다.</li>
+<li><strong>콜백을 부르는 동안에는 락을 풉니다.</strong> <code>__run_hrtimer()</code>가 <code>cpu_base-&gt;lock</code>을 풀고 콜백을 부른 뒤 다시 잡습니다. 콜백이 <code>HRTIMER_RESTART</code>를 돌려주면 타이머를 트리에 다시 넣습니다. 앞에서 본 틱 콜백도 이 방식으로 주기적으로 실행됩니다.</li>
+<li><strong><code>retry</code> 레이블로 돌아가 만료 처리를 반복할 수 있습니다.</strong> 콜백을 실행하는 사이에 다음 타이머의 만료 시각이 이미 지났으면, 인터럽트를 다시 받지 않고 만료 처리를 한 번 더 합니다. 핸들러가 끝없이 반복하지 않도록 이 처리는 처음 한 번을 합쳐 최대 세 번으로 제한됩니다.</li>
+<li><strong>마지막 줄의 <code>hrtimer_interrupt_rearm()</code>은 장치를 바로 다시 설정하지 않습니다.</strong></li>
 </ul>
-<p>마지막 항목은 최근의 변화입니다. <code>CONFIG_HRTIMER_REARM_DEFERRED</code>가 켜진 빌드(x86-64에서는 기본)에서 이 함수는 다음 만료 시각을 적어 두고 스레드 플래그 <code>TIF_HRTIMER_REARM</code>만 세웁니다. 장치를 실제로 맞추는 <code>__hrtimer_rearm_deferred()</code>는 인터럽트에서 돌아가는 길에, 재스케줄이 끝난 뒤에 불립니다. <a href="ch06.html">6장</a>에서 본 복귀 경로의 그 자리입니다.</p>
-<p>미루는 이유는 스케줄러에 있습니다. 타이머 인터럽트 뒤에는 태스크가 바뀌는 일이 잦고, 스케줄러는 새 태스크의 슬라이스가 끝나는 시각에 맞춰 자기 hrtimer(<code>hrtick</code>)를 다시 겁니다. 인터럽트 안에서 장치를 맞추고 곧이어 스케줄러 때문에 또 맞추면 장치에 두 번 써야 합니다. 모든 것이 정해진 뒤에 한 번만 쓰도록 순서를 바꾼 것입니다. 이 옵션이 켜진 v7.3 빌드에서는 스케줄러의 <code>HRTICK</code> 기능도 기본으로 켜집니다(<code>kernel/sched/features.h</code>).</p>
-<p>타이머를 쓰는 쪽의 API는 타이머 휠과 닮았습니다. 틱 자신이 좋은 예입니다. <code>tick_setup_sched_timer()</code>는 <code>hrtimer_setup(&amp;ts-&gt;sched_timer, tick_nohz_handler, CLOCK_MONOTONIC, HRTIMER_MODE_ABS_HARD)</code>로 타이머를 만들고 <code>hrtimer_start_expires()</code>로 겁니다. 콜백, 기준 클록, 모드를 한 번에 받습니다. <code>hrtimer_init()</code>을 부른 뒤 <code>timer-&gt;function</code>을 따로 대입하던 예전 방식은 6.15에서 사라졌습니다.</p>
+<p>마지막 항목은 <a href="https://github.com/torvalds/linux/commit/15dd3a9488557d3e6ebcecacab79f4e56b69ab54" rel="noopener" target="_blank">7.1에서 들어온 변화</a>입니다. <code>CONFIG_HRTIMER_REARM_DEFERRED</code>가 켜진 빌드(x86-64에서는 기본)에서 이 함수는 다음 만료 시각을 기록해 두고 스레드 플래그 <code>TIF_HRTIMER_REARM</code>만 켭니다. 커널은 인터럽트에서 복귀하는 경로(<a href="ch06.html">6장</a>)에서 재스케줄을 먼저 마치고, 그 뒤에 <code>__hrtimer_rearm_deferred()</code>를 불러 장치를 실제로 다시 설정합니다.</p>
+<p>장치 설정을 미루는 이유는 스케줄러에 있습니다. 타이머 인터럽트 뒤에는 태스크가 바뀌는 일이 잦고, 스케줄러는 새 태스크의 슬라이스가 끝나는 시각에 맞춰 자기 hrtimer(<code>hrtick</code>)를 다시 겁니다. 인터럽트 안에서 장치를 설정하고 곧이어 스케줄러가 hrtimer를 걸면서 또 설정하면, 장치에 두 번 써야 합니다. 커널은 다음 태스크가 정해진 뒤에 장치에 한 번만 쓰도록 순서를 바꾸었습니다. 이 옵션이 켜진 v7.3 빌드에서는 스케줄러의 <code>HRTICK</code> 기능도 기본으로 켜집니다(<code>kernel/sched/features.h</code>).</p>
+<p>hrtimer를 쓰는 API는 타이머 휠의 API와 비슷합니다. 틱을 만드는 코드가 좋은 예입니다. <code>tick_setup_sched_timer()</code>는 <code>hrtimer_setup(&amp;ts-&gt;sched_timer, tick_nohz_handler, CLOCK_MONOTONIC, HRTIMER_MODE_ABS_HARD)</code>로 타이머를 초기화하고 <code>hrtimer_start_expires()</code>로 겁니다. <code>hrtimer_setup()</code>은 콜백, 기준 클록, 모드를 한 번에 받습니다. <code>hrtimer_init()</code>을 부른 뒤 <code>timer-&gt;function</code>에 콜백을 따로 대입하는 방식은 6.15 전까지 쓰였습니다.</p>
 <div class="callout myth"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-cross"></use></svg>흔한 오해</div>
-<p>"<code>HZ</code>가 타이머의 해상도다." 타이머 휠에는 맞고 hrtimer에는 틀립니다. 고해상도 모드에서 <code>clock_getres(CLOCK_MONOTONIC)</code>이 돌려주는 값은 <code>HZ</code>와 상관없이 1나노초입니다. <code>HZ=100</code>인 커널에서도 <code>nanosleep()</code>은 마이크로초 단위로 깨워 줍니다. <code>HZ</code>가 정하는 것은 <code>jiffies</code>를 쓰는 타임아웃의 눈금과 스케줄러 틱의 주기입니다.</p>
+<p>"<code>HZ</code>가 타이머의 해상도다." 이 말은 타이머 휠에는 맞지만 hrtimer에는 맞지 않습니다. 고해상도 모드에서 <code>clock_getres(CLOCK_MONOTONIC)</code>이 돌려주는 값은 <code>HZ</code>와 상관없이 1나노초이고, <code>HZ=100</code>인 커널에서도 <code>nanosleep()</code>은 마이크로초 단위로 태스크를 깨웁니다. <code>HZ</code>가 정하는 것은 <code>jiffies</code>를 쓰는 타임아웃의 시간 단위와 스케줄러 틱의 주기입니다.</p>
 </div>
 </section>
 <section class="level2" id="timekeeping">
 <h2><span class="sec-n">8.7</span>지금 몇 시인가<a aria-label="이 절의 링크" class="anchor" href="#timekeeping">#</a></h2>
-<p>clocksource는 사이클 값만 줍니다. 이것을 "1970년부터 몇 나노초"로 바꾸려면 기준점과 환산 비율이 필요합니다. 이 값들을 쥐고 있는 것이 <code>struct timekeeper</code>입니다.</p>
-<p>계산은 "기준 시각에, 마지막 갱신 뒤로 지나간 사이클을 나노초로 바꿔 더한다"입니다. <code>cycle_last</code>는 마지막으로 timekeeper를 갱신했을 때의 사이클 값이고, <code>mult</code>와 <code>shift</code>는 사이클을 나노초로 바꾸는 비율을 "곱하고 시프트"로 나타낸 것입니다. 나눗셈을 피하려는 표현입니다.</p>
+<p>clocksource에서 읽은 사이클 값만으로는 지금 시각을 알 수 없습니다. 사이클 값을 "1970년부터 몇 나노초"로 바꾸려면 기준점과 환산 비율이 필요하고, 이 값들은 <code>struct timekeeper</code>에 들어 있습니다.</p>
+<p>커널은 마지막 갱신 뒤로 지나간 사이클 수를 나노초로 바꿔 기준 시각에 더하는 방식으로 지금 시각을 계산합니다. <code>cycle_last</code>는 마지막으로 timekeeper를 갱신했을 때의 사이클 값입니다. <code>mult</code>와 <code>shift</code>는 사이클을 나노초로 바꾸는 비율을 "곱하고 시프트"로 나타낸 값으로, 나눗셈을 쓰지 않으려고 이렇게 표현합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/timekeeping.c#L456" rel="noopener" target="_blank">kernel/time/timekeeping.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/time/timekeeping.c" data-line="456" id="cb13"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb13-1"><span class="dt">static</span> __always_inline u64 timekeeping_cycles_to_ns<span class="op">(</span><span class="dt">const</span> <span class="kw">struct</span> tk_read_base <span class="op">*</span>tkr<span class="op">,</span> u64 cycles<span class="op">)</span></span>
 <span id="cb13-2"><span class="op">{</span></span>
 <span id="cb13-3">    <span class="co">/* Calculate the delta since the last update_wall_time() */</span></span>
@@ -861,7 +859,7 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb13-7"></span>
 <span id="cb13-8">    <span class="cf">return</span> <span class="op">((</span>delta <span class="op">*</span> tkr<span class="op">-&gt;</span>mult<span class="op">)</span> <span class="op">+</span> tkr<span class="op">-&gt;</span>xtime_nsec<span class="op">)</span> <span class="op">&gt;&gt;</span> tkr<span class="op">-&gt;</span>shift<span class="op">;</span></span>
 <span id="cb13-9"><span class="op">}</span></span></code></pre></div></div>
-<p>이 식의 값들은 틱마다 <code>update_wall_time()</code>이 고칩니다. 그 사이에 다른 CPU가 시각을 읽으면 고치다 만 값을 볼 수 있습니다. 읽는 쪽은 락을 잡지 않고 <strong>시퀀스 카운터</strong>(sequence counter)로 이것을 피합니다.</p>
+<p>이 식에 쓰이는 값들은 틱마다 <code>update_wall_time()</code>이 고칩니다. 그 도중에 다른 CPU가 시각을 읽으면 어떤 값은 고치기 전의 값이고 어떤 값은 고친 뒤의 값일 수 있습니다. 시각을 읽는 CPU는 락을 잡지 않고, 읽는 도중에 값이 고쳐졌으면 계산 결과를 버립니다. 값이 고쳐졌는지 알아내는 데는 <strong>시퀀스 카운터</strong>(sequence counter)를 씁니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/time/timekeeping.c#L992" rel="noopener" target="_blank">kernel/time/timekeeping.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/time/timekeeping.c" data-line="992" id="cb14"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb14-1">ktime_t ktime_get<span class="op">(</span><span class="dt">void</span><span class="op">)</span></span>
 <span id="cb14-2"><span class="op">{</span></span>
 <span id="cb14-3">    <span class="kw">struct</span> timekeeper <span class="op">*</span>tk <span class="op">=</span> <span class="op">&amp;</span>tk_core<span class="op">.</span>timekeeper<span class="op">;</span></span>
@@ -879,8 +877,8 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb14-15"></span>
 <span id="cb14-16">    <span class="cf">return</span> ktime_add_ns<span class="op">(</span>base<span class="op">,</span> nsecs<span class="op">);</span></span>
 <span id="cb14-17"><span class="op">}</span></span></code></pre></div></div>
-<p>쓰는 쪽은 고치기 전후에 카운터를 올립니다. 읽는 쪽은 읽기 전후의 카운터가 같은지 확인하고, 다르면 다시 읽습니다. 읽는 쪽이 공유 메모리에 아무것도 쓰지 않으므로 CPU가 수백 개여도 서로 방해하지 않습니다. 읽기는 매우 잦고 쓰기는 틱마다 한 번뿐이라 이 방식이 잘 맞습니다. seqcount의 내부는 <a href="ch14.html">14장</a>에서 봅니다.</p>
-<p>커널이 내주는 시계는 여러 개이고, 전부 같은 카운터에서 나옵니다. 다른 것은 기준점과 보정뿐입니다.</p>
+<p>값을 고치는 <code>update_wall_time()</code>은 고치기 전과 고친 뒤에 카운터를 한 번씩 올립니다. 위 <code>ktime_get()</code>의 반복문은 읽기를 시작할 때 받아 둔 카운터 값이 다 읽은 뒤에도 그대로인지 확인하고, 달라졌으면 처음부터 다시 읽습니다. 이 과정에서 시각을 읽는 CPU는 공유 메모리에 아무것도 쓰지 않으므로, 이런 CPU가 수백 개여도 서로 방해하지 않습니다. 시각 읽기는 매우 잦고 쓰기는 틱마다 한 번뿐이어서 이 방식이 잘 맞습니다. seqcount의 내부 구현은 <a href="ch14.html">14장</a>에서 자세히 봅니다.</p>
+<p>커널이 제공하는 시계는 여러 개이지만, 모두 같은 카운터 값으로 계산합니다. 시계마다 다른 것은 기준점과 보정 방식뿐입니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 25%"/>
@@ -929,10 +927,10 @@ CONFIG_HZ=250</code></pre></div>
 </tr>
 </tbody>
 </table></div>
-<p><code>timekeeper</code>는 <code>MONOTONIC</code>을 기본으로 두고 나머지를 오프셋(<code>offs_real</code>, <code>offs_boot</code>, <code>offs_tai</code>)으로 구합니다. NTP는 시계가 조금 빠르거나 느릴 때 시각을 건너뛰게 하지 않고 <code>mult</code>를 조금 고쳐 흐르는 속도를 바꿉니다. 그래서 <code>MONOTONIC</code>은 뒤로 가지 않습니다. 경과 시간은 <code>REALTIME</code>이 아니라 <code>MONOTONIC</code>으로 재야 합니다.</p>
+<p><code>timekeeper</code>는 <code>MONOTONIC</code>을 기준으로 삼습니다. <code>REALTIME</code>, <code>BOOTTIME</code>, <code>TAI</code>는 <code>MONOTONIC</code> 값에 각각 오프셋 <code>offs_real</code>, <code>offs_boot</code>, <code>offs_tai</code>를 더해 구합니다. NTP는 시계가 조금 빠르거나 느릴 때 시각을 건너뛰게 하지 않고, <code>mult</code>를 조금 고쳐 시계가 흐르는 속도를 바꿉니다. 덕분에 <code>MONOTONIC</code>은 뒤로 가지 않습니다. 반면 <code>REALTIME</code> 값은 누군가 벽시계를 고치면 뒤로 갈 수도 있습니다. 따라서 경과 시간은 <code>REALTIME</code>이 아닌 <code>MONOTONIC</code>으로 재야 합니다.</p>
 <section class="level3" id="시스템-콜-없이-시각-읽기">
 <h3>시스템 콜 없이 시각 읽기</h3>
-<p>유저 프로그램의 <code>clock_gettime()</code>은 대부분 커널에 들어오지 않습니다. 커널은 모든 프로세스의 주소 공간에 작은 공유 라이브러리(<strong>vDSO</strong>)와 읽기 전용 데이터 페이지를 매핑해 둡니다. 데이터 페이지에는 위 식에 필요한 값이 들어 있고, <code>update_wall_time()</code>이 timekeeper를 고칠 때마다 <code>update_vsyscall()</code>이 이 페이지도 함께 고칩니다.</p>
+<p>유저 프로그램이 부르는 <code>clock_gettime()</code>은 대부분 커널 모드에 진입하지 않고 처리됩니다. 커널은 모든 프로세스의 주소 공간에 작은 공유 라이브러리(<strong>vDSO</strong>)와 읽기 전용 데이터 페이지를 매핑해 둡니다. 데이터 페이지에는 위 식에 필요한 값이 들어 있고, <code>update_wall_time()</code>이 timekeeper를 고칠 때마다 <code>update_vsyscall()</code>이 이 페이지도 함께 고칩니다.</p>
 <figure class="fig" id="fig-clock-read-path"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 374" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>시계를 읽는 두 길: 유저 프로그램은 vDSO 코드가 데이터 페이지와 TSC를 직접 읽고, 커널 코드는 ktime_get()이 timekeeper와 clocksource를 읽는다. 틱마다 update_wall_time()이 둘을 갱신한다</title>
 
@@ -985,16 +983,16 @@ CONFIG_HZ=250</code></pre></div>
   <text class="t-code" x="127" y="264">clock-&gt;read()</text>
 
   <text class="t-s mid" x="380" y="354">시각 = 기준값 + ((지금 사이클 − cycle_last) × mult + xtime_nsec) &gt;&gt; shift</text>
-</svg></div><figcaption><b>그림 8-7</b>시계를 읽는 두 길. 유저 공간의 길은 커널 모드로 들어가지 않고 끝납니다.</figcaption></figure>
-<p>vDSO의 <code>do_hres()</code>는 <code>ktime_get()</code>과 같은 일을 유저 모드에서 합니다. 시퀀스 카운터를 읽고, <code>rdtsc</code>로 TSC를 읽고, 곱하고 시프트하고, 카운터가 바뀌었으면 다시 합니다. <code>clocksource_tsc</code>의 <code>.vdso_clock_mode = VDSO_CLOCKMODE_TSC</code>가 "이 카운터는 유저 모드에서 읽을 수 있다"는 표시입니다. HPET처럼 이 표시가 없는 clocksource가 선택되면 vDSO는 진짜 시스템 콜로 넘어가고, 시각 읽기가 훨씬 느려집니다. vDSO가 매핑되고 호출되는 방식은 <a href="ch19.html">19장</a>에서 다룹니다.</p>
+</svg></div><figcaption><b>그림 8-7</b>시계를 읽는 두 경로. vDSO를 거치는 유저 공간 경로는 커널 모드에 진입하지 않고 끝납니다.</figcaption></figure>
+<p>vDSO의 <code>do_hres()</code>는 <code>ktime_get()</code>과 같은 일을 유저 모드에서 합니다. 먼저 시퀀스 카운터 값을 읽어 둡니다. 이어서 <code>rdtsc</code>로 TSC를 읽고, 곱셈과 시프트로 나노초를 계산합니다. 그사이 시퀀스 카운터 값이 바뀌었으면 처음부터 다시 계산합니다. <code>clocksource_tsc</code>의 <code>.vdso_clock_mode = VDSO_CLOCKMODE_TSC</code>가 "이 clocksource는 유저 모드에서 읽을 수 있다"는 표시입니다. HPET처럼 이 표시가 없는 clocksource가 선택되면 vDSO는 실제 시스템 콜을 호출하므로 시각 읽기가 훨씬 느려집니다. <a href="ch19.html">19장</a>은 시스템 콜을 설명하면서 vDSO가 매핑되고 호출되는 방식도 함께 보여 줍니다.</p>
 <div class="callout note"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-book"></use></svg>참고 · 보조 클록</div>
-<p>v7.3의 <code>timekeeper_data[]</code>는 배열입니다. 0번이 지금까지 본 코어 timekeeper이고, <code>CONFIG_POSIX_AUX_CLOCKS</code>를 켜면 <strong>보조 클록</strong>(auxiliary clock)용 timekeeper가 최대 8개 붙습니다. 클록 ID는 <code>CLOCK_AUX</code>부터입니다. NTP가 다스리는 시스템 시계와 따로 맞출 수 있는 시계이고, 한 기계가 서로 동기화되지 않은 여러 PTP 시간 영역에 걸쳐 있을 때 씁니다. 6.17에서 들어왔고 vDSO로도 읽을 수 있습니다.</p>
+<p>v7.3에서 timekeeper는 <code>timekeeper_data[]</code> 배열에 들어 있습니다. 0번 원소는 지금까지 본 코어 timekeeper입니다. <code>CONFIG_POSIX_AUX_CLOCKS</code>를 켜면 <strong>보조 클록</strong>(auxiliary clock)용 timekeeper가 최대 8개 추가됩니다. 보조 클록의 클록 ID는 <code>CLOCK_AUX</code>부터 시작합니다. 보조 클록은 NTP가 조정하는 시스템 시계와 별개로 맞출 수 있는 시계이며, 한 기계가 서로 동기화되지 않은 여러 PTP 시간 영역에 속해 있을 때 씁니다. 이 기능은 <a href="https://github.com/torvalds/linux/commit/02dc9d15d7784afb42ffde0ae3d8156dd09c2ff7" rel="noopener" target="_blank">6.17에 추가되었으며</a> vDSO로도 읽을 수 있습니다.</p>
 </div>
 </section>
 </section>
 <section class="level2" id="sleep">
 <h2><span class="sec-n">8.8</span>잠들기<a aria-label="이 절의 링크" class="anchor" href="#sleep">#</a></h2>
-<p>"일정 시간 기다리기"는 두 타이머 가운데 하나에 얹혀 있습니다. 어느 쪽인지에 따라 정확도가 다릅니다.</p>
+<p>커널에서 일정 시간을 기다리는 함수는 대부분 타이머 휠이나 hrtimer 가운데 하나로 구현되어 있고, 함수의 정밀도는 그 함수가 쓰는 타이머의 정밀도를 따릅니다. <code>udelay()</code>처럼 타이머 없이 반복문으로 기다리는 함수도 있습니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 33%"/>
@@ -1005,7 +1003,7 @@ CONFIG_HZ=250</code></pre></div>
 <tr class="header">
 <th>함수</th>
 <th>바탕</th>
-<th>눈금</th>
+<th>정밀도</th>
 </tr>
 </thead>
 <tbody>
@@ -1036,8 +1034,8 @@ CONFIG_HZ=250</code></pre></div>
 </tr>
 </tbody>
 </table></div>
-<p><code>schedule_timeout()</code>은 스택에 <code>timer_list</code>를 하나 만들어 걸고 <code>schedule()</code>을 부릅니다. 콜백은 <code>wake_up_process()</code> 한 줄입니다. <code>msleep(1)</code>은 이름과 달리 <code>HZ=250</code>에서 4~8ms를 잡니다. 틱 단위로 올림하고, 휠이 한 칸 더 올리기 때문입니다.</p>
-<p>드라이버 작성자가 이 표를 외울 필요가 없도록 <code>fsleep()</code>이 있습니다.</p>
+<p><code>schedule_timeout()</code>은 스택에 <code>timer_list</code>를 하나 만들어 걸고 <code>schedule()</code>을 부릅니다. 이 타이머의 콜백은 <code>wake_up_process()</code>를 부르는 한 줄입니다. <code>msleep(1)</code>은 이름과 달리 <code>HZ=250</code>에서 4~8ms 동안 잡니다. 1ms를 틱 단위로 올림한 뒤, 타이머 휠이 만료 시각을 다시 한 칸 올림하기 때문입니다.</p>
+<p>드라이버 작성자가 이 표를 외우지 않아도 되도록 커널은 <code>fsleep()</code>을 제공합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/delay.h#L129" rel="noopener" target="_blank">include/linux/delay.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/delay.h" data-line="129" id="cb15"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb15-1"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">void</span> fsleep<span class="op">(</span><span class="dt">unsigned</span> <span class="dt">long</span> usecs<span class="op">)</span></span>
 <span id="cb15-2"><span class="op">{</span></span>
 <span id="cb15-3">    <span class="cf">if</span> <span class="op">(</span>usecs <span class="op">&lt;=</span> <span class="dv">10</span><span class="op">)</span></span>
@@ -1047,10 +1045,10 @@ CONFIG_HZ=250</code></pre></div>
 <span id="cb15-7">    <span class="cf">else</span></span>
 <span id="cb15-8">        msleep<span class="op">(</span>DIV_ROUND_UP<span class="op">(</span>usecs<span class="op">,</span> USEC_PER_MSEC<span class="op">));</span></span>
 <span id="cb15-9"><span class="op">}</span></span></code></pre></div></div>
-<p>10마이크로초 이하는 타이머를 거는 비용이 더 크므로 헛돌며 기다립니다. 그보다 길고 틱 몇 개보다 짧으면 hrtimer를 쓰되 25%의 여유를 줍니다. 충분히 길면 싼 타이머 휠로 갑니다.</p>
-<p>여유를 주는 까닭은 인터럽트를 줄이기 위해서입니다. hrtimer는 만료 시각을 범위(가장 이른 시각과 가장 늦은 시각)로 가집니다. 범위가 겹치는 타이머들은 인터럽트 한 번에 함께 처리됩니다. 유저 공간의 <code>nanosleep()</code>에는 이 범위가 <strong>타이머 슬랙</strong>(timer slack)으로 붙습니다. 기본값은 50마이크로초이고 <code>prctl(PR_SET_TIMERSLACK)</code>으로 바꿉니다. 실시간 정책의 태스크는 슬랙이 0입니다.</p>
+<p>10마이크로초 이하를 기다릴 때는 타이머를 거는 비용이 더 크므로 <code>udelay()</code>로 헛돌며 기다립니다. 그보다 길고 4틱(<code>HZ=250</code>이면 16ms)보다 짧으면 hrtimer를 쓰되 25%의 여유를 줍니다. 4틱 이상이면 비용이 적은 타이머 휠을 쓰는 <code>msleep()</code>을 부릅니다.</p>
+<p>여유를 주는 까닭은 인터럽트 횟수를 줄이기 위해서입니다. hrtimer는 만료 시각을 한 시점으로 정하지 않고, 만료되어도 되는 가장 이른 시각부터 가장 늦은 시각까지의 범위로 정합니다. 범위가 겹치는 타이머들은 인터럽트 한 번에 함께 처리할 수 있습니다. 유저 공간의 <code>nanosleep()</code>에서는 이 범위의 폭을 <strong>타이머 슬랙</strong>(timer slack)이라고 합니다. 슬랙의 <a href="https://man7.org/linux/man-pages/man2/PR_SET_TIMERSLACK.2const.html" rel="noopener" target="_blank">기본값은 50마이크로초</a>이고 <code>prctl(PR_SET_TIMERSLACK)</code>으로 바꿀 수 있습니다. 실시간 정책으로 스케줄되는 태스크는 슬랙이 0입니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>타이머 하드웨어와 타이머 목록을 봅니다.</p>
+<p>실행 중인 시스템에서 타이머 하드웨어와 타이머 목록을 확인해 봅니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ cd /sys/devices/system/clocksource/clocksource0
 $ cat current_clocksource available_clocksource
 tsc
@@ -1063,52 +1061,52 @@ $ grep LOC /proc/interrupts
       8 Clock Event Device: lapic-deadline
       8  event_handler:  hrtimer_interrupt
       ...</code></pre></div>
-<p><code>LOC</code> 줄을 1초 간격으로 두 번 읽어 차이를 내 보세요. 쉬는 CPU에서는 <code>HZ</code>보다 훨씬 작은 값이 나옵니다. 틱이 멈춰 있다는 뜻입니다. <code>event_handler</code>가 <code>hrtimer_interrupt</code>이면 고해상도 모드이고, <code>tick_handle_periodic</code>이면 주기 모드입니다.</p>
-<p>어떤 hrtimer가 자주 만료되는지는 추적점으로 셉니다.</p>
+<p><code>LOC</code> 줄을 1초 간격으로 두 번 읽어 CPU별로 값의 차이를 구해 보세요. 쉬는 CPU에서는 차이가 <code>HZ</code>보다 훨씬 작습니다. 그 CPU의 틱이 멈춰 있기 때문입니다. 위 출력처럼 <code>event_handler</code>가 <code>hrtimer_interrupt</code>인 CPU는 고해상도 모드로 전환을 마친 상태입니다. 주기 모드로 동작하는 CPU라면 같은 줄에 <code>tick_handle_periodic</code>이 나옵니다.</p>
+<p>추적점을 이용하면 hrtimer가 만료된 횟수를 콜백별로 셀 수 있습니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># bpftrace -e 'tracepoint:timer:hrtimer_expire_entry { @[ksym(args-&gt;function)] = count(); }'
 ^C
 @[hrtimer_wakeup]: 1830
 @[tick_nohz_handler]: 9214
 ...</code></pre></div>
-<p><code>tick_nohz_handler</code>가 틱이고 <code>hrtimer_wakeup</code>이 잠든 태스크를 깨우는 만료입니다. <code>tracepoint:timer:tick_stop</code>은 틱을 멈추지 못한 이유(틱 의존성)를 알려 줍니다.</p>
+<p><code>tick_nohz_handler</code>로 집계된 횟수는 틱 타이머가 만료된 횟수입니다. <code>nanosleep()</code>이나 <code>usleep_range()</code>로 잠든 태스크는 콜백이 <code>hrtimer_wakeup</code>인 타이머가 깨웁니다. <code>tracepoint:timer:tick_stop</code> 추적점은 틱을 멈추지 못했을 때 그 이유(틱 의존성)를 알려 줍니다.</p>
 </div>
 <div class="history"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-branch"></use></svg>변천사</div>
 <dl>
 <dt>2.6.16 · 2006</dt>
 <dd>
-hrtimer가 들어옵니다.
+타이머 휠과 별개인 <a href="https://kernelnewbies.org/Linux_2_6_16" rel="noopener" target="_blank">hrtimer</a> 서브시스템이 병합됩니다.
 </dd>
 <dt>2.6.21 · 2007</dt>
 <dd>
-clockevent 추상화와 그 위의 고해상도 모드, 쉬는 CPU의 틱을 멈추는 dynticks(<code>NO_HZ</code>)가 들어옵니다.
+<a href="https://kernelnewbies.org/Linux_2_6_21#Dynticks_and_Clockevents" rel="noopener" target="_blank">clockevent 추상화</a>가 생기고, 이를 이용한 고해상도 모드와 쉬는 CPU의 틱을 멈추는 dynticks(<code>NO_HZ</code>)가 구현됩니다.
 </dd>
 <dt>3.10 · 2013</dt>
 <dd>
-<code>NO_HZ_FULL</code>. 태스크 하나만 도는 CPU의 틱을 줄입니다.
+<a href="https://kernelnewbies.org/Linux_3.10#Timerless_multitasking" rel="noopener" target="_blank"><code>NO_HZ_FULL</code></a>을 켜면 태스크 하나만 도는 CPU에서도 틱이 1초에 한 번으로 줄어듭니다.
 </dd>
 <dt>4.8 · 2016</dt>
 <dd>
-타이머 휠이 캐스케이드 없는 구조로 바뀝니다.
+타이머 휠이 <a href="https://github.com/torvalds/linux/commit/500462a9de657f86edaa102f8ab6bff7f7e43fc2" rel="noopener" target="_blank">캐스케이드 없는 구조</a>로 바뀝니다.
 </dd>
 <dt>4.15 · 2018</dt>
 <dd>
-타이머 콜백이 <code>struct timer_list *</code>를 받는 <code>timer_setup()</code>으로 통일됩니다.
+타이머 초기화가 <code>timer_setup()</code>으로 통일되고, 타이머 콜백은 <a href="https://github.com/torvalds/linux/commit/354b46b1a0adda1dd5b7f0bc2a5604cca091be5f" rel="noopener" target="_blank"><code>struct timer_list *</code>를 인자로 받게 됩니다</a>.
 </dd>
 <dt>6.9 · 2024</dt>
 <dd>
-타이머 마이그레이션 계층. 잠든 CPU의 타이머를 깨어 있는 CPU가 끌어다 처리합니다.
+잠든 CPU의 타이머를 깨어 있는 CPU가 대신 만료시키는 <a href="https://github.com/torvalds/linux/commit/7ee988770326fca440472200c3eb58935fe712f6" rel="noopener" target="_blank">타이머 마이그레이션 계층</a>이 추가됩니다.
 </dd>
 <dt>6.15 · 2025</dt>
 <dd>
-<code>del_timer*()</code>와 <code>hrtimer_init()</code>이 사라지고 <code>timer_delete*()</code>와 <code>hrtimer_setup()</code>만 남습니다.
+<a href="https://github.com/torvalds/linux/commit/8fa7292fee5c5240402371ea89ab285ec856c916" rel="noopener" target="_blank"><code>del_timer*()</code></a>와 <a href="https://github.com/torvalds/linux/commit/9779489a31d77a7b9cb6f20d2d2caced4e29dbe6" rel="noopener" target="_blank"><code>hrtimer_init()</code></a>이 사라지고 <code>timer_delete*()</code>와 <code>hrtimer_setup()</code>만 남습니다.
 </dd>
 <dt>6.17 · 2025</dt>
 <dd>
-보조 클록(<code>CLOCK_AUX</code>).
+시스템 시계와 따로 맞출 수 있는 <a href="https://github.com/torvalds/linux/commit/02dc9d15d7784afb42ffde0ae3d8156dd09c2ff7" rel="noopener" target="_blank">보조 클록</a>(<code>CLOCK_AUX</code>)이 도입됩니다.
 </dd>
 <dt>7.1 · 2026</dt>
 <dd>
-hrtimer 재정비. 장치 재설정을 인터럽트 복귀 길로 미룹니다.
+hrtimer 코드가 정비되고, 장치 재설정이 <a href="https://github.com/torvalds/linux/commit/15dd3a9488557d3e6ebcecacab79f4e56b69ab54" rel="noopener" target="_blank">인터럽트 복귀 경로로 미뤄집니다</a>.
 </dd>
 </dl>
 </div>
@@ -1116,13 +1114,13 @@ hrtimer 재정비. 장치 재설정을 인터럽트 복귀 길로 미룹니다.
 <section class="level2" id="summary">
 <h2>정리<a aria-label="이 절의 링크" class="anchor" href="#summary">#</a></h2>
 <ul>
-<li>시간 하드웨어는 두 인터페이스로 추상화됩니다. 카운터를 읽는 clocksource와 인터럽트를 예약하는 clockevent입니다.</li>
-<li><code>jiffies</code>는 틱 단위로 센 경과 시간입니다. 비교는 <code>time_after()</code>류로 합니다. v7.3에서는 인터럽트 횟수가 아니라 clocksource로 잰 시간에서 계산됩니다.</li>
-<li>고해상도 모드에서 틱은 CPU마다 하나씩 있는 hrtimer(<code>sched_timer</code>)입니다. 콜백 <code>tick_nohz_handler()</code>가 <code>jiffies</code> 갱신과 <code>update_process_times()</code>를 부릅니다.</li>
-<li><code>NO_HZ_IDLE</code>은 쉬는 CPU의 틱을, <code>NO_HZ_FULL</code>은 태스크 하나만 도는 CPU의 틱까지 멈춥니다. 시간 관리 담당은 깨어 있는 CPU로 넘어갑니다.</li>
-<li>타이머 휠은 대부분 취소되는 타임아웃을 위한 구조입니다. O(1)에 넣고 빼는 대신 먼 타이머는 덜 정확합니다.</li>
-<li>hrtimer는 실제로 만료되는 정밀한 타이머를 위한 구조입니다. 정렬된 트리에서 가장 이른 만료 하나만 장치에 예약합니다.</li>
-<li>시각은 <code>기준 + (사이클 차이 × mult) &gt;&gt; shift</code>로 계산하고, 시퀀스 카운터로 보호합니다. vDSO는 같은 계산을 유저 모드에서 합니다.</li>
+<li>커널은 시간 하드웨어를 두 인터페이스로 추상화합니다. 카운터를 읽는 clocksource와 인터럽트를 예약하는 clockevent입니다.</li>
+<li><code>jiffies</code>는 부팅한 뒤 지난 시간을 틱 수로 나타내며, 32비트 시스템에서 값이 넘쳐도 맞게 비교하려면 <code>time_after()</code> 계열 매크로를 써야 합니다. v7.3에서 <code>jiffies</code>는 인터럽트가 온 횟수와 관계없이 clocksource로 잰 시간에서 계산됩니다.</li>
+<li>고해상도 모드에서 틱은 CPU마다 하나씩 있는 hrtimer(<code>sched_timer</code>)입니다. 이 타이머의 콜백 <code>tick_nohz_handler()</code>는 담당 CPU(<code>tick_do_timer_cpu</code>)에서 실행될 때만 <code>jiffies</code>를 올립니다. 태스크의 CPU 시간을 계산하고 재스케줄이 필요한지 판단하는 <code>update_process_times()</code>는 모든 CPU에서 틱마다 불립니다.</li>
+<li>쉬는 CPU의 틱만 멈추는 <code>NO_HZ_IDLE</code>과 달리, <code>NO_HZ_FULL</code>은 태스크 하나만 도는 CPU에서도 틱을 멈춥니다. 틱을 멈춘 CPU가 있으면, 깨어 있는 다른 CPU가 그 CPU 대신 시간을 관리합니다.</li>
+<li>타이머 휠은 대부분 취소되는 타임아웃을 위한 구조입니다. 타이머를 넣고 빼는 연산은 O(1)이고, 그 대가로 만료가 먼 타이머일수록 요청한 시각보다 더 늦게 울릴 수 있습니다.</li>
+<li>hrtimer는 대부분 실제로 만료되는 정밀한 타이머를 위한 구조입니다. 타이머를 만료 시각순 레드블랙 트리에 넣고, 가장 이른 타이머의 만료 시각을 타이머 장치에 직접 예약합니다.</li>
+<li>커널은 시각을 <code>기준 + (사이클 차이 × mult) &gt;&gt; shift</code>로 계산하고, 계산에 쓰는 값을 시퀀스 카운터로 보호합니다. vDSO는 같은 계산을 유저 모드에서 합니다.</li>
 </ul>
 </section>
 <section class="level2" id="quiz">
@@ -1131,22 +1129,22 @@ hrtimer 재정비. 장치 재설정을 인터럽트 복귀 길로 미룹니다.
 <p>드라이버에 <code>if (jiffies &gt; dev-&gt;deadline)</code>이라는 코드가 있습니다. 32비트 시스템에서 어떤 상황에 잘못 동작합니까? <code>INITIAL_JIFFIES</code>는 이 버그를 찾는 데 어떻게 도움이 됩니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>deadline</code>을 계산한 덧셈이 넘쳐 작은 값이 된 경우입니다. <code>jiffies</code>는 아직 넘치기 전의 큰 값이므로 비교가 곧바로 참이 되어, 시간이 남았는데도 만료로 판정합니다. <code>time_after(jiffies, dev-&gt;deadline)</code>은 두 값의 차이를 부호 있는 정수로 보므로 맞게 판정합니다. <code>INITIAL_JIFFIES</code>는 <code>jiffies</code>의 아래 32비트가 부팅 5분 뒤에 넘치도록 잡아 둔 초기값이어서, 이런 코드는 49일 뒤가 아니라 부팅 직후의 시험에서 고장 납니다.</p>
+<p><code>jiffies</code>가 32비트 최댓값에 가까울 때 <code>deadline</code>을 계산하면 덧셈이 넘쳐 <code>deadline</code>이 작은 값이 됩니다. 그러면 <code>jiffies &gt; dev-&gt;deadline</code>이 곧바로 참이 되어, 시간이 남았는데도 만료로 판정합니다. <code>time_after(jiffies, dev-&gt;deadline)</code>은 두 값의 차이를 부호 있는 정수로 해석하므로 맞게 판정합니다. <code>INITIAL_JIFFIES</code>는 <code>jiffies</code>의 하위 32비트가 부팅 5분 뒤에 넘치도록 정한 초기값입니다. 따라서 이런 코드는 49일을 기다리지 않아도 부팅 직후의 시험에서 고장 납니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p><code>NO_HZ_IDLE</code> 커널에서 모든 CPU가 10초 동안 잠들어 있었습니다. 그동안 틱 인터럽트는 한 번도 오지 않았습니다. 깨어난 뒤 <code>jiffies</code>는 어떻게 맞는 값이 됩니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>tick_do_update_jiffies64()</code>는 지금 시각과 마지막 갱신 시각의 차이를 <code>TICK_NSEC</code>로 나눠 그만큼을 한꺼번에 더합니다. 지금 시각은 clocksource에서 읽으므로 인터럽트가 오지 않은 동안에도 흐릅니다. 잠들기 전에 담당 CPU는 <code>tick_do_timer_cpu</code>를 <code>TICK_DO_TIMER_NONE</code>으로 비워 두고, 처음 깨어난 CPU가 인터럽트 진입 길(<code>tick_irq_enter()</code>)에서 <code>jiffies</code>를 따라잡습니다.</p>
+<p>clocksource의 카운터는 틱 인터럽트가 오지 않은 10초 동안에도 계속 올라갔습니다. 깨어난 CPU는 이 카운터를 읽어 지금 시각을 정확히 알아냅니다. 처음 깨어난 CPU에서는 인터럽트 진입 경로(<code>tick_irq_enter()</code>)가 <code>tick_do_update_jiffies64()</code>를 불러, 마지막 갱신 시각과 지금 시각의 차이를 <code>TICK_NSEC</code>로 나눈 몫을 <code>jiffies</code>에 한꺼번에 더합니다. <code>HZ=250</code>이라면 약 2500(10초 ÷ 4ms)이 한 번에 더해집니다. 담당 CPU는 잠들기 전에 <code>tick_do_timer_cpu</code>를 <code>TICK_DO_TIMER_NONE</code>으로 바꿔 담당이 없음을 표시해 두었습니다. 그 뒤 처음 틱을 받은 CPU가 이 표시를 보고 새 담당이 됩니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>TCP 재전송 타이머는 타이머 휠에, <code>nanosleep()</code>은 hrtimer에 얹혀 있습니다. 반대로 하면 각각 무엇이 나빠집니까?</p>
+<p>TCP 재전송 타이머는 타이머 휠을, <code>nanosleep()</code>은 hrtimer를 씁니다. 둘을 바꿔 쓰면 각각 무엇이 나빠집니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>재전송 타이머를 hrtimer에 얹으면, 걸었다가 거의 다 취소되는 타이머를 레드블랙 트리에 O(log n)으로 넣고 빼야 하고, 가장 이른 타이머가 바뀔 때마다 타이머 장치를 다시 예약해야 합니다. 얻는 것은 필요 없는 정밀도입니다. <code>nanosleep()</code>을 타이머 휠에 얹으면 눈금이 틱이 되어 <code>HZ=250</code>에서 4ms보다 짧은 잠을 표현할 수 없고, 먼 만료는 높은 레벨에 들어가 한 칸의 폭만큼 늦어질 수 있습니다.</p>
+<p>재전송 타이머를 hrtimer로 만들면, 걸었다가 거의 다 취소되는 타이머를 레드블랙 트리에 O(log n)으로 넣고 빼야 하고, 가장 이른 타이머가 바뀔 때마다 타이머 장치를 다시 예약해야 합니다. 그렇게 해서 얻는 정밀도는 재전송 타이머에 필요하지 않습니다. <code>HZ=250</code>인 커널에서 <code>nanosleep()</code>을 타이머 휠로 구현하면 시간 단위가 틱이 되어, 1ms를 요청한 잠도 한 틱인 4ms 이상으로 늘어납니다. 잠이 길면 오차도 커집니다. 본문의 표대로 <code>HZ=1000</code>에서 10초를 자는 태스크의 타이머는 칸의 폭이 512ms인 레벨 3에 들어가고, 태스크는 최대 그 폭만큼 늦게 깨어납니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p><code>ktime_get()</code>은 락을 잡지 않습니다. 다른 CPU가 <code>update_wall_time()</code>으로 <code>mult</code>와 <code>cycle_last</code>를 고치는 도중에 읽어도 틀린 시각을 돌려주지 않는 까닭은 무엇입니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>시퀀스 카운터 때문입니다. 쓰는 쪽은 고치기 시작할 때와 끝낼 때 <code>tk_core.seq</code>를 올립니다. 읽는 쪽은 <code>read_seqcount_begin()</code>으로 카운터를 읽고, 값을 읽어 계산한 뒤, <code>read_seqcount_retry()</code>로 카운터가 그대로인지 확인합니다. 그사이에 쓰기가 있었으면 카운터가 달라져 있으므로 반복문을 다시 돕니다. 고치다 만 값으로 계산한 결과는 버려집니다.</p>
+<p><code>update_wall_time()</code>은 값을 고치기 시작할 때와 끝낼 때 시퀀스 카운터 <code>tk_core.seq</code>를 한 번씩 올립니다. <code>ktime_get()</code>은 계산을 시작하기 전에 <code>read_seqcount_begin()</code>으로 이 카운터를 읽어 두고, 계산을 마친 뒤 <code>read_seqcount_retry()</code>로 다시 읽어 비교합니다. 그사이에 다른 CPU가 값을 고쳤다면 두 값이 다르고, 이때 <code>ktime_get()</code>은 계산 결과를 버리고 반복문을 다시 실행합니다. 일부만 고쳐진 값으로 계산한 시각은 이렇게 버려지고 반환되지 않습니다.</p>
 </div></details></div></div>
 
 
@@ -1203,7 +1201,7 @@ hrtimer 재정비. 장치 재설정을 인터럽트 복귀 길로 미룹니다.
 <li><a href="https://docs.kernel.org/timers/highres.html" rel="noopener" target="_blank"><code>Documentation/timers/highres.rst</code></a>: clocksource, clockevent, hrtimer, dynticks의 설계 개요.</li>
 <li><a href="https://docs.kernel.org/timers/no_hz.html" rel="noopener" target="_blank"><code>Documentation/timers/no_hz.rst</code></a>: 세 가지 틱 모드와 <code>NO_HZ_FULL</code>의 제약.</li>
 <li><a href="https://docs.kernel.org/timers/hrtimers.html" rel="noopener" target="_blank"><code>Documentation/timers/hrtimers.rst</code></a>: 타이머 휠과 별개로 hrtimer를 만든 이유.</li>
-<li><a href="https://docs.kernel.org/timers/delay_sleep_functions.html" rel="noopener" target="_blank"><code>Documentation/timers/delay_sleep_functions.rst</code></a>: 지연·잠들기 함수를 고르는 기준.</li>
+<li><a href="https://docs.kernel.org/timers/delay_sleep_functions.html" rel="noopener" target="_blank"><code>Documentation/timers/delay_sleep_functions.rst</code></a>: 지연 함수와 잠들기 함수 가운데 무엇을 쓸지 고르는 기준.</li>
 <li><a href="https://docs.kernel.org/core-api/timekeeping.html" rel="noopener" target="_blank"><code>Documentation/core-api/timekeeping.rst</code></a>: <code>ktime_get()</code> 계열 함수와 클록의 뜻.</li>
 <li>LWN, <a href="https://lwn.net/Articles/646950/" rel="noopener" target="_blank">Reinventing the timer wheel</a>: 캐스케이드를 없앤 타이머 휠의 설계.</li>
 </ul>

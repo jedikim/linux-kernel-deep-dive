@@ -122,26 +122,26 @@
 <div class="ch-kicker"><span class="ch-no">18</span><span class="part">5부 · 메모리</span></div>
 <h1>물리 메모리와 회수</h1>
 <p class="ch-sub">버디, 슬랩, 폴리오, 그리고 메모리가 모자랄 때</p>
-<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 55분</span></div>
+<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 65분</span></div>
 <div class="ch-files"><span class="chip-label">읽는 소스</span><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/mm_types.h" target="_blank" rel="noopener">include/linux/mm_types.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/mmzone.h" target="_blank" rel="noopener">include/linux/mmzone.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/mm/page_alloc.c" target="_blank" rel="noopener">mm/page_alloc.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/mm/page_alloc.h" target="_blank" rel="noopener">mm/page_alloc.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/gfp_types.h" target="_blank" rel="noopener">include/linux/gfp_types.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/mm/slub.c" target="_blank" rel="noopener">mm/slub.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/mm/swap_table.h" target="_blank" rel="noopener">mm/swap_table.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/mm/oom_kill.c" target="_blank" rel="noopener">mm/oom_kill.c</a></div>
 </header><div class="lead">
-<p>가상 주소는 얼마든지 약속할 수 있지만 물리 메모리는 정해진 양뿐입니다. 커널은 그것을 4KB 조각으로 나눠 조각마다 장부를 적고, 요청이 올 때마다 내주고, 모자라면 덜 쓰이는 조각을 골라 거둬 갑니다. 어떻게 적는가, 어떻게 나눠 주는가, 무엇을 거두는가. 세 질문 모두 지난 몇 년 사이에 답이 바뀌었습니다. 장부는 페이지에서 폴리오로, 객체 할당자는 세 구현에서 하나로, 스왑 캐시는 트리에서 배열로 옮겨 갔습니다. 이 장은 v7.3의 답을 소스에서 읽습니다.</p>
+<p>커널은 프로세스에 가상 주소를 얼마든지 약속할 수 있지만, 물리 메모리는 장착된 양만큼만 쓸 수 있습니다. 이 물리 메모리를 커널은 4KB 단위로 관리합니다. 단위마다 상태를 기록하고, 요청이 올 때마다 빈 메모리를 할당하고, 메모리가 모자라면 덜 쓰이는 메모리를 골라 회수합니다. 메모리의 상태를 어떻게 기록하는지, 어떻게 할당하는지, 무엇을 회수하는지에 대한 커널의 답은 지난 몇 년 사이에 모두 바뀌었습니다. 상태를 기록하는 단위는 페이지에서 폴리오로 바뀌었고, 객체 할당자는 세 구현 가운데 하나만 남았으며, 스왑 캐시는 트리 대신 배열로 구현됩니다. 이 장은 v7.3 소스에서 이 세 가지 답을 읽습니다.</p>
 </div>
 <div class="goals"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-search"></use></svg>이 장에서 답하는 질문</div>
 <ul>
 <li>폴리오는 <code>struct page</code>의 어떤 문제를 풀려고 생겼는가?</li>
 <li>버디 할당자는 큰 블록을 어떻게 쪼개고 다시 합치는가?</li>
-<li><code>GFP_KERNEL</code>과 <code>GFP_ATOMIC</code>은 할당 경로의 어디에서 갈리는가?</li>
-<li>v7.3의 SLUB에서 <code>kmalloc()</code>의 빠른 경로는 무엇을 건드리는가?</li>
-<li>회수는 어떤 페이지를 먼저 버리고, 그 판단의 근거를 어디서 얻는가?</li>
-<li>회수로도 메모리를 만들지 못하면 OOM 킬러는 누구를 고르는가?</li>
+<li><code>GFP_KERNEL</code>과 <code>GFP_ATOMIC</code>은 할당 경로의 어느 단계에서 다르게 처리되는가?</li>
+<li>v7.3의 SLUB에서 <code>kmalloc()</code>의 빠른 경로는 어떤 자료구조를 읽고 쓰는가?</li>
+<li>회수는 어떤 페이지를 먼저 버리고, 그 판단에 필요한 정보를 어디서 얻는가?</li>
+<li>회수로도 빈 메모리를 확보하지 못하면 OOM 킬러는 어떤 프로세스를 고르는가?</li>
 </ul>
 </div>
 <section class="level2" id="folio">
 <h2><span class="sec-n">18.1</span>페이지와 폴리오<a aria-label="이 절의 링크" class="anchor" href="#folio">#</a></h2>
-<p>물리 메모리는 4KB짜리 <strong>페이지 프레임</strong>으로 나뉘고, 프레임마다 <code>struct page</code>가 하나씩 있습니다. 이 구조체들의 배열이 <a href="ch17.html">17장</a>의 vmemmap 영역에 놓여 있어서, 프레임 번호(PFN)와 <code>struct page</code>의 주소는 덧셈 한 번으로 오갑니다. x86-64의 흔한 설정에서 <code>struct page</code>는 64바이트입니다. 메모리 16GB에 프레임이 약 400만 개이므로 장부만 256MB를 씁니다. 그래서 이 구조체는 한 바이트도 허투루 쓰지 않습니다. 같은 자리를 용도에 따라 다르게 읽는 union으로 이루어져 있습니다. 페이지 캐시의 페이지일 때는 <code>mapping</code>과 오프셋으로, 버디 할당자의 빈 페이지일 때는 리스트 노드와 블록 크기로 읽습니다.</p>
-<p>커널은 연속한 2<sup>n</sup>개의 페이지를 한 덩어리로 다루기도 합니다. 이것이 <strong>복합 페이지</strong>(compound page)입니다. 첫 페이지가 head이고 나머지는 tail입니다. tail의 <code>struct page</code>는 <code>compound_info</code> 필드의 비트 0을 세워 "나는 tail"임을 표시하고 head를 가리킵니다.</p>
-<p>여기서 문제가 생겼습니다. <code>struct page *</code>를 받은 함수는 그것이 홑 페이지인지, head인지, tail인지 타입만으로는 알 수 없습니다. 참조 카운트와 플래그는 head에만 의미가 있으므로, 함수마다 "혹시 tail이면 head를 찾아라"는 <code>compound_head()</code> 호출이 끼어들었습니다. 빠뜨리면 tail의 엉뚱한 필드를 고치는 버그가 됩니다.</p>
+<p>커널은 물리 메모리를 4KB짜리 <strong>페이지 프레임</strong> 단위로 관리하고, 프레임마다 <code>struct page</code>를 하나씩 둡니다. 이 구조체들의 배열이 <a href="ch17.html">17장</a>의 vmemmap 영역에 있어서, 프레임 번호(PFN)와 <code>struct page</code>의 주소는 덧셈이나 뺄셈 한 번으로 서로 변환됩니다. x86-64의 흔한 설정에서 <code>struct page</code>는 64바이트입니다. 16GB 메모리에는 프레임이 약 400만 개 있고, 이 프레임들의 <code>struct page</code>를 모두 합하면 256MB입니다. 이 때문에 <code>struct page</code>는 한 바이트도 허투루 쓰지 않도록 설계되었습니다. 필드 대부분이 union으로 선언되어 있어서, 같은 바이트가 페이지의 용도에 따라 다른 필드가 됩니다. 어떤 페이지가 페이지 캐시에 들어 있는 동안 커널은 이 바이트를 <code>mapping</code>과 오프셋으로 읽습니다. 그 페이지가 해제되어 버디 할당자에 반환되면, 같은 바이트에는 빈 블록 목록용 리스트 노드와 블록 크기가 들어갑니다.</p>
+<p>커널은 연속한 2<sup>n</sup>개의 페이지를 하나의 단위로 다루기도 하는데, 이런 페이지 묶음을 <strong>복합 페이지</strong>(compound page)라고 합니다. 첫 페이지를 head, 나머지를 tail이라고 부릅니다. tail 페이지의 <code>struct page</code>는 <code>compound_info</code> 필드의 비트 0을 1로 설정해 자신이 tail임을 표시하고, 같은 필드의 나머지 비트에는 head의 주소를 구하는 데 쓰는 값을 담습니다.</p>
+<p>복합 페이지 때문에 문제가 하나 생겼습니다. <code>struct page *</code>를 받은 함수는 그 포인터가 홑 페이지를 가리키는지, head나 tail을 가리키는지 타입만으로는 알 수 없습니다. 참조 카운트와 플래그는 head에만 의미가 있으므로, 함수마다 tail이면 head를 찾는 <code>compound_head()</code> 호출을 넣어야 했습니다. 이 호출을 빠뜨리면 tail의 엉뚱한 필드를 고치는 버그가 생깁니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/mm_types.h#L404" rel="noopener" target="_blank">include/linux/mm_types.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/mm_types.h" data-line="404" id="cb1"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><span class="kw">struct</span> folio <span class="op">{</span></span>
 <span id="cb1-2">    <span class="co">/* private: don't document the anon union */</span></span>
 <span id="cb1-3">    <span class="kw">union</span> <span class="op">{</span></span>
@@ -167,10 +167,10 @@
 <span id="cb1-23">    <span class="op">};</span></span>
 <span id="cb1-24">    <span class="co">/* ... */</span></span>
 <span id="cb1-25"><span class="op">};</span></span></code></pre></div></div>
-<p><strong>폴리오</strong>(folio)는 "tail이 아닌 페이지에서 시작하는, 크기가 2의 거듭제곱인 페이지 묶음"입니다. 홑 페이지도 크기 1인 폴리오입니다. 읽을 곳은 두 군데입니다.</p>
+<p><strong>폴리오</strong>(folio)는 연속한 페이지 묶음이고, 묶음에 든 페이지 수는 2의 거듭제곱입니다. 폴리오의 첫 페이지는 tail일 수 없고, 언제나 홑 페이지이거나 복합 페이지의 head입니다. 홑 페이지도 페이지 1개로 이루어진 폴리오입니다.</p>
 <ul>
-<li>폴리오는 새 메모리를 차지하지 않습니다. head의 <code>struct page</code>와 같은 자리를 다른 타입으로 읽습니다(<code>struct page page</code>와의 union). 주석은 이 겹침이 과도기적(transitional)이라고 적고 있습니다.</li>
-<li><code>flags</code>, <code>lru</code>, <code>mapping</code>, <code>_refcount</code>는 묶음 <strong>전체</strong>에 대한 것입니다. 락을 잡거나 참조를 올리거나 LRU에 넣는 일은 폴리오 단위로 합니다.</li>
+<li><code>struct folio</code>는 별도의 메모리를 쓰지 않습니다. <code>struct page page</code>와 union으로 겹쳐 있어서, head 페이지의 <code>struct page</code>가 차지한 메모리를 <code>struct folio</code> 타입으로 해석할 뿐입니다. 소스 주석은 <code>struct page</code>와의 이 union이 과도기적(transitional)인 구조라고 밝힙니다.</li>
+<li><code>flags</code>, <code>lru</code>, <code>mapping</code>, <code>_refcount</code>는 페이지 묶음 <strong>전체</strong>의 상태를 나타냅니다. 따라서 락을 잡거나, 참조 카운트를 올리거나, LRU 리스트에 넣는 일은 폴리오 단위로 합니다.</li>
 </ul>
 <figure class="fig" id="fig-page-folio"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 352" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>struct page 배열 위의 폴리오: 연속한 네 프레임 가운데 첫 프레임이 head이고 나머지 tail의 compound_info가 head를 가리킨다. struct folio는 head의 struct page와 같은 메모리를 다른 타입으로 읽는다.</title>
@@ -241,20 +241,20 @@
   <rect class="box" x="404" y="294" width="282" height="22"/>
   <text class="t-code" x="414" y="310">_mapcount · _refcount</text>
   <text class="t-xs" x="404" y="331">tail 자리에는 _nr_pages, _large_mapcount 등</text>
-</svg></div><figcaption><b>그림 18-1</b>연속한 네 프레임으로 이루어진 폴리오. <code>struct folio</code>는 head의 <code>struct page</code>와 같은 메모리이고, tail의 <code>compound_info</code>는 head를 가리킵니다.</figcaption></figure>
-<p><code>page_folio(page)</code>는 어떤 페이지든 그것이 속한 폴리오를 돌려줍니다. 폴리오를 받는 함수는 다시 확인할 필요가 없습니다. <code>folio_nr_pages()</code>와 <code>folio_order()</code>가 크기를 알려 줍니다.</p>
+</svg></div><figcaption><b>그림 18-1</b>연속한 네 프레임으로 이루어진 폴리오. <code>struct folio</code>는 head의 <code>struct page</code>와 같은 메모리를 쓰고, tail의 <code>compound_info</code>에는 head를 찾는 값이 들어 있습니다.</figcaption></figure>
+<p><code>page_folio(page)</code>는 head, tail, 홑 페이지 가운데 어느 페이지를 받든 그 페이지가 속한 폴리오를 돌려줍니다. 폴리오를 인자로 받는 함수는 tail인지 다시 확인할 필요가 없습니다. 폴리오의 크기는 <code>folio_nr_pages()</code>(페이지 수)와 <code>folio_order()</code>(order)로 구합니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>폴리오는 새 기능이 아니라 <strong>불변식을 타입에 담은 것</strong>입니다. "이 포인터는 tail을 가리키지 않는다"는 약속을 주석이나 실행 중 검사 대신 타입 이름으로 표현했습니다. 그러면 검사는 타입이 바뀌는 경계(<code>page_folio()</code>)에서 한 번만 하면 되고, 그 안쪽 함수들에서 반복하던 <code>compound_head()</code>가 사라집니다. 잘못된 포인터를 넘기는 코드는 컴파일이 되지 않습니다. 전환은 한 번에 하지 않았습니다. 5.16에 타입을 들여온 뒤 페이지 캐시, 파일시스템, 회수 코드를 서브시스템 단위로 옮겼고, v7.3에도 <code>struct page</code>를 받는 옛 인터페이스가 남아 있습니다. 같은 방식으로 슬랩에는 <code>struct slab</code>, 페이지 테이블에는 <code>struct ptdesc</code>라는 타입이 생겨, <code>struct page</code>가 하던 여러 역할을 하나씩 떼어 내고 있습니다.</p>
+<p>폴리오는 새 기능을 더하지 않고, <strong>불변식을 타입으로 표현합니다</strong>. "이 포인터는 tail을 가리키지 않는다"는 약속을 주석이나 실행 중 검사에 맡기지 않고 타입 이름에 담았습니다. 그러면 <code>struct page *</code>를 <code>struct folio *</code>로 바꾸는 <code>page_folio()</code>에서 한 번만 검사하면 되고, 폴리오를 받는 함수들에서 반복하던 <code>compound_head()</code> 호출은 필요 없어집니다. <code>struct folio *</code>를 받는 함수에 <code>struct page *</code>를 넘기면 컴파일 오류가 납니다. 전환은 한 번에 하지 않았습니다. 5.16에 타입을 도입한 뒤 페이지 캐시, 파일시스템, 회수 코드를 서브시스템 단위로 폴리오로 바꿔 왔고, v7.3에도 <code>struct page</code>를 받는 옛 인터페이스가 남아 있습니다. 같은 방식으로 슬랩에는 <code>struct slab</code>, 페이지 테이블에는 <code>struct ptdesc</code>라는 타입이 생겼습니다. <code>struct page</code> 하나가 맡던 여러 역할이 이렇게 용도별 타입으로 하나씩 분리되고 있습니다.</p>
 </div>
 <section class="level3" id="큰-폴리오-thp와-mthp">
 <h3>큰 폴리오: THP와 mTHP</h3>
-<p>폴리오의 실질적인 쓸모는 큰 단위입니다. 4KB 512개 대신 2MB 폴리오 하나를 다루면 LRU 조작도, 락도, 페이지 폴트도 512분의 1로 줄어듭니다. <strong>THP</strong>(transparent huge page)는 익명 메모리에 2MB 폴리오를 할당해 PMD 항목 하나로 매핑합니다. 프로그램은 아무것도 하지 않아도 되고, 커널 스레드 <code>khugepaged</code>가 흩어진 작은 페이지를 뒤늦게 큰 폴리오로 합쳐 주기도 합니다. <strong>mTHP</strong>는 그 사이의 크기입니다. 16KB, 64KB 같은 폴리오를 할당하되 매핑은 PTE로 합니다. <a href="ch17.html">17장</a>에서 본 <code>alloc_anon_folio()</code>가 허용된 크기 가운데 가장 큰 것부터 시도합니다. 전체 스위치는 <code>/sys/kernel/mm/transparent_hugepage/enabled</code>이고, 크기별 허용 여부는 그 아래 <code>hugepages-&lt;크기&gt;kB/enabled</code>로 정합니다. 페이지 캐시에서는 파일시스템이 허용한 범위에서 미리 읽기가 큰 폴리오를 만듭니다.</p>
-<p>hugetlbfs는 이름이 비슷하지만 다른 장치입니다. 관리자가 미리 떼어 둔 풀에서 큰 페이지를 주고, 그 페이지는 회수되지도 스왑되지도 않습니다.</p>
+<p>폴리오는 여러 페이지를 한 단위로 다룰 때 쓸모가 큽니다. 4KB 페이지 512개 대신 2MB 폴리오 하나를 다루면 LRU 조작, 락, 페이지 폴트의 횟수가 모두 512분의 1로 줄어듭니다. <strong>THP</strong>(transparent huge page)는 익명 메모리에 2MB 폴리오를 할당해 PMD 항목 하나로 매핑합니다. 프로그램은 THP를 쓰려고 따로 할 일이 없습니다. 작은 페이지로 이미 매핑된 영역은 커널 스레드 <code>khugepaged</code>가 나중에 큰 폴리오로 합치기도 합니다. <strong>mTHP</strong>(multi-size THP)는 4KB와 2MB 사이 크기의 폴리오입니다. 16KB, 64KB 같은 폴리오를 할당하되, 매핑은 PMD 항목 대신 PTE 여러 개로 합니다. <a href="ch17.html">17장</a>에서 본 <code>alloc_anon_folio()</code>는 허용된 크기 가운데 가장 큰 것부터 할당을 시도합니다. THP 전체를 켜고 끄는 설정은 <code>/sys/kernel/mm/transparent_hugepage/enabled</code>이고, 크기별 허용 여부는 그 아래의 <code>hugepages-&lt;크기&gt;kB/enabled</code>로 정합니다. 페이지 캐시에서는 미리 읽기가 파일시스템이 허용하는 최대 크기 이하의 큰 폴리오를 만듭니다.</p>
+<p>hugetlbfs는 THP와 이름이 비슷하지만 별개의 기능입니다. 관리자가 미리 예약해 둔 풀에서 큰 페이지를 할당하고, 이 페이지는 회수되지도 스왑되지도 않습니다.</p>
 </section>
 </section>
 <section class="level2" id="zones">
 <h2><span class="sec-n">18.2</span>노드와 존<a aria-label="이 절의 링크" class="anchor" href="#zones">#</a></h2>
-<p>물리 메모리는 두 겹으로 묶여 있습니다. 바깥은 <strong>노드</strong>입니다. NUMA 시스템에서 CPU 소켓에 가까운 메모리 한 덩어리가 노드 하나이고, <code>pg_data_t</code>가 대표합니다. 안쪽은 <strong>존</strong>(zone)입니다. 주소 범위에 따라 쓸 수 있는 용도가 달라서 나눕니다.</p>
+<p>커널은 물리 메모리를 두 단계로 구분해 관리합니다. 큰 단위는 <strong>노드</strong>입니다. NUMA 시스템에서는 CPU 소켓 하나에 직접 연결된 메모리가 노드 하나가 되고, 커널은 노드마다 <code>pg_data_t</code> 구조체를 하나씩 둡니다. 노드 안의 작은 단위는 <strong>존</strong>(zone)입니다. 물리 주소 범위에 따라 쓸 수 있는 용도가 다르기 때문에, 커널은 노드의 메모리를 주소 범위별로 여러 존으로 구분합니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 33%"/>
@@ -271,23 +271,23 @@
 <tbody>
 <tr class="odd">
 <td><code>ZONE_DMA</code></td>
-<td>16MB 아래</td>
+<td>16MB 미만</td>
 <td>24비트 주소만 다루는 옛 장치</td>
 </tr>
 <tr class="even">
 <td><code>ZONE_DMA32</code></td>
-<td>4GB 아래</td>
+<td>4GB 미만</td>
 <td>32비트 주소만 다루는 장치</td>
 </tr>
 <tr class="odd">
 <td><code>ZONE_NORMAL</code></td>
-<td>그 위 전부</td>
+<td>4GB 이상 전부</td>
 <td>일반 용도</td>
 </tr>
 <tr class="even">
 <td><code>ZONE_MOVABLE</code></td>
 <td>설정에 따라</td>
-<td>옮길 수 있는 페이지만. 메모리 핫플러그용</td>
+<td>옮길 수 있는 페이지만 할당. 메모리 핫플러그용</td>
 </tr>
 <tr class="odd">
 <td><code>ZONE_DEVICE</code></td>
@@ -296,7 +296,7 @@
 </tr>
 </tbody>
 </table></div>
-<p>존마다 빈 페이지 목록과 <strong>워터마크</strong> 세 개가 있습니다. 빈 페이지가 <code>low</code> 아래로 내려가면 회수 스레드 <code>kswapd</code>가 깨어나 <code>high</code>가 될 때까지 회수합니다. <code>min</code> 아래는 비상용이라 보통의 할당은 건드리지 못합니다.</p>
+<p>존마다 빈 페이지 목록과 세 가지 <strong>워터마크</strong>(<code>min</code>, <code>low</code>, <code>high</code>)가 있습니다. 빈 페이지 수가 <code>low</code>보다 적어지면 커널은 회수 스레드 <code>kswapd</code>를 깨웁니다. <code>kswapd</code>는 페이지를 회수해 빈 페이지 수를 <code>high</code>까지 늘려 놓고 다시 잠듭니다. 빈 페이지 가운데 <code>min</code>만큼은 비상용 예비분이어서 보통의 할당은 이 예비분을 쓰지 못합니다.</p>
 <figure class="fig" id="fig-node-zone-freearea"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 344" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>노드, 존, free_area의 관계와 워터마크: 노드 안에 존이 있고, 존마다 order별 빈 블록 목록과 min·low·high 워터마크가 있다</title>
 
@@ -381,26 +381,26 @@
   <text class="t-xs" x="678" y="216">회수한다</text>
   <text class="t-xs" x="678" y="256">예비분</text>
   <text class="t-xs" x="678" y="272">직접 회수</text>
-</svg></div><figcaption><b>그림 18-2</b>노드 안의 존, 존 안의 <code>free_area</code> 배열과 워터마크. 빈 페이지는 블록 크기(order)별로 다른 목록에 걸려 있습니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 18-2</b>노드에 속한 존, 존마다 있는 <code>free_area</code> 배열과 워터마크. 빈 페이지는 블록 크기(order)마다 다른 목록에 들어 있습니다.</figcaption></figure>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>존별로 크기마다 빈 블록이 몇 개인지 봅니다.</p>
+<p><code>/proc/buddyinfo</code>는 존마다, 블록 크기마다 빈 블록이 몇 개인지 보여 줍니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ cat /proc/buddyinfo
 Node 0, zone    DMA32   1205    984    712    403    188     77     31     12      5      2    301
 Node 0, zone   Normal  18332   9120   4411   1876    702    241     83     27      9      3     12
 ...</code></pre></div>
-<p>숫자 열한 개가 order 0부터 10까지의 빈 블록 수입니다. 오른쪽 열이 0에 가까워지면 큰 연속 메모리를 구하기 어렵습니다. 워터마크는 <code>/proc/zoneinfo</code>에 페이지 수로 나옵니다.</p>
+<p>각 줄의 숫자 열한 개는 order 0부터 10까지 크기별 빈 블록 수입니다. 오른쪽 열일수록 order가 큰 블록의 수를 나타내며, 이 값들이 0에 가까우면 큰 연속 메모리를 할당하기 어렵습니다. 존별 워터마크 값은 <code>/proc/zoneinfo</code>에 페이지 수로 적혀 있습니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ grep -A4 'zone   Normal' /proc/zoneinfo
 Node 0, zone   Normal
   pages free     243611
         boost    0
         min      16904
         low      21130</code></pre></div>
-<p>전체 그림은 <code>/proc/meminfo</code>에 있습니다. <code>MemFree</code>는 버디의 빈 페이지이고, <code>MemAvailable</code>은 거기에 쉽게 회수할 수 있는 페이지 캐시와 슬랩(<code>SReclaimable</code>)을 더한 추정치입니다. "쓸 수 있는 메모리"를 볼 때는 뒤쪽을 봅니다. <code>Cached</code>는 페이지 캐시, <code>AnonPages</code>는 익명 메모리, <code>Slab</code>은 슬랩 할당자가 쥔 양입니다.</p>
+<p><code>/proc/meminfo</code>는 시스템 전체의 메모리 사용량을 항목별로 알려 줍니다. <code>MemFree</code>는 버디 할당자에 남아 있는 빈 페이지의 양입니다. <code>MemAvailable</code>은 여기에 쉽게 회수할 수 있는 페이지 캐시와 슬랩(<code>SReclaimable</code>)을 더한 <a href="https://docs.kernel.org/filesystems/proc.html#meminfo" rel="noopener" target="_blank">추정치</a>로, 새 프로그램을 시작할 때 스왑 없이 쓸 수 있는 메모리의 양을 나타냅니다. <code>Cached</code>, <code>AnonPages</code>, <code>Slab</code>에서는 각각 페이지 캐시, 익명 메모리, 슬랩 할당자가 쓰고 있는 메모리의 양을 읽을 수 있습니다.</p>
 </div>
 </section>
 <section class="level2" id="buddy">
 <h2><span class="sec-n">18.3</span>버디 할당자<a aria-label="이 절의 링크" class="anchor" href="#buddy">#</a></h2>
-<p>페이지 단위의 할당을 맡는 것이 <strong>버디 할당자</strong>(buddy allocator)입니다. 빈 메모리를 2<sup>order</sup> 페이지 크기의 블록으로 관리합니다.</p>
+<p><strong>버디 할당자</strong>(buddy allocator)는 물리 메모리를 페이지 단위로 할당하며, 빈 메모리를 2<sup>order</sup> 페이지 크기의 블록으로 관리합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/mmzone.h#L30" rel="noopener" target="_blank">include/linux/mmzone.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/mmzone.h" data-line="30" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><span class="pp">#ifndef CONFIG_ARCH_FORCE_MAX_ORDER</span></span>
 <span id="cb4-2"><span class="pp">#define MAX_PAGE_ORDER </span><span class="dv">10</span></span>
 <span id="cb4-3"><span class="pp">#else</span></span>
@@ -411,7 +411,7 @@ Node 0, zone   Normal
 <span id="cb4-8">    <span class="kw">struct</span> list_head    free_list<span class="op">[</span>MIGRATE_TYPES<span class="op">];</span></span>
 <span id="cb4-9">    <span class="dt">unsigned</span> <span class="dt">long</span>       nr_free<span class="op">;</span></span>
 <span id="cb4-10"><span class="op">};</span></span></code></pre></div></div>
-<p>존마다 <code>free_area</code>가 order 0부터 <code>MAX_PAGE_ORDER</code>까지 11개 있습니다. 가장 큰 블록은 1024페이지, 4MB입니다. 요청이 오면 그 크기의 목록부터 위로 올라가며 빈 블록을 찾습니다.</p>
+<p>존마다 <code>free_area</code>가 order 0부터 <code>MAX_PAGE_ORDER</code>까지 11개 있습니다. 가장 큰 블록은 1024페이지, 곧 4MB입니다. 요청이 오면 버디 할당자는 요청한 order의 목록부터 order를 하나씩 늘려 가며 빈 블록을 찾습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/page_alloc.c#L1900" rel="noopener" target="_blank">mm/page_alloc.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/page_alloc.c" data-line="1900" id="cb5"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb5-1"><span class="dt">static</span> __always_inline</span>
 <span id="cb5-2"><span class="kw">struct</span> page <span class="op">*</span>__rmqueue_smallest<span class="op">(</span><span class="kw">struct</span> zone <span class="op">*</span>zone<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">int</span> order<span class="op">,</span></span>
 <span id="cb5-3">                        <span class="dt">int</span> migratetype<span class="op">)</span></span>
@@ -435,14 +435,14 @@ Node 0, zone   Normal
 <span id="cb5-21"></span>
 <span id="cb5-22">    <span class="cf">return</span> NULL<span class="op">;</span></span>
 <span id="cb5-23"><span class="op">}</span></span></code></pre></div></div>
-<p>원하는 크기가 없어서 더 큰 블록을 꺼냈다면 <code>page_del_and_expand()</code>가 <strong>쪼갭니다</strong>. 블록을 반으로 갈라 위쪽 절반을 한 단계 아래 목록에 걸고, 남은 절반을 다시 반으로 가르기를 요청한 크기가 될 때까지 되풀이합니다.</p>
-<p>돌려받을 때는 반대로 <strong>합칩니다</strong>. 같은 크기의 이웃 블록, 곧 <strong>버디</strong>가 비어 있으면 둘을 합쳐 한 단계 위로 올리고, 거기서 또 버디를 찾습니다. 버디의 위치는 계산으로 나옵니다.</p>
+<p>원하는 크기의 블록이 없어서 더 큰 블록을 꺼냈다면 <code>page_del_and_expand()</code>가 그 블록을 <strong>쪼갭니다</strong>. 먼저 블록을 반으로 쪼개고, 주소가 높은 쪽 절반은 order가 하나 작은 목록에 넣습니다. 남은 절반이 아직 요청한 크기보다 크면 같은 일을 되풀이합니다.</p>
+<p>블록이 해제되어 돌아올 때는 반대로 <strong>합칩니다</strong>. 크기가 같은 이웃 블록, 곧 <strong>버디</strong>가 비어 있으면 둘을 합쳐 order가 하나 큰 블록으로 만들고, 합친 블록의 버디를 다시 찾습니다. 버디의 시작 PFN은 목록을 뒤지지 않고 계산으로 구합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/page_alloc.h#L176" rel="noopener" target="_blank">mm/page_alloc.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/page_alloc.h" data-line="176" id="cb6"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb6-1"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">unsigned</span> <span class="dt">long</span></span>
 <span id="cb6-2">__find_buddy_pfn<span class="op">(</span><span class="dt">unsigned</span> <span class="dt">long</span> page_pfn<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">int</span> order<span class="op">)</span></span>
 <span id="cb6-3"><span class="op">{</span></span>
 <span id="cb6-4">    <span class="cf">return</span> page_pfn <span class="op">^</span> <span class="op">(</span><span class="dv">1</span> <span class="op">&lt;&lt;</span> order<span class="op">);</span></span>
 <span id="cb6-5"><span class="op">}</span></span></code></pre></div></div>
-<p>블록이 항상 자기 크기의 배수 위치에서 시작하므로, PFN의 <code>order</code>번 비트만 뒤집으면 버디입니다. 검색도 별도의 자료구조도 필요 없습니다.</p>
+<p>order가 n인 블록의 시작 PFN은 언제나 2<sup>n</sup>의 배수이고, 서로 버디인 두 블록은 시작 PFN의 n번 비트만 다릅니다. <code>__find_buddy_pfn()</code>은 PFN의 <code>order</code>번 비트 하나만 뒤집어 버디의 시작 PFN을 얻습니다. 버디를 찾으려고 검색하거나 별도의 자료구조를 둘 필요가 없습니다.</p>
 <figure class="fig" id="fig-buddy-split-merge"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 362" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>버디 할당자의 쪼개기와 합치기: order 3 블록을 세 번 반으로 쪼개 order 0 페이지 하나를 내주고, 해제하면 버디가 비어 있는 동안 다시 합쳐 order 3으로 돌아간다</title>
 
@@ -502,23 +502,23 @@ Node 0, zone   Normal
   <text class="t-xs" x="400" y="331">PFN 2–3이 비어 있다 → 합쳐서 order 2</text>
   <text class="t-code" x="250" y="348">0 ^ (1 &lt;&lt; 2) = 4</text>
   <text class="t-xs" x="400" y="348">PFN 4–7이 비어 있다 → 합쳐서 order 3</text>
-</svg></div><figcaption><b>그림 18-3</b>order 0 페이지 하나를 요청했는데 order 3 블록만 남아 있는 경우. 세 번 쪼개 나머지를 각 목록에 걸고, 해제할 때는 버디가 비어 있는 동안 거꾸로 합칩니다.</figcaption></figure>
-<p>두 가지 장치가 덧붙어 있습니다.</p>
+</svg></div><figcaption><b>그림 18-3</b>order 0 페이지 하나를 요청했는데 order 3 블록만 남아 있는 경우. 블록을 세 번 쪼개 남은 절반들을 각 order의 목록에 넣고, 해제할 때는 버디가 비어 있는 한 거꾸로 합쳐 나갑니다.</figcaption></figure>
+<p>버디 할당자에는 단편화와 락 경합을 줄이는 기능이 두 가지 더 있습니다.</p>
 <ul>
-<li><strong>이동 유형</strong>(migratetype). <code>free_list</code>가 배열인 이유입니다. 커널 자료구조처럼 옮길 수 없는 페이지(<code>MIGRATE_UNMOVABLE</code>)와 유저 페이지처럼 옮길 수 있는 페이지(<code>MIGRATE_MOVABLE</code>)를 다른 구역에서 할당합니다. 못 옮기는 페이지가 곳곳에 박히면 그 주변은 영영 큰 블록으로 합쳐지지 못하기 때문입니다. 그래도 조각났을 때는 <strong>컴팩션</strong>(compaction)이 옮길 수 있는 페이지를 한쪽으로 몰아 빈 블록을 만듭니다.</li>
-<li><strong>CPU별 페이지 목록</strong>(pcp). 작은 요청마다 <code>zone-&gt;lock</code>을 잡으면 경합이 큽니다. 그래서 CPU마다 빈 페이지를 얼마간 쟁여 두고(<code>struct per_cpu_pages</code>), order 3 이하의 요청(과 THP 크기의 요청)은 먼저 여기서 꺼냅니다.</li>
+<li><strong>이동 유형</strong>(migratetype). <code>free_list</code>가 이동 유형마다 목록을 하나씩 두는 배열인 것은 이 기능 때문입니다. 버디 할당자는 커널 자료구조처럼 옮길 수 없는 페이지(<code>MIGRATE_UNMOVABLE</code>)와 유저 페이지처럼 옮길 수 있는 페이지(<code>MIGRATE_MOVABLE</code>)를 서로 다른 메모리 구역에서 할당합니다. 옮길 수 없는 페이지가 메모리 곳곳에 흩어져 있으면, 그 주변의 빈 페이지는 아무리 기다려도 큰 블록으로 합쳐지지 못합니다. 그래도 단편화가 생기면 <strong>컴팩션</strong>(compaction)이 옮길 수 있는 페이지를 존의 한쪽 끝으로 모아 큰 빈 블록을 만듭니다.</li>
+<li><strong>CPU별 페이지 목록</strong>(pcp). 작은 요청마다 <code>zone-&gt;lock</code>을 잡으면 CPU 사이의 락 경합이 심해집니다. 이를 피하려고 CPU마다 빈 페이지를 일정량 미리 확보해 두고(<code>struct per_cpu_pages</code>), order 3 이하의 요청과 THP 크기의 요청은 먼저 이 목록에서 페이지를 꺼냅니다.</li>
 </ul>
 </section>
 <section class="level2" id="alloc-path">
 <h2><span class="sec-n">18.4</span>할당 경로와 GFP 플래그<a aria-label="이 절의 링크" class="anchor" href="#alloc-path">#</a></h2>
-<p><code>alloc_pages()</code>는 <code>__alloc_frozen_pages_noprof()</code>로 모입니다. 이 함수는 먼저 <code>get_page_from_freelist()</code>를 한 번 부릅니다. 존을 차례로 보며 빈 페이지가 <code>low</code> 워터마크 위에 있는 존에서 꺼내는 <strong>빠른 경로</strong>입니다. 실패하면 <code>__alloc_pages_slowpath()</code>로 갑니다. 느린 경로에서 무엇까지 해도 되는지는 호출한 쪽이 넘긴 <strong>GFP 플래그</strong>가 정합니다.</p>
+<p><code>alloc_pages()</code>는 몇 단계를 거쳐 <code>__alloc_frozen_pages_noprof()</code>를 부릅니다. 이 함수는 먼저 <code>get_page_from_freelist()</code>를 한 번 부르는데, 이 첫 시도가 <strong>빠른 경로</strong>입니다. <code>get_page_from_freelist()</code>는 존을 차례로 살펴, 빈 페이지 수가 <code>low</code> 워터마크보다 많은 존에서 페이지를 꺼냅니다. 빠른 경로가 실패하면 <code>__alloc_pages_slowpath()</code>를 부릅니다. 호출자는 할당 함수에 <strong>GFP 플래그</strong>를 넘기고, 느린 경로는 이 플래그의 비트가 허용하는 수단만 씁니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/gfp_types.h#L370" rel="noopener" target="_blank">include/linux/gfp_types.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/gfp_types.h" data-line="370" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><span class="pp">#define GFP_ATOMIC  </span><span class="op">(</span><span class="pp">__GFP_HIGH</span><span class="op">|</span><span class="pp">__GFP_KSWAPD_RECLAIM</span><span class="op">)</span></span>
 <span id="cb7-2"><span class="pp">#define GFP_KERNEL  </span><span class="op">(</span><span class="pp">__GFP_RECLAIM </span><span class="op">|</span><span class="pp"> __GFP_IO </span><span class="op">|</span><span class="pp"> __GFP_FS</span><span class="op">)</span></span>
 <span id="cb7-3"><span class="pp">#define GFP_KERNEL_ACCOUNT </span><span class="op">(</span><span class="pp">GFP_KERNEL </span><span class="op">|</span><span class="pp"> __GFP_ACCOUNT</span><span class="op">)</span></span>
 <span id="cb7-4"><span class="pp">#define GFP_NOWAIT  </span><span class="op">(</span><span class="pp">__GFP_KSWAPD_RECLAIM </span><span class="op">|</span><span class="pp"> __GFP_NOWARN</span><span class="op">)</span></span>
 <span id="cb7-5"><span class="pp">#define GFP_NOIO    </span><span class="op">(</span><span class="pp">__GFP_RECLAIM</span><span class="op">)</span></span>
 <span id="cb7-6"><span class="pp">#define GFP_NOFS    </span><span class="op">(</span><span class="pp">__GFP_RECLAIM </span><span class="op">|</span><span class="pp"> __GFP_IO</span><span class="op">)</span></span></code></pre></div></div>
-<p><code>__GFP_RECLAIM</code>은 두 비트의 합입니다. <code>__GFP_KSWAPD_RECLAIM</code>은 "kswapd를 깨워도 된다", <code>__GFP_DIRECT_RECLAIM</code>은 "내가 직접 회수해도 된다"입니다. 뒤쪽은 잠들 수 있다는 뜻입니다.</p>
+<p><code>__GFP_RECLAIM</code>은 kswapd를 깨워도 된다는 <code>__GFP_KSWAPD_RECLAIM</code>과, 호출자가 직접 회수해도 된다는 <code>__GFP_DIRECT_RECLAIM</code> 두 비트를 합친 값입니다. 직접 회수를 하는 동안에는 호출한 태스크가 잠들 수 있습니다. 잠들면 안 되는 상황의 호출자는 <code>__GFP_DIRECT_RECLAIM</code>이 빠진 플래그로 할당합니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 33%"/>
@@ -541,17 +541,17 @@ Node 0, zone   Normal
 <tr class="even">
 <td><code>GFP_ATOMIC</code></td>
 <td>아니오</td>
-<td>인터럽트 핸들러, 스핀락 구간. <code>__GFP_HIGH</code>로 <code>min</code> 아래 예비분 일부를 씁니다.</td>
+<td>인터럽트 핸들러, 스핀락 구간. <code>__GFP_HIGH</code> 덕분에 <code>min</code> 예비분의 일부를 씁니다.</td>
 </tr>
 <tr class="odd">
 <td><code>GFP_NOWAIT</code></td>
 <td>아니오</td>
-<td>실패해도 되는 기회주의적 할당. 예비분은 쓰지 않습니다.</td>
+<td>실패해도 괜찮은 할당. <code>min</code> 예비분은 쓰지 않습니다.</td>
 </tr>
 <tr class="even">
 <td><code>GFP_NOIO</code>, <code>GFP_NOFS</code></td>
 <td>예</td>
-<td>회수는 하되 I/O나 파일시스템으로 다시 들어가지 않게. 블록 계층과 파일시스템 내부용</td>
+<td>직접 회수는 하지만, <code>GFP_NOIO</code>는 회수 중에 I/O를 시작하지도 파일시스템 코드를 다시 호출하지도 않고, <code>GFP_NOFS</code>는 파일시스템 코드만 다시 호출하지 않습니다. 각각 블록 계층과 파일시스템 내부에서 씁니다.</td>
 </tr>
 </tbody>
 </table></div>
@@ -583,7 +583,7 @@ Node 0, zone   Normal
 <span id="cb8-26">    page <span class="op">=</span> __alloc_pages_may_oom<span class="op">(</span>gfp_mask<span class="op">,</span> order<span class="op">,</span> ac<span class="op">,</span> <span class="op">&amp;</span>did_some_progress<span class="op">);</span></span>
 <span id="cb8-27">    <span class="co">/* ... */</span></span>
 <span id="cb8-28"><span class="op">}</span></span></code></pre></div></div>
-<p>느린 경로는 점점 비싼 수단을 차례로 씁니다. kswapd를 깨우고, 워터마크를 <code>min</code>으로 낮춰 다시 시도하고, 그래도 없으면 호출한 태스크가 <strong>직접 회수</strong>를 하고, 컴팩션을 하고, 몇 번 되풀이한 끝에 OOM 킬러를 부릅니다. <code>GFP_ATOMIC</code>과 <code>GFP_NOWAIT</code>은 <code>can_direct_reclaim</code>이 거짓이므로 둘째 시도에서 실패하면 곧바로 <code>NULL</code>을 받습니다.</p>
+<p>느린 경로는 비용이 적은 수단부터 차례로 씁니다. 먼저 kswapd를 깨우고, 기준 워터마크를 <code>low</code>에서 <code>min</code>으로 낮춰 다시 시도합니다. 두 번째 시도에서도 페이지를 얻지 못한 태스크는 <strong>직접 회수</strong>로 페이지를 비우고, 그다음 컴팩션을 시도합니다. 이 과정을 몇 번 되풀이해도 실패하면 OOM 킬러를 부릅니다. <code>GFP_ATOMIC</code>과 <code>GFP_NOWAIT</code>에는 <code>__GFP_DIRECT_RECLAIM</code>이 없어서 <code>can_direct_reclaim</code>이 거짓입니다. 이런 요청은 <code>min</code> 기준의 두 번째 시도가 실패하는 즉시 <code>NULL</code>을 받습니다.</p>
 <figure class="fig" id="fig-alloc-paths"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 418" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>페이지 할당의 빠른 경로와 느린 경로: 빠른 경로가 실패하면 kswapd 깨우기, min 기준 재시도, 직접 회수, 컴팩션, OOM 킬러 순으로 내려가고, 잠들 수 없는 요청은 재시도까지만 한다</title>
 
@@ -639,15 +639,15 @@ Node 0, zone   Normal
   <text class="t-code" x="612" y="280">GFP_KERNEL</text>
   <text class="t-xs" x="612" y="298">끝까지 내려간다</text>
   <text class="t-xs" x="612" y="314">③부터는 잠들 수 있다</text>
-</svg></div><figcaption><b>그림 18-4</b>페이지 할당의 빠른 경로와 느린 경로. 잠들 수 없는 요청은 점선에서 포기하고, <code>GFP_KERNEL</code> 요청은 끝까지 내려갑니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 18-4</b>페이지 할당의 빠른 경로와 느린 경로. 잠들 수 없는 요청은 <code>min</code> 기준의 재시도마저 실패하면 점선 지점에서 <code>NULL</code>을 받습니다. <code>GFP_KERNEL</code> 요청은 직접 회수와 컴팩션으로도 페이지를 얻지 못하면 OOM 킬러 단계까지 진행합니다.</figcaption></figure>
 <div class="callout warn"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-warn"></use></svg>주의</div>
-<p>스핀락을 쥔 채, 또는 인터럽트 핸들러에서 <code>GFP_KERNEL</code>로 할당하면 안 됩니다. 메모리가 넉넉할 때는 빠른 경로에서 끝나므로 아무 일도 없다가, 메모리가 모자란 날 직접 회수로 들어가 잠들려 하면서 문제가 드러납니다(<a href="ch06.html">6장</a>). 그래서 <code>kmalloc()</code>의 진입부에는 <code>might_alloc()</code>이 있습니다. 디버그 옵션을 켠 커널은 실제로 잠들지 않아도 "잠들 수 있는 플래그를 원자적 컨텍스트에서 넘겼다"는 사실만으로 경고를 냅니다.</p>
+<p>스핀락을 잡은 채로, 또는 인터럽트 핸들러에서 <code>GFP_KERNEL</code>로 할당하면 안 됩니다. 메모리가 넉넉할 때는 할당이 빠른 경로에서 끝나 아무 문제가 없다가, 메모리가 모자란 날 직접 회수를 시작해 잠들려 할 때 문제가 드러납니다(<a href="ch06.html">6장</a>). 이런 버그를 일찍 찾으려고 <code>kmalloc()</code>은 할당 초기에 <code>might_alloc()</code>을 부릅니다. 디버그 옵션을 켠 커널은 실제로 잠들지 않았더라도, 원자적 컨텍스트에서 잠들 수 있는 플래그를 넘긴 것만으로 경고를 냅니다.</p>
 </div>
 </section>
 <section class="level2" id="slub">
 <h2><span class="sec-n">18.5</span>슬랩: SLUB과 sheaves<a aria-label="이 절의 링크" class="anchor" href="#slub">#</a></h2>
-<p>커널이 할당하는 것은 대부분 페이지보다 훨씬 작습니다. <code>task_struct</code>, 아이노드, 수십 바이트짜리 버퍼입니다. <strong>슬랩 할당자</strong>는 버디에서 받은 페이지를 같은 크기의 객체로 잘라 나눠 줍니다. 객체 종류 하나가 <code>struct kmem_cache</code> 하나이고, 객체로 잘라 놓은 페이지 묶음 하나가 <strong>슬랩</strong>(<code>struct slab</code>)입니다. <code>kmalloc()</code>은 8, 16, 32, 64, 96, 128, 192, 256바이트부터 8KB까지 크기별로 미리 만들어 둔 캐시에서 요청 크기 이상인 가장 작은 것을 고릅니다. 그보다 크면 페이지 할당자로 넘깁니다. 같은 크기의 캐시도 한 벌이 아닙니다. 하드닝 옵션을 켜면 크기마다 캐시를 여러 벌 두어 호출 위치나 타입에 따라 갈라 넣고(<code>CONFIG_KMALLOC_PARTITION_CACHES</code>), 유저가 크기를 정할 수 있는 할당은 따로 만든 버킷으로 보냅니다(<code>CONFIG_SLAB_BUCKETS</code>). 공격자가 고른 데이터를 표적 객체 바로 옆에 놓기 어렵게 하려는 것입니다.</p>
-<p>v7.3의 SLUB은 객체가 지나는 층이 넷입니다.</p>
+<p>커널이 할당하는 객체는 <code>task_struct</code>, 아이노드, 수십 바이트짜리 버퍼처럼 대부분 페이지보다 훨씬 작습니다. <strong>슬랩 할당자</strong>는 버디 할당자에게서 받은 페이지를 같은 크기의 객체로 잘라 할당합니다. 객체 종류마다 <code>struct kmem_cache</code>가 하나씩 있고, 객체 단위로 잘라 놓은 페이지 묶음 하나를 <strong>슬랩</strong>(<code>struct slab</code>)이라고 합니다. 커널은 <code>kmalloc()</code>용 캐시를 8, 16, 32, 64, 96, 128, 192, 256, 512바이트와 1, 2, 4, 8KB 크기로 미리 만들어 둡니다. <code>kmalloc()</code>은 이 가운데 요청 크기 이상인 가장 작은 캐시를 고릅니다. 요청이 8KB보다 크면 페이지 할당자에게 바로 요청합니다. 같은 크기의 캐시가 여러 벌일 수도 있습니다. 하드닝 옵션 <code>CONFIG_KMALLOC_PARTITION_CACHES</code>를 켜면 크기마다 캐시를 여러 벌 두고, 호출 위치나 타입에 따라 서로 다른 캐시에서 할당합니다. <code>CONFIG_SLAB_BUCKETS</code>는 유저가 크기를 정할 수 있는 할당을 별도로 만든 캐시 묶음(버킷)에서 처리합니다. 두 옵션 모두 공격자가 내용을 정한 데이터를 표적 객체 바로 옆 메모리에 배치하기 어렵게 만듭니다.</p>
+<p>v7.3의 SLUB은 객체를 네 단계로 관리합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/slub.c#L421" rel="noopener" target="_blank">mm/slub.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/slub.c" data-line="421" id="cb9"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb9-1"><span class="kw">struct</span> node_barn <span class="op">{</span></span>
 <span id="cb9-2">    spinlock_t lock<span class="op">;</span></span>
 <span id="cb9-3">    <span class="kw">struct</span> list_head sheaves_full<span class="op">;</span></span>
@@ -670,7 +670,7 @@ Node 0, zone   Normal
 <span id="cb9-20">    <span class="kw">struct</span> slab_sheaf <span class="op">*</span>spare<span class="op">;</span> <span class="co">/* empty or full, may be NULL */</span></span>
 <span id="cb9-21">    <span class="kw">struct</span> slab_sheaf <span class="op">*</span>rcu_free<span class="op">;</span> <span class="co">/* for batching kfree_rcu() */</span></span>
 <span id="cb9-22"><span class="op">};</span></span></code></pre></div></div>
-<p><strong>sheaf</strong>는 객체 포인터의 배열입니다. CPU마다 <code>main</code>과 <code>spare</code> 두 개를 갖고, NUMA 노드마다 가득 찬 sheaf와 빈 sheaf를 쌓아 두는 <strong>barn</strong>이 있습니다. 그 아래에 빈 객체가 남은 슬랩의 목록(노드별 partial 목록)이 있고, 맨 아래가 버디 할당자입니다.</p>
+<p>첫 단계인 <strong>sheaf</strong>는 객체 포인터의 배열이고, CPU마다 <code>main</code>과 <code>spare</code> 두 개가 있습니다. 둘째 단계는 NUMA 노드마다 하나씩 있는 <strong>barn</strong>으로, 가득 찬 sheaf와 빈 sheaf를 목록으로 보관합니다. 셋째 단계는 빈 객체가 남은 슬랩의 목록(노드별 partial 목록)이고, 마지막 단계가 버디 할당자입니다.</p>
 <figure class="fig" id="fig-slub-sheaves"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 414" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>v7.3 SLUB의 네 층: CPU별 main·spare sheaf, NUMA 노드별 barn의 가득 찬 sheaf와 빈 sheaf, 노드별 partial 슬랩 목록, 버디 할당자</title>
 
@@ -743,7 +743,7 @@ Node 0, zone   Normal
   <!-- 4층 -->
   <rect class="box green" x="20" y="378" width="720" height="30" rx="8"/>
   <text class="t-b mid" x="380" y="398">버디 할당자</text>
-</svg></div><figcaption><b>그림 18-5</b>v7.3 SLUB의 네 층. 대부분의 <code>kmalloc()</code>과 <code>kfree()</code>는 맨 위층에서 배열 원소 하나를 넣고 빼는 것으로 끝납니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 18-5</b>v7.3 SLUB의 네 단계. 대부분의 <code>kmalloc()</code>과 <code>kfree()</code>는 첫 단계인 CPU별 sheaf에서 배열 원소 하나를 넣거나 빼는 것으로 끝납니다.</figcaption></figure>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/slub.c#L4826" rel="noopener" target="_blank">mm/slub.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/slub.c" data-line="4826" id="cb10"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb10-1"><span class="dt">static</span> __fastpath_inline</span>
 <span id="cb10-2"><span class="dt">void</span> <span class="op">*</span>alloc_from_pcs<span class="op">(</span><span class="kw">struct</span> kmem_cache <span class="op">*</span>s<span class="op">,</span> gfp_t gfp<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">int</span> alloc_flags<span class="op">,</span> <span class="dt">int</span> node<span class="op">)</span></span>
 <span id="cb10-3"><span class="op">{</span></span>
@@ -769,21 +769,21 @@ Node 0, zone   Normal
 <span id="cb10-23"></span>
 <span id="cb10-24">    <span class="cf">return</span> object<span class="op">;</span></span>
 <span id="cb10-25"><span class="op">}</span></span></code></pre></div></div>
-<p>빠른 경로는 이것이 전부입니다. <code>local_trylock()</code>은 RT가 아닌 커널에서 선점을 끄는 일만 하고 원자 연산을 쓰지 않습니다. 그 뒤 <code>main</code> 배열의 마지막 포인터를 꺼냅니다. <code>main</code>이 비었으면 <code>__pcs_replace_empty_main()</code>이 <code>spare</code>와 맞바꾸고, <code>spare</code>도 비었으면 barn에서 가득 찬 sheaf를 받아 오고, barn에도 없으면 partial 슬랩에서 객체를 꺼내 sheaf를 채웁니다. 해제(<code>free_to_pcs()</code>)는 거울상입니다. <code>main</code>에 포인터를 하나 넣고, 가득 차면 barn으로 보냅니다. <code>rcu_free</code>는 <code>kfree_rcu()</code>로 넘어온 객체를 모았다가 유예 기간 뒤에 통째로 돌려주는 sheaf입니다(<a href="ch16.html">16장</a>).</p>
+<p>빠른 경로는 <code>alloc_from_pcs()</code>가 전부입니다. RT가 아닌 커널에서 <code>local_trylock()</code>은 선점을 끄고 CPU별 플래그 하나를 확인해 세울 뿐, 원자 연산은 쓰지 않습니다. <code>alloc_from_pcs()</code>는 락을 얻으면 <code>main</code> 배열의 마지막 포인터를 꺼내고 <code>size</code>를 하나 줄입니다. <code>main</code>이 비었을 때는 <code>__pcs_replace_empty_main()</code>이 <code>spare</code>, barn, partial 슬랩 순서로 객체를 구합니다. 객체가 남은 <code>spare</code>는 <code>main</code>과 맞바꾸고, barn에서는 가득 찬 sheaf를 받아 옵니다. <code>spare</code>가 비고 barn에도 가득 찬 sheaf가 없을 때에야 partial 슬랩에서 객체를 꺼내 빈 sheaf를 채웁니다. 해제 함수 <code>free_to_pcs()</code>는 같은 일을 반대 방향으로 합니다. <code>main</code>에 포인터를 하나 넣고, <code>main</code>과 <code>spare</code>가 모두 가득 차면 가득 찬 sheaf를 barn에 넘깁니다. <code>kfree_rcu()</code>로 해제를 요청한 객체는 <code>rcu_free</code> sheaf에 모였다가, 유예 기간이 지난 뒤 한꺼번에 해제됩니다(<a href="ch16.html">16장</a>).</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>교재는 흔히 슬랩 할당자가 SLAB, SLUB, SLOB 셋이고 빌드할 때 고른다고 설명합니다. SLOB은 6.4에서, SLAB은 6.8에서 지워져 v7.3에는 SLUB만 있습니다. SLUB의 내부도 달라졌습니다. 예전 SLUB은 CPU마다 슬랩 하나를 통째로 붙들고(<code>kmem_cache_cpu</code>), 그 슬랩의 빈 객체 리스트를 <code>this_cpu_cmpxchg_double()</code>로 락 없이 고쳤습니다. 6.18에 sheaves가 일부 캐시에 선택 사항으로 들어왔고, 7.0에서 모든 캐시가 sheaves를 쓰게 되면서 CPU별 슬랩과 그 빠른 경로가 지워졌습니다. v7.3의 <code>mm/slub.c</code>에는 <code>kmem_cache_cpu</code>라는 이름이 없습니다.</p>
+<p>교재는 흔히 슬랩 할당자로 SLAB, SLUB, SLOB 세 가지가 있고 빌드할 때 하나를 고른다고 설명합니다. 그러나 SLOB은 <a href="https://github.com/torvalds/linux/commit/c9929f0e344a28b3a57b3b84fc237a7dd4134ef8" rel="noopener" target="_blank">6.4에서</a>, SLAB은 <a href="https://github.com/torvalds/linux/commit/16a1d968358aa9e897ce995fa45cb15d55a0e83d" rel="noopener" target="_blank">6.8에서</a> 삭제되어 v7.3에는 SLUB만 있습니다. SLUB의 내부 구조도 달라졌습니다. 예전 SLUB은 CPU마다 슬랩 하나를 전용으로 확보해 두고(<code>kmem_cache_cpu</code>), 그 슬랩의 빈 객체 리스트를 <code>this_cpu_cmpxchg_double()</code>로 락 없이 고쳤습니다. 6.18에서 sheaves가 <a href="https://github.com/torvalds/linux/commit/2d517aa09bbc4203f10cdee7e1d42f3bbdc1b1cd" rel="noopener" target="_blank">캐시마다 선택해 쓰는 기능으로</a> 추가되었고, 7.0에서 <a href="https://github.com/torvalds/linux/commit/815c8e35511d0b9a214e9f644983fe477af9d5cb" rel="noopener" target="_blank">부트스트랩용 캐시 둘을 뺀 모든 캐시가 sheaves를 쓰게 되면서</a> CPU별 슬랩과 그 빠른 경로는 삭제되었습니다. v7.3의 <code>mm/slub.c</code>에는 <code>kmem_cache_cpu</code>라는 이름이 없습니다.</p>
 </div>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>구현을 줄이는 것도 설계 결정입니다. 세 할당자는 같은 API 뒤에 있었지만, 새 기능(메모리 cgroup 과금, 하드닝, 디버깅)을 넣을 때마다 세 번 구현하고 세 번 시험해야 했습니다. 메인테이너들은 SLOB이 맡던 아주 작은 시스템을 SLUB의 설정 하나(<code>CONFIG_SLUB_TINY</code>)로 덮고, 사라질 구현을 먼저 "폐기 예정"으로 표시해 몇 릴리스를 기다린 뒤 지웠습니다. 하나만 남자 내부를 과감하게 바꿀 수 있게 되었고, 그 결과가 sheaves입니다. 다만 7.0의 전환 직후 특정 부하에서 성능 회귀가 보고되어 다음 릴리스에서 고쳐졌습니다. 가장 뜨거운 경로를 갈아 끼우는 일의 값입니다.</p>
+<p>세 슬랩 할당자는 같은 API로 쓰였지만, 메모리 cgroup 과금, 하드닝, 디버깅 같은 새 기능을 넣을 때마다 세 번 구현하고 세 번 시험해야 했습니다. 메인테이너들은 SLOB을 쓰던 아주 작은 시스템을 <a href="https://github.com/torvalds/linux/commit/893660b0e1c8d127960ae921f55983b435664e15" rel="noopener" target="_blank">SLUB의 설정 하나(<code>CONFIG_SLUB_TINY</code>)로 지원하고</a>, 없앨 구현은 먼저 "폐기 예정"으로 표시해 몇 릴리스를 기다린 뒤 삭제했습니다. 구현이 하나만 남자 SLUB의 내부를 크게 바꿀 수 있게 되었고, 그렇게 나온 것이 sheaves입니다. 7.0 개발 중에는 sheaves로 바꾼 뒤 특정 부하에서 성능이 떨어졌다는 보고가 나왔습니다. 원인 가운데 일부는 <a href="https://github.com/torvalds/linux/commit/fb1091febd668398aa84c161b8d9a1834321e021" rel="noopener" target="_blank">7.0이 나오기 전에</a> 고쳐졌고, 메모리가 없는 NUMA 노드에서 생기던 나머지 회귀는 <a href="https://github.com/torvalds/linux/commit/7f693882f00963fd7808e333b86a87e0f9b9873b" rel="noopener" target="_blank">7.1에서</a> 고쳐졌습니다.</p>
 </div>
-<p>물리적으로 연속할 필요가 없는 큰 메모리는 <code>vmalloc()</code>으로 받습니다. 페이지를 하나씩 따로 할당해 <a href="ch17.html">17장</a>의 vmalloc 영역에 이어 붙여 매핑합니다. 큰 연속 블록을 구하지 못해 실패할 일이 없는 대신 매핑 비용이 듭니다. <code>kvmalloc()</code>은 먼저 <code>kmalloc()</code>을 시도하고 실패하면 <code>vmalloc()</code>으로 넘어갑니다.</p>
-<p>돌아가는 시스템에서는 <code>slabtop -o | head -15</code>가 캐시를 메모리 사용량 순으로 보여 줍니다. 보통 <code>dentry</code>와 <code>inode_cache</code>가 위에 있습니다. 캐시 하나의 설정은 <code>/sys/kernel/slab/&lt;이름&gt;/</code> 아래의 <code>object_size</code>, <code>objs_per_slab</code>, <code>order</code>에서 봅니다.</p>
+<p>물리적으로 연속할 필요가 없는 큰 메모리는 <code>vmalloc()</code>으로 할당합니다. <code>vmalloc()</code>은 <a href="ch17.html">17장</a>의 vmalloc 영역에서 연속된 가상 주소 범위를 확보하고, 페이지를 하나씩 따로 할당해 그 범위에 차례로 매핑합니다. 큰 연속 블록을 구하지 못해 실패하는 일은 없지만, 매핑을 만드는 비용이 듭니다. <code>kvmalloc()</code>은 <code>kmalloc()</code>을 먼저 시도해 성공하면 그 메모리를 그대로 돌려줍니다. <code>vmalloc()</code>을 부르는 것은 <code>kmalloc()</code>이 실패했을 때뿐이어서, 매핑 비용도 그때만 듭니다.</p>
+<p>실행 중인 시스템에서는 <code>slabtop -o | head -15</code>로 객체 수가 많은 캐시부터 볼 수 있습니다. <a href="https://man7.org/linux/man-pages/man1/slabtop.1.html" rel="noopener" target="_blank">slabtop</a>은 기본으로 객체 수를 기준으로 정렬하고, <code>-s c</code>를 덧붙이면 캐시가 쓰는 메모리 양을 기준으로 정렬합니다. 보통 <code>dentry</code>와 <code>inode_cache</code>가 상위에 나옵니다. 캐시마다 있는 <code>/sys/kernel/slab/&lt;이름&gt;/</code> 디렉터리의 <code>object_size</code>, <code>objs_per_slab</code>, <code>order</code> 파일은 각각 객체 크기, 슬랩 하나에 든 객체 수, 슬랩 하나에 쓰는 페이지 블록의 order를 담고 있습니다.</p>
 </section>
 <section class="level2" id="pagecache-rmap">
 <h2><span class="sec-n">18.6</span>페이지 캐시와 역매핑<a aria-label="이 절의 링크" class="anchor" href="#pagecache-rmap">#</a></h2>
-<p>회수를 보기 전에, 물리 페이지를 가리키는 두 가지 연결을 짚어 둡니다.</p>
-<p><strong>페이지 캐시</strong>는 파일의 내용을 담은 폴리오의 모음입니다. 파일(아이노드)마다 <code>struct address_space</code>가 하나 있고, 그 안의 <code>i_pages</code>가 "파일 안의 오프셋 → 폴리오"를 찾는 xarray입니다. 큰 폴리오는 여러 오프셋을 한 항목으로 덮습니다. 폴리오가 회수되어 빠진 자리에는 포인터 대신 작은 정수값이 남습니다. 뒤에서 볼 그림자 항목입니다. 읽기와 쓰기가 이 캐시를 거치는 경로는 <a href="ch20.html">20장</a>에서 다룹니다.</p>
-<p><strong>역매핑</strong>(reverse mapping, rmap)은 반대 방향의 길입니다. 페이지 테이블은 "가상 주소 → 물리 페이지"를 알려 주지만, 회수는 "이 물리 페이지를 매핑한 PTE는 어디 어디인가"를 알아야 합니다. 페이지를 거두려면 그 PTE들을 전부 지워야 하기 때문입니다.</p>
+<p>회수 코드는 페이지 하나를 비우기 전에 그 페이지를 참조하는 곳을 모두 찾아 정리합니다. 파일의 내용을 담은 페이지는 페이지 캐시에 들어 있고, 프로세스가 매핑한 페이지는 PTE가 가리킵니다. 프로세스가 파일을 매핑했다면 페이지 캐시와 PTE가 한 페이지를 함께 참조합니다.</p>
+<p><strong>페이지 캐시</strong>는 파일의 내용을 담은 폴리오의 모음입니다. 파일(아이노드)마다 <code>struct address_space</code>가 하나 있고, 그 안의 <code>i_pages</code>는 파일 안의 오프셋으로 폴리오를 찾는 xarray입니다. 큰 폴리오는 여러 오프셋을 xarray 항목 하나로 표현합니다. 폴리오를 회수할 때 커널은 그 오프셋의 항목에 포인터 대신 작은 정수값을 적어 둡니다. 회수 절에서 다룰 그림자 항목이 이 값입니다. 읽기와 쓰기가 페이지 캐시를 거치는 경로는 <a href="ch20.html">20장</a>에서 다룹니다.</p>
+<p><strong>역매핑</strong>(reverse mapping, rmap)은 페이지 테이블과 반대 방향으로 대응 관계를 찾는 수단입니다. 페이지 테이블로는 가상 주소에 대응하는 물리 페이지를 찾습니다. 회수 코드는 거꾸로, 물리 페이지 하나를 매핑한 PTE를 모두 찾아 지워야 합니다. 지우지 못한 PTE가 하나라도 남으면 그 페이지는 해제할 수 없습니다.</p>
 <figure class="fig" id="fig-rmap"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 322" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>역매핑의 길: 파일 폴리오는 mapping이 가리키는 address_space의 i_mmap 트리로, 익명 폴리오는 anon_vma의 트리로 VMA들을 찾고, VMA마다 페이지 테이블을 내려가 PTE에 닿는다</title>
 
@@ -844,13 +844,13 @@ Node 0, zone   Normal
 
   <text class="t-s mid" x="380" y="276">rmap_walk()가 이 길을 걸으며 VMA마다 콜백을 부른다</text>
   <text class="t-s mid" x="380" y="298">folio_referenced()는 ACCESSED 비트를 모으고, try_to_unmap()은 PTE를 지운다</text>
-</svg></div><figcaption><b>그림 18-6</b>폴리오에서 PTE까지 거슬러 올라가는 길. <code>mapping</code>이 파일이면 <code>i_mmap</code> 트리를, 익명이면 <code>anon_vma</code>의 트리를 따라 VMA들을 찾고, VMA마다 페이지 테이블을 내려가 PTE에 닿습니다.</figcaption></figure>
-<p>출발점은 <code>folio-&gt;mapping</code>입니다. 파일 폴리오라면 <code>address_space</code>를 가리키고, 그 안의 <code>i_mmap</code>이 이 파일을 매핑한 VMA들의 구간 트리입니다. 익명 폴리오라면 포인터의 맨 아래 비트가 서 있고 <code>struct anon_vma</code>를 가리킵니다. <code>fork()</code>로 같은 페이지를 공유하게 된 VMA들이 이 <code>anon_vma</code>의 트리에 걸려 있습니다. <code>rmap_walk()</code>가 이 길을 걷고, 그 위에서 <code>folio_referenced()</code>(누가 최근에 접근했나)와 <code>try_to_unmap()</code>(모든 PTE에서 떼어 내기)이 동작합니다.</p>
+</svg></div><figcaption><b>그림 18-6</b>폴리오에서 PTE를 찾는 과정. <code>mapping</code>이 파일을 가리키면 <code>i_mmap</code> 트리에서 VMA들을 검색하고, 익명 메모리를 가리키면 <code>anon_vma</code>의 트리에서 검색합니다. 그다음 찾은 VMA마다 페이지 테이블을 따라가 PTE를 찾습니다.</figcaption></figure>
+<p>역매핑은 <code>folio-&gt;mapping</code>에서 시작합니다. 파일 폴리오라면 이 포인터가 <code>address_space</code>를 가리키고, 그 안의 <code>i_mmap</code>은 이 파일을 매핑한 VMA들을 담은 구간 트리입니다. 익명 폴리오라면 포인터의 최하위 비트가 1이고, 나머지 비트가 <code>struct anon_vma</code>를 가리킵니다. <code>fork()</code>로 같은 페이지를 공유하게 된 VMA들은 이 <code>anon_vma</code>의 트리에 등록되어 있습니다. <code>rmap_walk()</code>는 폴리오 종류에 따라 두 트리 가운데 하나를 검색해 VMA들을 얻고, VMA마다 그 폴리오를 매핑한 PTE를 찾습니다. 회수 코드의 <code>folio_referenced()</code>와 <code>try_to_unmap()</code>이 이 함수를 부릅니다. <code>folio_referenced()</code>는 PTE들을 살펴 폴리오에 최근 접근이 있었는지 확인하고, <code>try_to_unmap()</code>은 그 PTE들의 매핑을 모두 해제합니다.</p>
 </section>
 <section class="level2" id="reclaim">
 <h2><span class="sec-n">18.7</span>회수<a aria-label="이 절의 링크" class="anchor" href="#reclaim">#</a></h2>
-<p><strong>회수</strong>(reclaim)는 쓰이고 있는 페이지를 비워 빈 페이지로 만드는 일입니다. 하는 주체는 둘입니다. 노드마다 있는 커널 스레드 <strong><code>kswapd</code></strong>는 빈 페이지가 <code>low</code> 아래로 내려가면 깨어나 <code>high</code>까지 채웁니다. 그것으로 모자라면 할당을 요청한 태스크가 제 시간을 써서 <strong>직접 회수</strong>를 합니다. 직접 회수는 그 태스크의 지연 시간으로 곧바로 나타납니다.</p>
-<p>비우는 값은 페이지마다 다릅니다.</p>
+<p><strong>회수</strong>(reclaim)는 쓰이고 있는 페이지를 비워 빈 페이지로 만드는 일입니다. 평소에는 노드마다 하나씩 있는 커널 스레드 <strong><code>kswapd</code></strong>가 앞에서 본 <code>low</code>와 <code>high</code> 워터마크를 기준으로 회수를 시작하고 멈춥니다. kswapd의 회수로 모자라면 할당을 요청한 태스크가 자기 실행 시간을 들여 <strong>직접 회수</strong>를 합니다. 직접 회수에 든 시간은 그대로 그 태스크의 지연 시간이 됩니다.</p>
+<p>페이지를 비우는 비용은 페이지 종류마다 다릅니다.</p>
 <div class="table-wrap"><table>
 <thead>
 <tr class="header">
@@ -869,17 +869,17 @@ Node 0, zone   Normal
 </tr>
 <tr class="odd">
 <td>익명 페이지</td>
-<td>스왑에 써야 합니다. 스왑이 없으면 못 거둡니다.</td>
+<td>스왑에 써야 합니다. 스왑이 없으면 회수할 수 없습니다.</td>
 </tr>
 <tr class="even">
 <td><code>mlock()</code>된 페이지 등</td>
-<td>거둘 수 없습니다.</td>
+<td>회수할 수 없습니다.</td>
 </tr>
 </tbody>
 </table></div>
-<p>남은 문제는 <strong>어느 것부터</strong>입니다. 곧 다시 쓰일 페이지를 버리면 되읽는 비용이 듭니다. 커널은 "최근에 쓰이지 않은 것이 앞으로도 덜 쓰일 것"이라는 가정으로 고릅니다.</p>
-<p>고전적인 방식은 리스트 넷입니다. 익명과 파일 각각에 <strong>active</strong>와 <strong>inactive</strong> 리스트가 있습니다. 새 페이지는 inactive로 들어가고, 거기 있는 동안 다시 접근되면 active로 올라가고, active가 너무 커지면 꼬리가 inactive로 내려옵니다. 회수는 inactive의 꼬리부터 봅니다. 접근 여부는 rmap으로 PTE를 찾아가 <code>ACCESSED</code> 비트를 읽어 압니다. 페이지 하나를 판정하려고 rmap을 한 번 걷는 셈입니다.</p>
-<p><strong>MGLRU</strong>(multi-gen LRU)는 둘로 나누던 것을 여러 <strong>세대</strong>로 나눕니다.</p>
+<p>페이지 종류와 별개로, 커널은 <strong>어느 페이지부터</strong> 회수할지도 정해야 합니다. 곧 다시 쓰일 페이지를 버리면 그 내용을 다시 읽어 오는 비용이 듭니다. 커널은 최근에 쓰이지 않은 페이지가 앞으로도 덜 쓰일 것이라고 가정하고 회수할 페이지를 고릅니다.</p>
+<p>고전적인 방식은 리스트 네 개를 씁니다. 익명 페이지와 파일 페이지에 각각 <strong>active</strong> 리스트와 <strong>inactive</strong> 리스트가 있습니다. 새 페이지는 inactive 리스트에 들어가고, 그 리스트에 있는 동안 다시 접근되면 active 리스트로 옮겨집니다. active 리스트가 너무 길어지면 가장 오래된 페이지부터 inactive 리스트로 돌려보냅니다. 회수 코드는 inactive 리스트에서 가장 오래된 페이지부터 살펴봅니다. 페이지마다 rmap으로 PTE들을 찾아 <code>ACCESSED</code> 비트를 읽고, 비트가 1인 PTE가 있으면 최근에 접근된 페이지로 판단합니다. 판정할 페이지가 많을수록 rmap 순회도 그만큼 늘어납니다.</p>
+<p><strong>MGLRU</strong>(multi-gen LRU)는 active와 inactive 두 단계 대신 여러 <strong>세대</strong>로 페이지를 구분합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/mmzone.h#L563" rel="noopener" target="_blank">include/linux/mmzone.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/mmzone.h" data-line="563" id="cb11"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb11-1"><span class="kw">struct</span> lru_gen_folio <span class="op">{</span></span>
 <span id="cb11-2">    <span class="co">/* the aging increments the youngest generation number */</span></span>
 <span id="cb11-3">    <span class="dt">unsigned</span> <span class="dt">long</span> max_seq<span class="op">;</span></span>
@@ -891,7 +891,7 @@ Node 0, zone   Normal
 <span id="cb11-9">    <span class="kw">struct</span> list_head folios<span class="op">[</span>MAX_NR_GENS<span class="op">][</span>ANON_AND_FILE<span class="op">][</span>MAX_NR_ZONES<span class="op">];</span></span>
 <span id="cb11-10">    <span class="co">/* ... */</span></span>
 <span id="cb11-11"><span class="op">};</span></span></code></pre></div></div>
-<p>세대는 최대 넷(<code>MAX_NR_GENS</code>)입니다. 두 가지 일이 번갈아 돕니다. <strong>에이징</strong>은 <code>max_seq</code>를 올려 새 세대를 만들고, 그사이 접근된 페이지를 가장 젊은 세대로 옮깁니다. <strong>축출</strong>은 가장 늙은 세대(<code>min_seq</code>)의 페이지를 거둡니다. 차이는 접근 여부를 모으는 방법에 있습니다. MGLRU의 에이징은 페이지마다 rmap을 걷는 대신 프로세스의 페이지 테이블을 통째로 훑어 <code>ACCESSED</code> 비트가 선 PTE를 한꺼번에 모읍니다. 접근된 페이지는 주소 공간에서 몰려 있는 경향이 있으므로 이쪽이 캐시에 유리합니다.</p>
+<p>세대는 최대 네 개(<code>MAX_NR_GENS</code>)까지 둡니다. MGLRU는 두 가지 작업을 번갈아 실행합니다. <strong>에이징</strong>은 <code>max_seq</code>를 1 올려 새 세대를 만들고, 그사이 접근된 페이지를 가장 젊은 세대로 옮깁니다. <strong>축출</strong>은 가장 오래된 세대(<code>min_seq</code>)의 페이지를 회수합니다. 고전 방식과 가장 크게 다른 점은 접근 정보를 모으는 방법입니다. MGLRU의 에이징은 페이지마다 rmap을 순회하지 않고, 프로세스의 페이지 테이블을 처음부터 끝까지 훑어 <code>ACCESSED</code> 비트가 1인 PTE를 한꺼번에 모읍니다. 접근된 페이지는 주소 공간의 일부 구간에 모여 있는 경향이 있으므로, 페이지 테이블을 순서대로 훑는 방식이 CPU 캐시를 더 잘 활용합니다.</p>
 <figure class="fig" id="fig-lru-mglru"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 366" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>고전 LRU와 MGLRU의 비교: 고전 LRU는 inactive와 active 두 리스트 사이를 승격과 강등으로 오가고, MGLRU는 가장 젊은 세대에서 가장 늙은 세대로 한 방향으로 흐른다</title>
 
@@ -954,11 +954,11 @@ Node 0, zone   Normal
   <text class="t-xs tc-blue" x="670" y="300">접근된</text>
   <text class="t-xs tc-blue" x="670" y="316">페이지를</text>
   <text class="t-xs tc-blue" x="670" y="332">여기로</text>
-</svg></div><figcaption><b>그림 18-7</b>고전 LRU는 리스트 둘 사이를 오가고, MGLRU는 세대 번호가 한 방향으로 흐릅니다. 익명과 파일은 각각 따로 같은 구조를 가집니다.</figcaption></figure>
-<p>v7.3에는 두 구현이 함께 들어 있습니다. <code>shrink_node()</code>와 <code>shrink_lruvec()</code>는 <code>lru_gen_enabled()</code>가 참이면 MGLRU 쪽으로, 아니면 고전 리스트 쪽으로 갑니다. 빌드 옵션 <code>CONFIG_LRU_GEN_ENABLED</code>는 기본값이 꺼짐이어서, 어느 쪽이 도는지는 배포판에 달려 있습니다.</p>
-<p>판단이 틀렸는지도 확인합니다. 파일 폴리오를 버릴 때 xarray의 그 자리에 <strong>그림자 항목</strong>(shadow entry)을 남깁니다. 버린 시점의 정보를 담은 정수입니다. 같은 오프셋이 다시 읽혀 폴트가 나면(<strong>재폴트</strong>), 그림자 항목으로 "버린 지 얼마 만에 돌아왔는가"를 계산합니다. 금방 돌아왔다면 버리지 말았어야 할 페이지이므로 곧바로 보호 대상으로 올리고, 이 통계가 익명과 파일 사이의 회수 비율을 조정하는 데 쓰입니다. <code>vm.swappiness</code>(기본 60, 범위 0–200)는 그 비율의 기준점입니다. 값이 클수록 익명 페이지를 스왑으로 내보내는 쪽으로 기웁니다.</p>
+</svg></div><figcaption><b>그림 18-7</b>고전 LRU에서는 다시 접근된 페이지가 active 리스트로 승격되고, active 리스트가 커지면 오래된 페이지가 inactive 리스트로 강등됩니다. MGLRU는 에이징 때마다 <code>max_seq</code>를 올려 새 세대를 만들 뿐, 세대 번호를 줄이지 않습니다. 익명 페이지와 파일 페이지는 같은 구조를 각각 따로 가집니다.</figcaption></figure>
+<p>v7.3에는 두 구현이 함께 들어 있습니다. <code>shrink_node()</code>와 <code>shrink_lruvec()</code>는 함수 앞부분에서 <code>lru_gen_enabled()</code>를 검사해, 참이면 MGLRU의 회수 함수를 부르고 곧바로 반환합니다. 고전 리스트 코드는 이 검사 다음에 있어서 검사 결과가 거짓일 때 실행됩니다. <code>CONFIG_LRU_GEN_ENABLED</code>를 켜고 빌드한 커널에서는 MGLRU가 기본으로 동작합니다. 이 빌드 옵션의 기본값은 꺼짐이어서, 배포판이 커널 설정에서 켜 두지 않은 커널은 고전 LRU를 기본으로 씁니다.</p>
+<p>커널은 회수 판단이 틀렸는지도 확인합니다. 파일 폴리오를 버릴 때는 그 폴리오를 가리키던 xarray 항목에 <strong>그림자 항목</strong>(shadow entry)을 남깁니다. 그림자 항목은 버린 시점의 정보를 담은 정수입니다. 같은 오프셋을 다시 읽느라 폴트가 나면(<strong>재폴트</strong>), 커널은 그림자 항목을 보고 페이지를 버린 지 얼마 만에 다시 필요해졌는지 계산합니다. 금방 다시 필요해졌다면 버리지 말았어야 할 페이지이므로 곧바로 active로 분류해 보호합니다. 재폴트 통계는 익명 페이지와 파일 페이지 사이의 회수 비율을 조정하는 데도 쓰입니다. <a href="https://docs.kernel.org/admin-guide/sysctl/vm.html#swappiness" rel="noopener" target="_blank"><code>vm.swappiness</code></a>(기본 60, 범위 0~200)는 이 비율의 기준값입니다. 값이 클수록 커널은 익명 페이지를 스왑으로 더 많이 내보냅니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>어느 구현이 도는지, 회수가 얼마나 일어났는지 봅니다.</p>
+<p>다음 명령으로 어느 구현이 쓰이는지와 회수가 얼마나 일어났는지 확인합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ cat /sys/kernel/mm/lru_gen/enabled
 0x0007
 $ grep -E 'pgscan_(kswapd|direct) |pgsteal_(kswapd|direct) |workingset_refault' /proc/vmstat
@@ -968,14 +968,14 @@ pgscan_kswapd 51930014
 pgscan_direct 11208
 workingset_refault_anon 20417
 ...</code></pre></div>
-<p><code>enabled</code>가 <code>0x0000</code>이면 고전 LRU입니다. <code>pgscan</code>은 살펴본 페이지 수, <code>pgsteal</code>은 실제로 거둔 수입니다. <code>pgscan_direct</code>가 빠르게 늘면 kswapd가 따라가지 못해 태스크들이 직접 회수를 하고 있다는 신호입니다. <code>workingset_refault_*</code>가 빠르게 늘면 버린 페이지를 곧 되읽는 <strong>스래싱</strong>입니다.</p>
+<p><code>enabled</code>가 <code>0x0000</code>이면 고전 LRU가 쓰이고 있습니다. <code>pgscan</code>은 회수 코드가 살펴본 페이지 수입니다. 그 가운데 실제로 회수에 성공한 페이지는 <code>pgsteal</code>로 따로 셉니다. <code>pgscan_direct</code>가 빠르게 늘면 kswapd의 회수가 할당 속도를 감당하지 못해 태스크들이 직접 회수를 하고 있다는 뜻입니다. <code>workingset_refault_*</code>가 빠르게 늘면 시스템은 버린 페이지를 곧바로 다시 읽어 들이는 <strong>스래싱</strong> 상태입니다.</p>
 </div>
-<p>메모리가 모자라기 전에 미리 거두는 길도 있습니다. cgroup v2의 <code>memory.reclaim</code> 파일에 양을 쓰면 그만큼 회수합니다. <strong>DAMON</strong>은 메모리 접근 패턴을 낮은 비용으로 표본 조사하는 프레임워크이고, 그 위의 <code>DAMON_RECLAIM</code>은 오래 접근되지 않은 영역을 압력이 오기 전에 내보냅니다.</p>
+<p>메모리가 모자라기 전에 미리 회수하는 방법도 있습니다. cgroup v2의 <code>memory.reclaim</code> 파일에 회수할 메모리 양을 쓰면 커널이 그 cgroup의 메모리를 그만큼 회수합니다. <strong>DAMON</strong>은 메모리 접근 패턴을 낮은 비용으로 표본 조사하는 프레임워크이고, DAMON을 이용하는 <code>DAMON_RECLAIM</code>은 오래 접근되지 않은 메모리 영역을 메모리가 부족해지기 전에 내보냅니다.</p>
 </section>
 <section class="level2" id="swap">
 <h2><span class="sec-n">18.8</span>스왑<a aria-label="이 절의 링크" class="anchor" href="#swap">#</a></h2>
-<p>익명 페이지는 돌아갈 파일이 없으므로, 거두려면 내용을 <strong>스왑</strong> 영역에 써 둬야 합니다. 회수가 익명 폴리오를 고르면 스왑 장치의 빈 자리(슬롯)를 배정하고, rmap으로 찾은 PTE들을 "스왑 장치 번호와 슬롯 오프셋"을 담은 <strong>스왑 엔트리</strong>로 바꿉니다. <code>PRESENT</code>가 꺼진 PTE의 나머지 비트를 커널이 쓰는 경우입니다. 내용을 장치에 쓰고 나면 폴리오를 해제합니다. 나중에 그 주소에 접근하면 <a href="ch17.html">17장</a>의 <code>do_swap_page()</code>가 엔트리를 보고 읽어 옵니다.</p>
-<p>쓰는 중이거나 읽은 직후에는 같은 내용이 메모리와 스왑 양쪽에 있습니다. 이 기간에 스왑 엔트리로 폴리오를 찾는 장치가 <strong>스왑 캐시</strong>입니다. 한 페이지를 여러 프로세스가 공유하다 스왑되었을 때, 먼저 폴트를 낸 쪽이 읽어 온 폴리오를 나머지가 다시 읽지 않고 찾아 쓰게 해 줍니다.</p>
+<p>깨끗한 파일 페이지는 버려도 파일에서 다시 읽으면 되지만, 익명 페이지에는 내용을 다시 읽어 올 파일이 없습니다. 커널은 익명 페이지를 회수하기 전에 그 내용을 <strong>스왑</strong> 영역에 써 둡니다. 회수 코드가 익명 폴리오를 고르면 스왑 장치에서 빈 슬롯을 배정하고, rmap으로 찾은 PTE들을 스왑 장치 번호와 슬롯 오프셋을 담은 <strong>스왑 엔트리</strong>로 바꿉니다. <code>PRESENT</code> 비트가 꺼진 PTE에서는 나머지 비트를 커널이 원하는 용도로 쓸 수 있는데, 스왑 엔트리가 그런 용도의 하나입니다. 내용을 스왑 장치에 다 쓰고 나면 폴리오를 해제합니다. 나중에 프로세스가 그 주소에 접근하면 <a href="ch17.html">17장</a>의 <code>do_swap_page()</code>가 스왑 엔트리를 보고 내용을 다시 읽어 옵니다.</p>
+<p>스왑 장치에 쓰는 중이거나 스왑 장치에서 읽은 직후에는 같은 내용이 메모리와 스왑 양쪽에 있습니다. 이 기간에 스왑 엔트리로 메모리의 폴리오를 찾게 해 주는 자료구조가 <strong>스왑 캐시</strong>입니다. 여러 프로세스가 공유하던 페이지가 스왑되었다면, 먼저 폴트를 낸 프로세스가 읽어 온 폴리오를 나머지 프로세스는 다시 읽지 않고 스왑 캐시에서 찾아 씁니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/swap_table.h#L26" rel="noopener" target="_blank">mm/swap_table.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/swap_table.h" data-line="26" id="cb13"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb13-1"> <span class="op">*</span> Swap table entry type and bits layouts<span class="op">:</span></span>
 <span id="cb13-2"> <span class="op">*</span></span>
 <span id="cb13-3"> <span class="op">*</span> NULL<span class="op">:</span>     <span class="op">|----------------</span> <span class="dv">0</span> <span class="op">---------------|</span> <span class="op">-</span> Free slot</span>
@@ -983,7 +983,7 @@ workingset_refault_anon 20417
 <span id="cb13-5"> <span class="op">*</span> PFN<span class="op">:</span>      <span class="op">|</span>SWAP_COUNT<span class="op">|</span>Z<span class="op">|------</span> PFN <span class="op">-------|</span><span class="dv">10</span><span class="op">|</span> <span class="op">-</span> Cached slot</span>
 <span id="cb13-6"> <span class="op">*</span> Pointer<span class="op">:</span>  <span class="op">|-----------</span> Pointer <span class="op">----------|</span><span class="dv">100</span><span class="op">|</span> <span class="op">-</span> <span class="op">(</span>Unused<span class="op">)</span></span>
 <span id="cb13-7"> <span class="op">*</span> Bad<span class="op">:</span>      <span class="op">|-------------</span> <span class="dv">1</span> <span class="op">-------------|</span><span class="dv">1000</span><span class="op">|</span> <span class="op">-</span> Bad slot</span></code></pre></div></div>
-<p>v7.3의 스왑 캐시는 <strong>스왑 테이블</strong>입니다. 스왑 장치는 <strong>클러스터</strong>(x86-64에서 보통 512슬롯)로 나뉘고, 클러스터마다 슬롯당 8바이트인 배열이 하나 있습니다. 배열 전체가 정확히 한 페이지입니다. 항목 하나가 슬롯의 상태를 전부 담습니다. 0이면 빈 슬롯, 맨 아래 비트가 <code>1</code>이면 스왑에만 있는 상태이고 나머지에 회수 때의 그림자 정보, <code>10</code>이면 메모리에도 폴리오가 있는 상태이고 나머지에 그 PFN이 들어 있습니다. 윗비트에는 이 슬롯을 가리키는 스왑 엔트리가 몇 개인지 세는 카운트가 함께 있습니다.</p>
+<p>v7.3은 스왑 캐시를 <strong>스왑 테이블</strong>로 구현합니다. 커널은 스왑 장치의 슬롯을 <strong>클러스터</strong> 단위로 관리하고, x86-64에서 클러스터 하나는 보통 슬롯 512개로 이루어집니다. 클러스터마다 배열이 하나 있고, 이 배열은 슬롯 하나에 8바이트짜리 항목 하나를 둡니다. 슬롯이 512개이면 배열 전체가 정확히 한 페이지입니다. 항목 하나에는 그 슬롯의 상태가 모두 들어 있습니다. 항목이 0이면 빈 슬롯입니다. 최하위 비트가 <code>1</code>이면 내용이 스왑에만 있고, 이때 나머지 비트는 회수할 때 남긴 그림자 정보를 담습니다. 최하위 비트가 0이고 그다음 비트가 1이면(이진수 <code>10</code>) 메모리에도 폴리오가 있으며, 커널은 나머지 비트에서 그 폴리오의 PFN을 읽습니다. 상위 비트의 카운트는 이 슬롯을 가리키는 스왑 엔트리의 개수를 셉니다.</p>
 <figure class="fig" id="fig-swap-table"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 318" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>스왑 테이블과 스왑 슬롯의 상태: 클러스터마다 항목 배열이 있고, 항목 하나가 빈 슬롯은 0, 메모리에도 있는 슬롯은 PFN, 스왑에만 있는 슬롯은 그림자 값으로 바뀐다</title>
 
@@ -1044,13 +1044,13 @@ workingset_refault_anon 20417
   <text class="t-xs end" x="740" y="298">아랫비트 · 1이면 그림자, 10이면 PFN</text>
 </svg></div><figcaption><b>그림 18-8</b>스왑 슬롯 하나가 거치는 상태. 스왑 테이블의 항목 하나가 상태에 따라 0, PFN, 그림자 값으로 바뀝니다.</figcaption></figure>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>예전 자료는 스왑 캐시를 <code>swapper_spaces</code>라는 <code>address_space</code> 배열로, 곧 페이지 캐시와 같은 xarray로 설명하고, 슬롯마다 참조 횟수를 세는 바이트 배열 <code>swap_map</code>을 따로 둡니다. xarray는 트리라서 조회마다 노드 몇 개를 거치고, 넓은 범위가 락 하나를 공유했습니다. 6.18에서 스왑 캐시가 클러스터별 배열로 바뀌었고, v7.3의 <code>struct swap_info_struct</code>에는 <code>swap_map</code> 필드도 없습니다. 조회는 배열 색인 한 번이고 락은 클러스터 단위입니다.</p>
+<p>예전 자료는 스왑 캐시를 <code>swapper_spaces</code>라는 <code>address_space</code> 배열로 설명합니다. 이 배열의 <code>address_space</code>들은 페이지 캐시처럼 xarray로 폴리오를 관리했고, 이와 별도로 슬롯마다 참조 횟수를 세는 바이트 배열 <code>swap_map</code>이 있었습니다. xarray는 트리이므로 조회할 때마다 노드를 여러 개 거쳐야 했고, 넓은 슬롯 범위가 락 하나를 함께 썼습니다. <a href="https://kernelnewbies.org/Linux_6.18#Better_swapping_performance" rel="noopener" target="_blank">6.18에서</a> 스왑 캐시가 클러스터별 배열로 바뀌었고, v7.3의 <code>struct swap_info_struct</code>에는 <code>swap_map</code> 필드도 없습니다. 이제 조회는 배열 인덱스로 한 번에 끝나고, 락은 클러스터마다 따로 잡습니다.</p>
 </div>
-<p>스왑 장치가 느린 디스크일 필요는 없습니다. <strong>zswap</strong>은 스왑으로 나가려는 페이지를 가로채 압축해서 메모리 안의 풀에 담아 두고, 풀이 차면 오래된 것부터 진짜 스왑 장치로 내보냅니다. <strong>zram</strong>은 압축한 메모리 자체를 블록 장치로 보이게 하는 드라이버여서, 그 위에 스왑을 올리면 디스크 없이 스왑을 씁니다.</p>
+<p>스왑 장치가 꼭 느린 디스크여야 하는 것은 아닙니다. <strong>zswap</strong>은 스왑 장치에 쓰일 페이지를 가로채 압축한 뒤 메모리 안의 풀에 보관하고, 풀이 가득 차면 오래된 것부터 실제 스왑 장치에 씁니다. <strong>zram</strong>은 압축한 메모리를 블록 장치처럼 보이게 하는 드라이버입니다. zram 장치를 스왑 장치로 쓰면 디스크 없이도 스왑을 쓸 수 있습니다.</p>
 </section>
 <section class="level2" id="oom">
 <h2><span class="sec-n">18.9</span>메모리가 정말 없을 때<a aria-label="이 절의 링크" class="anchor" href="#oom">#</a></h2>
-<p>회수와 컴팩션을 되풀이해도 페이지를 얻지 못하면 <code>__alloc_pages_may_oom()</code>이 <code>out_of_memory()</code>를 부릅니다. <strong>OOM 킬러</strong>는 프로세스 하나를 골라 죽여 그 메모리를 통째로 돌려받습니다. 고르는 기준은 짧습니다.</p>
+<p>회수와 컴팩션을 되풀이해도 페이지를 얻지 못하면 <code>__alloc_pages_may_oom()</code>이 <code>out_of_memory()</code>를 부릅니다. <strong>OOM 킬러</strong>는 프로세스 하나를 골라 강제로 종료하고, 그 프로세스가 쓰던 메모리를 한꺼번에 되찾습니다. 희생자를 고를 때 쓰는 점수는 <code>oom_badness()</code>가 계산하고, 그 계산은 몇 줄뿐입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/oom_kill.c#L199" rel="noopener" target="_blank">mm/oom_kill.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/oom_kill.c" data-line="199" id="cb14"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb14-1"><span class="dt">long</span> oom_badness<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">long</span> totalpages<span class="op">)</span></span>
 <span id="cb14-2"><span class="op">{</span></span>
 <span id="cb14-3">    <span class="co">/* ... */</span></span>
@@ -1076,45 +1076,45 @@ workingset_refault_anon 20417
 <span id="cb14-23"></span>
 <span id="cb14-24">    <span class="cf">return</span> points<span class="op">;</span></span>
 <span id="cb14-25"><span class="op">}</span></span></code></pre></div></div>
-<p>점수는 그 프로세스가 차지한 메모리의 페이지 수입니다. 물리 메모리(RSS), 스왑에 나가 있는 양, 페이지 테이블을 더합니다. 여기에 <code>/proc/PID/oom_score_adj</code>(−1000에서 1000)가 더해집니다. 1이 전체 메모리의 0.1%에 해당하고, −1000이면 후보에서 빠집니다. 점수가 가장 높은 프로세스가 <code>SIGKILL</code>을 받습니다.</p>
-<p>죽이는 것만으로는 메모리가 바로 돌아오지 않습니다. 희생자가 락을 기다리며 잠들어 있으면 종료 처리가 늦어집니다. 그래서 커널 스레드 <strong><code>oom_reaper</code></strong>가 희생자의 종료를 기다리지 않고 그 익명 메모리의 매핑을 먼저 걷어 냅니다.</p>
-<p>메모리 cgroup이 자기 한도에 걸렸을 때도 같은 코드가 돌되, 후보가 그 cgroup 안의 프로세스로 좁혀집니다(<a href="ch22.html">22장</a>).</p>
+<p>점수의 기본값은 그 프로세스가 쓰는 메모리의 페이지 수로, 물리 메모리에 있는 페이지(RSS), 스왑된 페이지, 페이지 테이블이 차지한 페이지를 더한 값입니다. 여기에 <a href="https://docs.kernel.org/filesystems/proc.html#proc-pid-oom-adj-proc-pid-oom-score-adj-adjust-the-oom-killer-score" rel="noopener" target="_blank"><code>/proc/PID/oom_score_adj</code></a>(−1000에서 1000) 값을 반영합니다. <code>oom_score_adj</code> 값 1당 전체 메모리의 0.1%에 해당하는 페이지 수가 점수에 더해집니다. <code>oom_score_adj</code>가 −1000인 프로세스는 후보에서 빠집니다. 점수가 가장 높은 프로세스가 <code>SIGKILL</code>을 받습니다.</p>
+<p>희생자에게 <code>SIGKILL</code>을 보낸다고 메모리가 바로 회수되지는 않습니다. 희생자가 락을 기다리며 잠들어 있으면 종료 처리가 늦어지고, 그동안 희생자의 메모리도 해제되지 않습니다. 커널 스레드 <strong><code>oom_reaper</code></strong>는 희생자가 종료하기를 기다리지 않고, 희생자의 익명 메모리 매핑을 먼저 해제해 그 페이지를 회수합니다.</p>
+<p>메모리 cgroup이 자기 메모리 한도에 도달했을 때도 같은 코드가 실행되지만, 후보는 그 cgroup에 속한 프로세스로 한정됩니다(<a href="ch22.html">22장</a>).</p>
 <div class="callout myth"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-cross"></use></svg>흔한 오해</div>
-<p>"OOM 킬러가 돌기 전까지는 시스템이 멀쩡하다." 아닙니다. OOM 킬러는 마지막 수단이고, 거기 이르기 전에 시스템은 이미 한참 동안 직접 회수와 재폴트로 거의 멈춰 있을 수 있습니다. 그래서 <strong>PSI</strong>(pressure stall information)가 "메모리를 기다리느라 태스크가 멈춰 있던 시간의 비율"을 <code>/proc/pressure/memory</code>로 내보내고, <code>systemd-oomd</code> 같은 유저 공간 데몬이 이 값을 보고 커널보다 먼저 프로세스를 정리합니다.</p>
+<p>"OOM 킬러가 실행되기 전까지는 시스템이 멀쩡하다." OOM 킬러는 마지막 수단이어서, 그 전에 이미 시스템이 직접 회수와 재폴트 때문에 오랫동안 거의 멈춰 있을 수 있습니다. 이런 상태를 알리려고 <strong>PSI</strong>(pressure stall information)는 메모리를 기다리느라 태스크가 멈춰 있던 시간의 비율을 <code>/proc/pressure/memory</code>로 보고합니다. <a href="https://www.freedesktop.org/software/systemd/man/latest/systemd-oomd.service.html" rel="noopener" target="_blank"><code>systemd-oomd</code></a> 같은 유저 공간 데몬은 이 값을 보고 커널의 OOM 킬러보다 먼저 프로세스를 정리합니다.</p>
 </div>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>OOM이 났다면 <code>dmesg</code>에 보고서가 남습니다. 읽을 줄은 셋입니다.</p>
+<p>OOM 킬러가 실행되면 커널 로그에 보고서가 남고, <code>dmesg</code>로 그 보고서를 볼 수 있습니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ sudo dmesg | grep -iE 'oom|killed process'
 stress invoked oom-killer: gfp_mask=0x140dca(...), order=0, oom_score_adj=0
 ...
 Out of memory: Killed process 4127 (stress) total-vm:8413004kB, anon-rss:7902216kB, ...</code></pre></div>
-<p>첫 줄은 <strong>누가 요청하다가</strong> OOM이 났는지와 그 요청의 GFP 플래그와 order입니다. 희생자와 다른 프로세스일 수 있습니다. 가운데에는 존별 빈 페이지와 워터마크, 프로세스별 메모리 표가 나옵니다. 마지막 줄이 고른 희생자입니다. 지금의 압력은 <code>cat /proc/pressure/memory</code>로 봅니다.</p>
+<p>첫 줄은 <strong>어느 프로세스의 할당 요청이</strong> OOM을 일으켰는지와 그 요청의 GFP 플래그, order를 보여 줍니다. 이 프로세스는 희생자와 다를 수 있습니다. 그 뒤로 존별 빈 페이지 수와 워터마크, 프로세스별 메모리 사용량 표가 이어집니다. 마지막의 <code>Killed process</code> 줄은 OOM 킬러가 고른 희생자의 PID와 이름, 메모리 사용량을 알려 줍니다. 메모리 압력은 OOM이 일어나기 전에도 <code>cat /proc/pressure/memory</code>로 읽을 수 있습니다.</p>
 </div>
 <div class="history"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-branch"></use></svg>변천사</div>
 <dl>
 <dt>5.16 · 2022</dt>
 <dd>
-폴리오. <code>struct folio</code>가 들어오고 페이지 캐시부터 옮겨 가기 시작합니다.
+<a href="https://kernelnewbies.org/Linux_5.16#Memory_folios_infrastructure_for_a_faster_memory_management" rel="noopener" target="_blank"><code>struct folio</code></a>가 도입되고, 페이지 캐시 코드부터 폴리오로 바뀌기 시작합니다.
 </dd>
 <dt>6.1 · 2022</dt>
 <dd>
-MGLRU.
+회수 알고리즘 <a href="https://kernelnewbies.org/Linux_6.1#Multi-generational_LRU_for_better_memory_management" rel="noopener" target="_blank">MGLRU</a>가 빌드할 때 고를 수 있는 기능으로 추가됩니다.
 </dd>
 <dt>6.4 · 2023</dt>
 <dd>
-SLOB 제거.
+<a href="https://github.com/torvalds/linux/commit/c9929f0e344a28b3a57b3b84fc237a7dd4134ef8" rel="noopener" target="_blank">SLOB이 삭제됩니다</a>.
 </dd>
 <dt>6.8 · 2024</dt>
 <dd>
-SLAB 제거로 SLUB만 남습니다. 익명 메모리의 mTHP.
+<a href="https://github.com/torvalds/linux/commit/16a1d968358aa9e897ce995fa45cb15d55a0e83d" rel="noopener" target="_blank">SLAB이 삭제되어</a> SLUB만 남습니다. 익명 메모리에 <a href="https://kernelnewbies.org/Linux_6.8#Multi-size_transparent_huge_pages_for_anonymous_memory" rel="noopener" target="_blank">mTHP</a>를 쓸 수 있게 됩니다.
 </dd>
 <dt>6.18 · 2025</dt>
 <dd>
-SLUB에 sheaves가 선택 사항으로 들어옵니다. 스왑 캐시가 스왑 테이블로 바뀝니다.
+SLUB에 <a href="https://github.com/torvalds/linux/commit/2d517aa09bbc4203f10cdee7e1d42f3bbdc1b1cd" rel="noopener" target="_blank">sheaves</a>가 캐시마다 선택하는 기능으로 추가되고, 스왑 캐시가 <a href="https://kernelnewbies.org/Linux_6.18#Better_swapping_performance" rel="noopener" target="_blank">스왑 테이블</a>로 바뀝니다.
 </dd>
 <dt>7.0 · 2026</dt>
 <dd>
-모든 슬랩 캐시가 sheaves를 쓰고, CPU별 슬랩이 지워집니다.
+부트스트랩용 캐시 둘을 뺀 <a href="https://github.com/torvalds/linux/commit/815c8e35511d0b9a214e9f644983fe477af9d5cb" rel="noopener" target="_blank">모든 슬랩 캐시가 sheaves를 쓰게 되고</a>, CPU별 슬랩이 삭제됩니다.
 </dd>
 </dl>
 </div>
@@ -1122,42 +1122,42 @@ SLUB에 sheaves가 선택 사항으로 들어옵니다. 스왑 캐시가 스왑 
 <section class="level2" id="summary">
 <h2>정리<a aria-label="이 절의 링크" class="anchor" href="#summary">#</a></h2>
 <ul>
-<li>프레임마다 <code>struct page</code>가 있고, 폴리오는 "tail이 아닌 페이지 묶음"이라는 불변식을 타입으로 만든 것입니다. 락, 참조 카운트, LRU는 폴리오 단위입니다.</li>
-<li>버디 할당자는 order별 빈 목록을 두고, 큰 블록을 반씩 쪼개 내주고 버디가 비면 합칩니다. 버디의 위치는 PFN의 비트 하나를 뒤집어 구합니다.</li>
-<li>할당은 빠른 경로에서 실패하면 kswapd 깨우기, 직접 회수, 컴팩션, OOM으로 내려갑니다. GFP 플래그가 어디까지 내려갈 수 있는지를 정합니다.</li>
-<li>v7.3의 슬랩 할당자는 SLUB 하나이고, 빠른 경로는 CPU별 sheaf 배열에서 포인터를 넣고 빼는 것입니다.</li>
-<li>회수는 rmap으로 PTE를 찾아 떼어 냅니다. 무엇을 먼저 버릴지는 고전 LRU나 MGLRU가 정하고, 그림자 항목으로 재폴트를 감지해 판단을 고칩니다.</li>
-<li>스왑 캐시는 클러스터별 배열인 스왑 테이블입니다. 항목 하나가 슬롯의 상태와 참조 횟수를 함께 담습니다.</li>
+<li>페이지 프레임마다 <code>struct page</code>가 하나씩 있습니다. 폴리오 타입은 포인터가 언제나 페이지 묶음의 첫 페이지를 가리킨다는 불변식을 표현합니다. 커널은 락, 참조 카운트, LRU 리스트를 폴리오 단위로 다룹니다.</li>
+<li>버디 할당자는 order별로 빈 블록 목록을 두고, 큰 블록을 반씩 쪼개 할당하며, 해제된 블록의 버디가 비어 있으면 둘을 합칩니다. 버디의 시작 PFN은 PFN의 비트 하나를 뒤집어 구합니다.</li>
+<li>페이지 할당이 빠른 경로에서 실패하면 kswapd 깨우기, 직접 회수, 컴팩션, OOM 킬러 순서로 더 비싼 수단을 씁니다. GFP 플래그는 이 가운데 쓸 수 있는 수단을 제한합니다. 예를 들어 <code>GFP_ATOMIC</code> 요청이 쓸 수 있는 수단은 kswapd 깨우기뿐입니다.</li>
+<li>v7.3에는 슬랩 할당자로 SLUB 하나만 있고, SLUB의 빠른 경로는 CPU별 sheaf 배열에 포인터를 넣거나 빼는 일만 합니다.</li>
+<li>회수 코드는 rmap으로 PTE를 찾아 매핑을 해제합니다. 먼저 버릴 페이지는 고전 LRU나 MGLRU가 고르고, 커널은 그림자 항목으로 재폴트를 감지해 이 선택을 보정합니다.</li>
+<li>v7.3의 스왑 캐시는 클러스터마다 배열 하나로 된 스왑 테이블입니다. 8바이트 항목 하나가 슬롯의 상태와 참조 횟수를 함께 담습니다.</li>
 <li>OOM 킬러는 RSS, 스왑, 페이지 테이블을 더한 값에 <code>oom_score_adj</code>를 반영해 희생자를 고릅니다.</li>
 </ul>
 </section>
 <section class="level2" id="quiz">
 <h2>확인 문제<a aria-label="이 절의 링크" class="anchor" href="#quiz">#</a></h2>
 <div class="quiz"><div class="q"><div class="q-body">
-<p>PFN 12에서 시작하는 order 2 블록이 해제되었습니다. 버디는 어느 PFN에서 시작합니까? 버디도 비어 있어 합쳐진 order 3 블록의 시작 PFN과, 그 블록의 버디는 각각 무엇입니까?</p>
+<p>PFN 12에서 시작하는 order 2 블록이 해제되었습니다. 버디는 어느 PFN에서 시작합니까? 버디도 비어 있어서 두 블록을 합쳤습니다. 합쳐진 order 3 블록과 그 블록의 버디는 각각 어느 PFN에서 시작합니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>order 2의 버디는 <code>12 ^ (1 &lt;&lt; 2) = 12 ^ 4 = 8</code>입니다. 합치면 둘 가운데 작은 쪽인 PFN 8에서 시작하는 order 3 블록이 됩니다. <code>__free_one_page()</code>는 이것을 <code>combined_pfn = buddy_pfn &amp; pfn</code>으로 구합니다. 그 블록의 버디는 <code>8 ^ (1 &lt;&lt; 3) = 0</code>입니다. PFN 0–7이 비어 있으면 다시 합쳐 order 4가 됩니다.</p>
+<p>order 2의 버디는 <code>12 ^ (1 &lt;&lt; 2) = 12 ^ 4 = 8</code>입니다. 두 블록을 합치면 둘 가운데 시작 PFN이 작은 쪽인 PFN 8에서 시작하는 order 3 블록이 됩니다. <code>__free_one_page()</code>는 합친 블록의 시작 PFN을 <code>combined_pfn = buddy_pfn &amp; pfn</code>으로 구합니다. 이 order 3 블록의 버디는 <code>8 ^ (1 &lt;&lt; 3) = 0</code>입니다. PFN 0~7이 비어 있으면 다시 합쳐 order 4 블록이 됩니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>네트워크 드라이버의 인터럽트 핸들러가 <code>kmalloc(size, GFP_ATOMIC)</code>을 부릅니다. 빈 페이지가 <code>low</code>와 <code>min</code> 사이에 있을 때와 <code>min</code> 바로 아래에 있을 때, 이 요청은 각각 어떻게 됩니까? 같은 상황에서 <code>GFP_NOWAIT</code>은 어떻게 다릅니까?</p>
+<p>네트워크 드라이버의 인터럽트 핸들러가 <code>kmalloc(size, GFP_ATOMIC)</code>을 부릅니다. 빈 페이지 수가 <code>low</code>와 <code>min</code> 사이일 때와 <code>min</code>보다 조금 적을 때, 이 요청은 각각 어떻게 됩니까? 같은 상황에서 <code>GFP_NOWAIT</code>은 어떻게 다릅니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>대부분은 CPU별 sheaf에서 끝나 페이지 할당자까지 가지 않습니다. 슬랩이 새 페이지를 필요로 할 때가 문제입니다. <code>low</code>와 <code>min</code> 사이라면 빠른 경로는 <code>low</code>를 기준으로 하므로 실패하고, 느린 경로가 kswapd를 깨운 뒤 <code>min</code> 기준으로 다시 시도해 성공합니다. <code>min</code> 아래라면 <code>GFP_ATOMIC</code>의 <code>__GFP_HIGH</code>가 예비분 일부를 쓰게 해 주므로 여전히 성공할 수 있습니다. 그마저 없으면 <code>can_direct_reclaim</code>이 거짓이라 <code>NULL</code>을 돌려받습니다. <code>GFP_NOWAIT</code>은 <code>__GFP_HIGH</code>가 없어서 <code>min</code> 아래로는 내려가지 못하고 더 일찍 실패합니다.</p>
+<p>대부분의 <code>kmalloc()</code>은 CPU별 sheaf에서 끝나 페이지 할당자를 부르지 않습니다. 워터마크가 문제가 되는 것은 슬랩에 새 페이지가 필요할 때입니다. 빈 페이지 수가 <code>low</code>와 <code>min</code> 사이라면, <code>low</code>를 기준으로 하는 빠른 경로는 실패하고, 느린 경로가 kswapd를 깨운 뒤 <code>min</code> 기준으로 다시 시도해 성공합니다. <code>min</code>보다 적다면 <code>GFP_ATOMIC</code>에 든 <code>__GFP_HIGH</code>가 <code>min</code> 예비분의 일부를 쓰게 해 주므로 여전히 성공할 수 있습니다. 그 예비분마저 다 쓰고 나면 <code>can_direct_reclaim</code>이 거짓이므로 <code>NULL</code>을 돌려받습니다. <code>GFP_NOWAIT</code>에는 <code>__GFP_HIGH</code>가 없어서 <code>min</code> 예비분을 쓰지 못하므로, 빈 페이지 수가 <code>min</code>보다 적어지면 바로 실패합니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>v7.3에서 한 CPU가 같은 캐시의 객체를 <code>kfree()</code>만 계속하면, 객체는 어떤 순서로 어느 층까지 내려갑니까?</p>
+<p>v7.3에서 한 CPU가 같은 캐시의 객체를 계속 <code>kfree()</code>하기만 하면, 해제된 객체는 SLUB의 네 단계를 어떤 순서로 거쳐 어디까지 돌아갑니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>처음에는 <code>free_to_pcs()</code>가 <code>main</code> sheaf에 포인터를 넣습니다. <code>main</code>이 가득 차면 <code>spare</code>와 바꾸고, 둘 다 차면 가득 찬 sheaf를 barn의 <code>sheaves_full</code>에 넘기고 빈 sheaf를 받아 옵니다. barn에는 가득 찬 sheaf를 쌓아 둘 수 있는 한도가 있습니다. 그 한도에 닿으면 sheaf의 객체를 원래의 슬랩으로 돌려보냅니다. 슬랩의 객체가 전부 돌아와 빈 슬랩이 되면 페이지가 버디 할당자로 돌아갑니다.</p>
+<p>처음에는 <code>free_to_pcs()</code>가 <code>main</code> sheaf에 포인터를 넣습니다. <code>main</code>이 가득 차면 <code>spare</code>와 맞바꾸고, 둘 다 가득 차면 가득 찬 sheaf를 barn의 <code>sheaves_full</code>에 넘기고 빈 sheaf를 받아 옵니다. barn이 보관할 수 있는 가득 찬 sheaf의 수에는 한도(<code>MAX_FULL_SHEAVES</code>, 10개)가 있습니다. 한도에 이르면 sheaf에 든 객체를 각자 속한 슬랩으로 돌려보냅니다. 한 슬랩의 객체가 모두 돌아와 그 슬랩이 비었을 때 노드의 partial 목록에 슬랩이 이미 <code>min_partial</code>개 이상 있으면, 방금 비게 된 슬랩의 페이지는 버디 할당자에 반환됩니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p>고전 LRU와 MGLRU는 "이 페이지가 최근에 접근되었는가"를 각각 어떻게 알아냅니까? 메모리가 큰 시스템에서 이 차이가 왜 중요합니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>고전 LRU는 살펴볼 페이지마다 rmap을 걸어 그 페이지를 매핑한 PTE들의 <code>ACCESSED</code> 비트를 읽습니다. 페이지 하나에 rmap 한 번이고, 서로 관계없는 페이지 테이블을 건너다니므로 캐시 적중이 나쁩니다. MGLRU의 에이징은 프로세스의 페이지 테이블을 순서대로 훑어 <code>ACCESSED</code>가 선 PTE를 한꺼번에 모으고, 그 페이지들의 세대 번호를 올립니다. 페이지 수가 수억 개에 이르면 판정에 드는 CPU 시간 자체가 kswapd의 병목이 되므로, 접근 정보를 모으는 비용의 차이가 회수 속도의 차이가 됩니다.</p>
+<p>고전 LRU는 살펴볼 페이지마다 rmap을 따로 순회해 그 페이지를 매핑한 PTE들의 <code>ACCESSED</code> 비트를 읽습니다. 순회할 때마다 서로 관계없는 페이지 테이블을 읽게 되어 CPU 캐시 적중률이 낮습니다. MGLRU는 에이징 때 프로세스의 페이지 테이블을 순서대로 훑어 <code>ACCESSED</code> 비트가 1인 PTE를 한꺼번에 찾고, 그 PTE가 가리키는 페이지를 가장 젊은 세대로 옮깁니다. 페이지 수가 수억 개에 이르면 접근 여부를 판정하는 데 드는 CPU 시간이 kswapd의 병목이 되므로, 접근 정보를 모으는 비용의 차이가 곧 회수 속도의 차이가 됩니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p>스왑 테이블의 항목이 <code>PFN</code> 형태에서 <code>Shadow</code> 형태로 바뀌는 때와, 그 반대로 바뀌는 때는 각각 언제입니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>PFN</code>에서 <code>Shadow</code>로: 스왑 아웃이 끝났을 때입니다. 폴리오의 내용이 스왑 장치에 다 쓰이고 폴리오가 스왑 캐시에서 빠지면, 그 자리에 회수 시점의 정보를 담은 그림자 값이 남습니다. <code>Shadow</code>에서 <code>PFN</code>으로: 스왑 인이 시작될 때입니다. <code>do_swap_page()</code>가 새 폴리오를 할당해 스왑 캐시에 넣으면 항목이 그 폴리오의 PFN으로 바뀌고, 이때 꺼낸 그림자 값은 재폴트 판정에 쓰입니다.</p>
+<p><code>PFN</code>에서 <code>Shadow</code>로: 스왑 아웃이 끝났을 때입니다. 폴리오의 내용이 스왑 장치에 다 쓰이고 폴리오가 스왑 캐시에서 제거되면, 그 슬롯의 항목에 회수 시점의 정보를 담은 그림자 값이 기록됩니다. <code>Shadow</code>에서 <code>PFN</code>으로: 스왑 인이 시작될 때입니다. <code>do_swap_page()</code>가 새 폴리오를 할당해 스왑 캐시에 넣으면 항목이 그 폴리오의 PFN으로 바뀌고, 이때 항목에서 읽어 낸 그림자 값은 재폴트 판정에 쓰입니다.</p>
 </div></details></div></div>
 
 
@@ -1169,11 +1169,11 @@ SLUB에 sheaves가 선택 사항으로 들어옵니다. 스왑 캐시가 스왑 
 <dl class="terms">
 <dt>폴리오<small>folio</small></dt>
 <dd>
-tail이 아닌 페이지에서 시작하는, 2의 거듭제곱 개의 연속한 페이지 묶음. 홑 페이지도 폴리오다.
+페이지 수가 2의 거듭제곱인 연속한 페이지 묶음. 첫 페이지는 tail이 아니며, 홑 페이지도 폴리오다.
 </dd>
 <dt>존<small>zone</small></dt>
 <dd>
-노드 안에서 주소 범위와 용도에 따라 나눈 물리 메모리 구역.
+노드의 물리 메모리를 주소 범위와 용도에 따라 구분한 구역.
 </dd>
 <dt>워터마크<small>watermark</small></dt>
 <dd>
@@ -1197,7 +1197,7 @@ SLUB이 CPU마다 두는 객체 포인터 배열. 가득 찬 것과 빈 것을 �
 </dd>
 <dt>역매핑<small>reverse mapping</small></dt>
 <dd>
-물리 페이지에서 그것을 매핑한 모든 PTE를 찾아가는 길.
+물리 페이지에서 그 페이지를 매핑한 모든 PTE를 찾는 방법.
 </dd>
 <dt>회수<small>reclaim</small></dt>
 <dd>
@@ -1205,11 +1205,11 @@ SLUB이 CPU마다 두는 객체 포인터 배열. 가득 찬 것과 빈 것을 �
 </dd>
 <dt>MGLRU</dt>
 <dd>
-페이지를 여러 세대로 나누고 페이지 테이블 훑기로 접근 정보를 모으는 회수 알고리즘.
+페이지를 여러 세대로 구분하고, 페이지 테이블을 훑어 접근 정보를 모으는 회수 알고리즘.
 </dd>
 <dt>그림자 항목<small>shadow entry</small></dt>
 <dd>
-회수된 폴리오의 자리에 남겨 두는 값. 재폴트가 났을 때 얼마 만에 돌아왔는지 계산하는 데 쓴다.
+회수된 폴리오 대신 그 항목에 남겨 두는 값. 재폴트가 났을 때 회수한 지 얼마 만에 다시 필요해졌는지 계산하는 데 쓴다.
 </dd>
 <dt>스왑 테이블<small>swap table</small></dt>
 <dd>

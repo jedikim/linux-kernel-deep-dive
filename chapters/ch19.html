@@ -122,25 +122,25 @@
 <div class="ch-kicker"><span class="ch-no">19</span><span class="part">6부 · 시스템 콜과 I/O</span></div>
 <h1>시스템 콜</h1>
 <p class="ch-sub">유저에서 커널로 들어오는 정문</p>
-<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 55분</span></div>
+<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 65분</span></div>
 <div class="ch-files"><span class="chip-label">읽는 소스</span><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/entry/entry_64.S" target="_blank" rel="noopener">arch/x86/entry/entry_64.S</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/entry/syscall_64.c" target="_blank" rel="noopener">arch/x86/entry/syscall_64.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/entry-common.h" target="_blank" rel="noopener">include/linux/entry-common.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/entry/syscalls/syscall_64.tbl" target="_blank" rel="noopener">arch/x86/entry/syscalls/syscall_64.tbl</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/fs/read_write.c" target="_blank" rel="noopener">fs/read_write.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/include/asm/syscall_wrapper.h" target="_blank" rel="noopener">arch/x86/include/asm/syscall_wrapper.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/uaccess.h" target="_blank" rel="noopener">include/linux/uaccess.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/include/asm/uaccess_64.h" target="_blank" rel="noopener">arch/x86/include/asm/uaccess_64.h</a></div>
 </header><div class="lead">
-<p>유저 프로그램은 혼자서는 파일 하나 열지 못합니다. 디스크도, 네트워크도, 다른 프로세스도 CPU가 유저 모드에서는 건드리지 못하게 막아 두었기 때문입니다. 무엇이든 하려면 커널에 부탁해야 하고, 그 부탁이 드나드는 문이 시스템 콜입니다. 이 문은 쉴 새 없이 열리므로 빨라야 하고, 문밖에서 오는 값은 하나도 믿을 수 없으므로 꼼꼼해야 하며, 한 번 내준 번호와 인자는 수십 년 뒤의 프로그램도 그대로 쓰므로 바꿀 수 없습니다. 세 요구가 진입 코드, 유저 메모리 접근 함수, 인터페이스 설계 규칙에 각각 어떻게 새겨져 있는지 봅니다.</p>
+<p>유저 프로그램은 혼자서는 파일 하나 열지 못합니다. 유저 모드에서 실행 중인 코드가 디스크, 네트워크, 다른 프로세스에 직접 접근하려 하면 CPU가 막습니다. 유저 프로그램이 이런 일을 하려면 커널에 요청해야 하고, 그 요청을 커널에 전달하는 수단이 시스템 콜입니다. 시스템 콜에는 세 가지 요구가 따릅니다. 프로그램이 쉴 새 없이 부르므로 빨라야 하고, 유저가 넘긴 값은 하나도 믿을 수 없으므로 꼼꼼히 검사해야 합니다. 그리고 한 번 공개한 번호와 인자는 수십 년 뒤의 프로그램도 그대로 쓰므로 바꿀 수 없습니다. 이 장은 세 요구가 진입 코드, 유저 메모리 접근 함수, 인터페이스 설계 규칙에 각각 어떻게 반영되어 있는지 살펴봅니다.</p>
 </div>
 <div class="goals"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-search"></use></svg>이 장에서 답하는 질문</div>
 <ul>
-<li><code>syscall</code> 명령어 한 번에 CPU가 하는 일과 커널이 하는 일은 어디서 나뉘는가?</li>
+<li><code>syscall</code> 명령어 한 번에 CPU가 직접 하는 일은 무엇이고, 커널 코드가 맡는 일은 무엇인가?</li>
 <li>시스템 콜 번호는 어디에 적혀 있고, v7.3에서는 어떻게 함수 호출로 바뀌는가?</li>
-<li><code>SYSCALL_DEFINE3(read, ...)</code> 한 줄은 어떤 함수들로 펼쳐지는가?</li>
-<li>커널은 유저가 준 포인터를 어떻게 읽고, 그 포인터가 엉터리면 어떻게 되는가?</li>
-<li><code>clock_gettime()</code>은 왜 커널에 들어오지 않고도 답을 얻는가?</li>
-<li>새 시스템 콜에 <code>flags</code> 인자와 구조체 크기를 넣으라고 하는 까닭은 무엇인가?</li>
+<li><code>SYSCALL_DEFINE3(read, ...)</code> 한 줄에서 매크로는 어떤 함수들을 만들어 내는가?</li>
+<li>커널은 유저가 넘긴 포인터를 어떻게 읽고, 그 포인터가 잘못된 주소면 어떻게 되는가?</li>
+<li><code>clock_gettime()</code>은 어떻게 커널에 진입하지 않고도 현재 시각을 얻는가?</li>
+<li>새 시스템 콜에는 왜 <code>flags</code> 인자와 구조체 크기를 넣으라고 하는가?</li>
 </ul>
 </div>
 <section class="level2" id="boundary">
 <h2><span class="sec-n">19.1</span>경계를 넘는 방법<a aria-label="이 절의 링크" class="anchor" href="#boundary">#</a></h2>
-<p>x86 CPU에는 권한 수준이 있습니다. 유저 프로그램은 링 3에서, 커널은 링 0에서 돕니다. 링 3에서는 I/O 포트, 제어 레지스터, 인터럽트 설정을 건드리는 명령어가 예외를 일으키고, 페이지 테이블의 <code>USER</code> 비트가 꺼진 메모리에는 접근하지 못합니다(<a href="ch17.html">17장</a>). 링 3의 코드가 링 0으로 넘어가는 길은 CPU가 정해 둔 몇 가지뿐이고, 어느 길이든 도착 지점은 커널이 미리 등록해 둔 주소입니다. 유저가 커널의 아무 주소로나 뛰어들 수는 없습니다.</p>
-<p><strong>시스템 콜</strong>(system call)은 그 길 가운데 프로그램이 스스로 부르는 것입니다. x86에는 역사적으로 세 가지 명령어가 있었습니다.</p>
+<p>x86 CPU에는 권한 수준(링)이 있고, 커널은 가장 높은 권한인 링 0에서 실행됩니다. 유저 프로그램이 실행되는 링 3에서 I/O 포트, 제어 레지스터, 인터럽트 설정을 다루는 명령어를 실행하면 예외가 일어나고, 페이지 테이블의 <code>USER</code> 비트가 꺼진 메모리에는 접근할 수 없습니다(<a href="ch17.html">17장</a>). 링 3의 코드가 링 0으로 전환하는 방법은 CPU가 정해 둔 몇 가지뿐이고, 어느 방법을 쓰든 커널 코드는 커널이 미리 등록해 둔 주소에서 실행을 시작합니다. 따라서 유저 코드가 커널의 임의의 주소로 점프할 수는 없습니다.</p>
+<p><strong>시스템 콜</strong>(system call)은 이 방법들 가운데 프로그램이 스스로 요청해서 일으키는 전환입니다. x86은 시스템 콜에 쓰는 명령어를 시대에 따라 세 가지 마련했습니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 33%"/>
@@ -172,9 +172,9 @@
 </tr>
 </tbody>
 </table></div>
-<p>64비트 프로그램이 쓰는 것은 <code>syscall</code> 하나입니다. 커널은 부팅할 때 <code>wrmsrq(MSR_LSTAR, entry_SYSCALL_64)</code>로 도착 주소를 CPU에 알려 둡니다. 호출 규약도 정해져 있습니다. 번호는 <code>rax</code>에, 인자는 순서대로 <code>rdi</code>, <code>rsi</code>, <code>rdx</code>, <code>r10</code>, <code>r8</code>, <code>r9</code>에 넣고, 결과는 <code>rax</code>로 받습니다. 인자는 최대 여섯 개입니다.</p>
+<p>64비트 프로그램은 <code>syscall</code>만 씁니다. 커널은 부팅할 때 <code>wrmsrq(MSR_LSTAR, entry_SYSCALL_64)</code>로 진입점 주소를 CPU에 등록해 둡니다. 호출 규약에 따라 프로그램은 시스템 콜 번호를 <code>rax</code>에, 인자를 순서대로 <code>rdi</code>, <code>rsi</code>, <code>rdx</code>, <code>r10</code>, <code>r8</code>, <code>r9</code>에 넣고, 결과를 <code>rax</code>로 받습니다. 인자는 최대 여섯 개입니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>C 라이브러리의 래퍼를 거치지 않고 번호로 직접 부를 수 있습니다.</p>
+<p>C 라이브러리의 래퍼를 거치지 않고 시스템 콜을 번호로 직접 부를 수도 있습니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-file">rawcall.c</span><span class="code-ver">C</span></div><div class="sourceCode" id="cb1" name="rawcall.c"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><span class="pp">#define </span><span class="ot">_GNU_SOURCE</span></span>
 <span id="cb1-2"><span class="pp">#include </span><span class="im">&lt;stdio.h&gt;</span></span>
 <span id="cb1-3"><span class="pp">#include </span><span class="im">&lt;unistd.h&gt;</span></span>
@@ -187,13 +187,13 @@
 <span id="cb1-10">    printf<span class="op">(</span><span class="st">"</span><span class="sc">%ld</span><span class="st"> </span><span class="sc">%d\n</span><span class="st">"</span><span class="op">,</span> pid<span class="op">,</span> getpid<span class="op">());</span></span>
 <span id="cb1-11">    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb1-12"><span class="op">}</span></span></code></pre></div></div>
-<p><code>SYS_getpid</code>는 x86-64에서 39입니다. <code>strace ./rawcall</code>로 보면 <code>getpid()</code>가 두 번 찍힙니다. <code>getpid()</code>라는 C 함수는 이 번호를 <code>rax</code>에 넣고 <code>syscall</code> 명령어를 실행하는 몇 줄짜리 래퍼입니다.</p>
+<p><code>SYS_getpid</code>는 x86-64에서 39입니다. <code>strace ./rawcall</code>로 실행하면 출력에 <code>getpid</code> 줄이 두 번 나옵니다. C 라이브러리의 <code>getpid()</code> 함수도 이 번호를 <code>rax</code>에 넣고 <code>syscall</code> 명령어를 실행하는 몇 줄짜리 래퍼여서, <code>syscall(SYS_getpid)</code>와 똑같이 커널에 진입합니다.</p>
 </div>
-<p>다른 아키텍처도 모양은 같습니다. arm64는 <code>svc</code> 명령어를 쓰고 번호를 <code>x8</code>에, 인자를 <code>x0</code>–<code>x5</code>에 넣습니다. 새 x86 CPU의 FRED는 <code>syscall</code>을 포함해 유저 모드에서 오는 모든 진입을 진입점 하나와 스택 프레임 형식 하나로 통일합니다(<a href="ch09.html">9장</a>). FRED에서도 C 코드에 들어오면 아래에서 볼 <code>do_syscall_64()</code>로 합류합니다.</p>
+<p>다른 아키텍처도 방식은 같습니다. arm64는 <code>svc</code> 명령어를 쓰고, 번호를 <code>x8</code>에, 인자를 <code>x0</code>~<code>x5</code>에 넣습니다. 최신 x86 CPU가 지원하는 FRED는 <code>syscall</code>을 포함해 유저 모드에서 커널로 들어오는 모든 진입을 진입점 하나와 스택 프레임 형식 하나로 통일합니다(<a href="ch09.html">9장</a>). FRED로 진입한 시스템 콜도 C 코드에서는 아래에서 볼 <code>do_syscall_64()</code>가 처리합니다.</p>
 </section>
 <section class="level2" id="entry">
 <h2><span class="sec-n">19.2</span>entry_SYSCALL_64: 처음 서른 줄<a aria-label="이 절의 링크" class="anchor" href="#entry">#</a></h2>
-<p><code>syscall</code> 명령어가 하는 일은 놀랄 만큼 적습니다. 돌아갈 주소(<code>rip</code>)를 <code>rcx</code>에, 플래그를 <code>r11</code>에 복사하고, 권한을 링 0으로 올리고, <code>LSTAR</code>의 주소로 뜁니다. 스택은 바꾸지 않습니다. 메모리에 아무것도 저장하지 않습니다. 그래서 커널 코드의 첫 명령어는 유저의 스택 포인터를 쥔 채, 쓸 수 있는 레지스터가 하나도 없는 상태에서 시작합니다.</p>
+<p><code>syscall</code> 명령어가 하는 일은 많지 않습니다. 복귀할 주소(<code>rip</code>)를 <code>rcx</code>에, 플래그를 <code>r11</code>에 복사하고, 권한을 링 0으로 올린 뒤 <code>LSTAR</code>에 등록된 주소로 점프합니다. 스택 포인터는 바꾸지 않고, 메모리에도 아무것도 저장하지 않습니다. 커널의 첫 명령어가 실행되는 시점에도 <code>rsp</code>는 여전히 유저 스택을 가리킵니다. 나머지 레지스터에도 유저 프로그램의 값이나 <code>syscall</code>이 복사해 둔 복귀 주소와 플래그가 들어 있어서, 커널은 어느 레지스터든 먼저 저장해 두지 않고서는 덮어쓸 수 없습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/entry/entry_64.S#L87" rel="noopener" target="_blank">arch/x86/entry/entry_64.S</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/entry/entry_64.S" data-line="87" id="cb2"><pre class="sourceCode asm"><code class="sourceCode fasm"><span id="cb2-1">SYM_CODE_START<span class="op">(</span>entry_SYSCALL_64<span class="op">)</span></span>
 <span id="cb2-2">    UNWIND_HINT_ENTRY</span>
 <span id="cb2-3">    ENDBR</span>
@@ -229,12 +229,11 @@
 <span id="cb2-33">    CLEAR_BRANCH_HISTORY</span>
 <span id="cb2-34"></span>
 <span id="cb2-35">    <span class="cf">call</span>    do_syscall_64       <span class="op">/*</span> returns with IRQs disabled <span class="op">*/</span></span></code></pre></div></div>
-<p>순서대로 읽습니다.</p>
 <ul>
-<li><strong><code>swapgs</code></strong>. <code>gs</code> 세그먼트의 베이스를 유저 값에서 커널 값으로 바꿉니다. 커널의 <code>gs</code>는 이 CPU의 CPU별 데이터 영역을 가리킵니다. 이 한 줄이 있어야 다음 줄의 <code>PER_CPU_VAR()</code>가 동작합니다.</li>
-<li><strong>스택 바꾸기</strong>. 유저의 <code>rsp</code>를 CPU별 임시 칸에 치워 두고, 현재 태스크의 커널 스택 꼭대기를 <code>rsp</code>에 넣습니다. 그 사이의 <code>SWITCH_TO_KERNEL_CR3</code>는 KPTI가 켜진 시스템에서 페이지 테이블을 커널용으로 바꿉니다.</li>
-<li><strong><code>pt_regs</code> 쌓기</strong>. 유저의 레지스터를 전부 커널 스택에 밀어 넣습니다. 쌓인 모양이 <code>struct pt_regs</code>와 일치합니다. <code>PUSH_AND_CLEAR_REGS</code>는 저장한 뒤 레지스터를 0으로 지웁니다. 유저가 넣어 둔 값이 커널 코드의 추측 실행에 쓰이지 않게 하려는 것입니다.</li>
-<li><strong>완화책</strong>. <code>IBRS_ENTER</code>, <code>UNTRAIN_RET</code>, <code>CLEAR_BRANCH_HISTORY</code>는 Spectre 계열 공격의 대응입니다. 유저 모드에서 학습시킨 분기 예측기 상태가 커널 안의 분기에 영향을 주지 못하게 합니다. CPU에 따라 아무 명령어도 아닌 것으로 바뀝니다.</li>
+<li><strong><code>swapgs</code></strong>. <code>gs</code> 세그먼트의 베이스를 유저 값에서 커널 값으로 바꿉니다. 커널의 <code>gs</code> 베이스는 CPU별 데이터 영역 가운데 지금 실행 중인 CPU의 영역을 가리킵니다. <code>swapgs</code>를 먼저 실행해야 다음 줄의 <code>PER_CPU_VAR()</code>가 이 CPU의 데이터에 접근할 수 있습니다.</li>
+<li><strong>스택 전환</strong>. 먼저 유저의 <code>rsp</code> 값을 CPU별 임시 저장 공간(<code>tss.sp2</code>)에 보관합니다. 이어지는 <code>SWITCH_TO_KERNEL_CR3</code>는 KPTI가 켜진 시스템에서 페이지 테이블을 커널용으로 바꾸고, 그동안 <code>rsp</code>를 임시 레지스터로 씁니다(<code>scratch_reg=%rsp</code>). 페이지 테이블이 바뀌고 나면 현재 태스크의 커널 스택 꼭대기 주소를 <code>rsp</code>에 넣습니다.</li>
+<li><strong><code>pt_regs</code> 구성</strong>. 유저의 레지스터 값을 전부 커널 스택에 차례로 넣습니다. 넣는 순서가 <code>struct pt_regs</code>의 필드 배치와 같아서, 스택에 저장된 값들이 그대로 <code>struct pt_regs</code> 하나가 됩니다. <code>PUSH_AND_CLEAR_REGS</code>는 레지스터를 저장한 뒤 0으로 지웁니다. 이렇게 지워 두면 유저가 넣어 둔 값이 커널 코드의 추측 실행에 쓰이지 않습니다.</li>
+<li><strong>완화책</strong>. <code>IBRS_ENTER</code>, <code>UNTRAIN_RET</code>, <code>CLEAR_BRANCH_HISTORY</code>는 Spectre 계열 공격에 대응하는 매크로입니다. 유저 모드에서 학습시킨 분기 예측기 상태가 커널 안의 분기에 영향을 주지 못하게 합니다. 커널은 부팅할 때 CPU가 이 공격들의 영향을 받는지 확인하고, 영향을 받지 않으면 매크로의 코드를 NOP(아무 일도 하지 않는 명령어)으로 바꾸거나 건너뛰게 고쳐 둡니다.</li>
 </ul>
 <figure class="fig" id="fig-pt-regs-stack"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 404" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>syscall 진입 직후의 커널 스택: CPU는 rip와 rflags를 rcx와 r11에 옮기고 뛸 뿐이고, entry_SYSCALL_64가 커널 스택으로 바꾼 뒤 유저 레지스터를 struct pt_regs 배치대로 쌓는다</title>
@@ -311,12 +310,12 @@
   <text class="t-xs" x="648" y="230">인자 1–3</text>
   <text class="t-xs" x="648" y="282">반환값 자리</text>
   <text class="t-xs" x="648" y="308">인자 5·6·4</text>
-</svg></div><figcaption><b>그림 19-1</b><code>do_syscall_64()</code>가 불리는 순간의 커널 스택. 유저의 레지스터 전부가 <code>struct pt_regs</code>의 배치대로 쌓여 있고, 이후의 C 코드는 이 구조체로 인자를 읽고 반환값을 씁니다.</figcaption></figure>
-<p><code>pt_regs</code>가 이 장의 중심에 있는 자료구조입니다. 시스템 콜의 인자는 <code>regs-&gt;di</code>, <code>regs-&gt;si</code>에 있고, 번호는 <code>regs-&gt;orig_ax</code>에 있으며, 반환값은 <code>regs-&gt;ax</code>에 써 두면 복귀할 때 <code>rax</code>로 되돌아갑니다. ptrace가 다른 프로세스의 레지스터를 읽고 고치는 것도, 시그널 핸들러에서 돌아온 뒤 원래 하던 일을 잇는 것도 모두 이 구조체를 통해서입니다.</p>
+</svg></div><figcaption><b>그림 19-1</b><code>do_syscall_64()</code>가 호출되는 순간의 커널 스택입니다. 유저의 레지스터 값이 모두 <code>struct pt_regs</code>의 필드 배치대로 저장되어 있고, 이후의 C 코드는 이 구조체에서 인자를 읽고 이 구조체에 반환값을 씁니다.</figcaption></figure>
+<p>이 장에서 가장 중요한 자료구조가 <code>pt_regs</code>입니다. 커널은 시스템 콜의 인자를 <code>regs-&gt;di</code>, <code>regs-&gt;si</code> 같은 필드에서 읽고, 번호를 <code>regs-&gt;orig_ax</code>에서 읽습니다. 반환값을 <code>regs-&gt;ax</code>에 써 두면 복귀할 때 그 값이 <code>rax</code>에 복원됩니다. ptrace가 다른 프로세스의 레지스터를 읽고 고칠 때도, 시그널 핸들러에서 돌아온 태스크가 원래 하던 일을 이어서 실행할 때도 커널은 이 구조체를 사용합니다.</p>
 </section>
 <section class="level2" id="path">
 <h2><span class="sec-n">19.3</span>진입에서 복귀까지<a aria-label="이 절의 링크" class="anchor" href="#path">#</a></h2>
-<p>어셈블리가 부르는 C 함수는 짧습니다.</p>
+<p>어셈블리 진입 코드가 호출하는 C 함수 <code>do_syscall_64()</code>는 짧습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/entry/syscall_64.c#L79" rel="noopener" target="_blank">arch/x86/entry/syscall_64.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/entry/syscall_64.c" data-line="79" id="cb3"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb3-1">__visible noinstr <span class="dt">bool</span> do_syscall_64<span class="op">(</span><span class="kw">struct</span> pt_regs <span class="op">*</span>regs<span class="op">,</span> <span class="dt">long</span> nr<span class="op">)</span></span>
 <span id="cb3-2"><span class="op">{</span></span>
 <span id="cb3-3">    <span class="cf">if</span> <span class="op">(</span>likely<span class="op">(</span>syscall_enter_from_user_mode_randomize_stack<span class="op">(</span>regs<span class="op">,</span> <span class="op">&amp;</span>nr<span class="op">)))</span> <span class="op">{</span></span>
@@ -336,7 +335,7 @@
 <span id="cb3-17">    <span class="co">/* Use SYSRET to exit to userspace */</span></span>
 <span id="cb3-18">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb3-19"><span class="op">}</span></span></code></pre></div></div>
-<p>세 단계입니다. <strong>진입 작업</strong>을 하고, 시스템 콜 함수를 부르고, <strong>복귀 작업</strong>을 합니다. 진입과 복귀 작업은 x86만의 코드가 아니라 <code>include/linux/entry-common.h</code>와 <code>kernel/entry/</code>에 있는 공용 코드이고, 여러 아키텍처가 같이 씁니다.</p>
+<p>이 함수는 <strong>진입 작업</strong>을 하고, 시스템 콜 함수를 부르고, <strong>복귀 작업</strong>을 하는 세 단계로 이루어집니다. 진입 작업과 복귀 작업은 x86 전용 코드가 아닙니다. <code>include/linux/entry-common.h</code>와 <code>kernel/entry/</code>에 있는 공용 코드여서 여러 아키텍처가 함께 씁니다.</p>
 <figure class="fig" id="fig-syscall-path"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 420" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>read() 시스템 콜 한 번의 경로: 유저 모드의 syscall 명령어에서 entry_SYSCALL_64, do_syscall_64의 진입 작업, 디스패치와 본체, 복귀 작업을 거쳐 sysretq나 iretq로 유저 모드에 돌아온다</title>
 
@@ -385,8 +384,8 @@
   <text class="t-xs mid" x="600" y="268">감사 · 추적점 · ptrace</text>
   <text class="t-xs mid" x="600" y="284">스케줄 · 시그널 전달</text>
   <path class="ln" d="M600 228 V178" marker-end="url(#ah)"/>
-</svg></div><figcaption><b>그림 19-2</b><code>read()</code> 한 번이 지나는 길. 어셈블리 진입 코드, 공용 진입 작업, 디스패치, 시스템 콜 본체, 공용 복귀 작업, 어셈블리 복귀 코드 순입니다.</figcaption></figure>
-<p>진입 쪽 매크로 <code>syscall_enter_from_user_mode_randomize_stack()</code>은 이름대로 세 가지를 합니다. 커널에 들어왔음을 RCU와 컨텍스트 추적에 알리고, 커널 스택에 시스템 콜마다 달라지는 임의의 오프셋을 더하고(<code>CONFIG_RANDOMIZE_KSTACK_OFFSET</code>. 스택의 위치를 맞혀야 하는 공격을 어렵게 합니다), 인터럽트를 켠 뒤, 이 태스크에 걸려 있는 진입 작업이 있으면 처리합니다. 작업의 순서가 중요합니다.</p>
+</svg></div><figcaption><b>그림 19-2</b><code>read()</code>를 한 번 부르면 어셈블리 진입 코드, 공용 진입 작업, 디스패치, 시스템 콜 본체, 공용 복귀 작업, 어셈블리 복귀 코드가 차례로 실행됩니다.</figcaption></figure>
+<p>진입 쪽 매크로 <code>syscall_enter_from_user_mode_randomize_stack()</code>은 이름 그대로 세 가지 일을 합니다. 첫째, 유저 모드에서 커널로 진입했음을 RCU와 컨텍스트 추적에 알립니다. 둘째, 커널 스택 포인터에 시스템 콜마다 달라지는 임의의 오프셋을 더합니다(<code>CONFIG_RANDOMIZE_KSTACK_OFFSET</code>). 오프셋이 매번 바뀌면 커널 스택의 정확한 주소를 미리 알아야 하는 공격이 어려워집니다. 셋째, 인터럽트를 켜고 시스템 콜의 진입 작업을 확인합니다. 이 태스크에 처리할 진입 작업이 있으면 <code>syscall_trace_enter()</code>가 ptrace, seccomp, 추적점 순서로 처리합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/entry-common.h#L65" rel="noopener" target="_blank">include/linux/entry-common.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/entry-common.h" data-line="65" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><span class="dt">static</span> __always_inline <span class="dt">long</span> syscall_trace_enter<span class="op">(</span><span class="kw">struct</span> pt_regs <span class="op">*</span>regs<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">long</span> work<span class="op">,</span></span>
 <span id="cb4-2">                        <span class="dt">long</span> syscall<span class="op">)</span></span>
 <span id="cb4-3"><span class="op">{</span></span>
@@ -412,19 +411,19 @@
 <span id="cb4-23">    <span class="co">/* ... */</span></span>
 <span id="cb4-24">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb4-25"><span class="op">}</span></span></code></pre></div></div>
-<p>ptrace가 먼저, seccomp가 그다음입니다. 주석이 이유를 말합니다. 추적하는 쪽(디버거)은 멈춰 있는 태스크의 레지스터를 고쳐 시스템 콜 번호나 인자를 바꿀 수 있습니다. seccomp가 먼저 검사하면 허용된 호출로 통과한 뒤 금지된 호출로 바꿔치기할 수 있으므로, 검사는 바뀐 뒤의 값에 대해 해야 합니다. 대부분의 태스크는 <code>syscall_work</code>가 0이어서 이 함수 전체를 건너뜁니다.</p>
-<p>복귀 쪽 <code>syscall_exit_to_user_mode()</code>는 감사와 추적점, ptrace의 종료 보고를 처리하고, 인터럽트를 끈 뒤, 유저 모드로 돌아가기 전의 마지막 점검을 합니다. 재스케줄 요청이 있으면 여기서 <code>schedule()</code>을 부르고, 대기 중인 시그널이 있으면 여기서 전달합니다. <a href="ch06.html">6장</a>에서 본 <code>__exit_to_user_mode_loop()</code>가 이 자리입니다.</p>
-<p>마지막 반환값은 어셈블리에게 주는 답입니다. <code>sysret</code> 명령어는 <code>rcx</code>의 주소로, <code>r11</code>의 플래그로 돌아가는 빠른 복귀입니다. 그런데 시스템 콜 도중 <code>pt_regs</code>가 고쳐졌다면(시그널 핸들러로 가게 되었거나, ptrace가 레지스터를 바꿨거나, <code>execve()</code>로 새 프로그램이 되었거나) 그 조건이 깨집니다. 그때는 <code>false</code>를 돌려주고 어셈블리는 느리지만 무엇이든 복원할 수 있는 <code>iret</code>을 씁니다.</p>
+<p>추적하는 프로세스(디버거)는 멈춰 있는 태스크의 레지스터를 고쳐 시스템 콜 번호나 인자를 바꿀 수 있습니다. seccomp가 ptrace보다 먼저 검사한다면, 허용된 호출로 검사를 통과한 뒤 추적 프로세스가 금지된 호출로 바꿔치기할 수 있습니다. 코드의 주석대로 seccomp를 ptrace 다음에 검사하면 추적 프로세스가 바꾼 번호와 인자를 seccomp 필터가 그대로 보게 되어, 이런 바꿔치기가 통하지 않습니다. 대부분의 태스크는 <code>syscall_work</code>가 0이어서 이 함수를 아예 호출하지 않습니다.</p>
+<p>복귀 쪽 <code>syscall_exit_to_user_mode()</code>는 먼저 감사(audit), 추적점, ptrace의 종료 보고를 처리합니다. 그런 다음 인터럽트를 끄고, 유저 모드로 돌아가기 전에 남은 일이 있는지 마지막으로 확인합니다. 재스케줄 요청이 있으면 <code>schedule()</code>을 부르고, 대기 중인 시그널이 있으면 시그널을 전달합니다. <a href="ch06.html">6장</a>에서 본 <code>__exit_to_user_mode_loop()</code>가 이 마지막 확인을 맡습니다.</p>
+<p><code>do_syscall_64()</code>의 반환값은 어셈블리 복귀 코드가 어떤 명령어로 유저 모드에 돌아갈지 정합니다. <code>sysret</code> 명령어는 <code>rcx</code>에 든 주소와 <code>r11</code>에 든 플래그로 돌아가는 빠른 복귀 명령어입니다. <code>sysret</code>을 쓰려면 <code>pt_regs</code>에 저장된 <code>rcx</code>가 복귀 주소(<code>rip</code>)와 같고, <code>r11</code>이 복원할 플래그와 같아야 합니다. 시스템 콜 도중에 <code>pt_regs</code>가 바뀌면 이 조건이 성립하지 않을 수 있습니다. 시그널 핸들러를 실행하게 되었거나, ptrace가 레지스터를 바꿨거나, <code>execve()</code>로 새 프로그램을 실행하게 되었을 때 <code>pt_regs</code>가 바뀝니다. 조건이 성립하지 않으면 <code>do_syscall_64()</code>는 <code>false</code>를 돌려주고, 어셈블리 코드는 느리지만 레지스터를 모두 복원할 수 있는 <code>iret</code>을 씁니다.</p>
 </section>
 <section class="level2" id="table">
 <h2><span class="sec-n">19.4</span>번호에서 함수로<a aria-label="이 절의 링크" class="anchor" href="#table">#</a></h2>
-<p>번호와 함수의 짝은 텍스트 파일 하나에 적혀 있습니다.</p>
+<p>커널은 시스템 콜 번호마다 부를 함수를 텍스트 파일 하나에 표로 적어 둡니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/entry/syscalls/syscall_64.tbl#L12" rel="noopener" target="_blank">arch/x86/entry/syscalls/syscall_64.tbl</a><span class="code-ver">v7.3</span></div><pre class="text" data-file="arch/x86/entry/syscalls/syscall_64.tbl" data-line="12"><code>0   common  read            sys_read
 1   common  write           sys_write
 2   common  open            sys_open
 3   common  close           sys_close</code></pre></div>
-<p>v7.3의 이 표에서 64비트 프로그램이 쓰는 줄은 0번 <code>read</code>부터 472번 <code>fchroot</code>까지 386개이고, 그 가운데 실제 함수가 연결된 것은 370개입니다. 나머지는 예전에 번호만 받고 구현이 사라진 자리입니다. 번호는 <strong>다시 쓰지 않습니다</strong>. 2번이 <code>open</code>이라는 사실은 정적으로 링크된 30년 전의 바이너리가 믿고 있는 약속이기 때문입니다.</p>
-<p>빌드할 때 <code>scripts/syscalltbl.sh</code>가 이 표를 <code>__SYSCALL(0, sys_read)</code> 꼴의 줄이 나열된 헤더로 바꿉니다. 디스패치 코드는 그 헤더를 <code>__SYSCALL</code>의 정의를 바꿔 가며 세 번 포함합니다.</p>
+<p>v7.3의 이 표에서 64비트 프로그램이 쓰는 줄은 0번 <code>read</code>부터 472번 <code>fchroot</code>까지 386개이고, 그 가운데 실제 함수가 연결된 줄은 370개입니다. 나머지 16개는 번호만 있고 연결된 함수가 없습니다. 정적으로 링크된 바이너리에는 <code>open</code>을 부를 때 쓰는 2라는 번호가 명령어 안에 그대로 들어 있습니다. 그런 바이너리는 <a href="https://www.kernel.org/doc/ols/2001/x86-64.pdf" rel="noopener" target="_blank">20여 년 전</a>에 빌드한 것이라도 지금의 커널에서 그대로 실행되어야 하므로, 한 번 쓴 번호는 <strong>다시 쓰지 않습니다</strong>.</p>
+<p>빌드할 때 <code>scripts/syscalltbl.sh</code>가 이 표를 읽어 <code>__SYSCALL(0, sys_read)</code> 꼴의 줄을 나열한 헤더를 만듭니다. 디스패치 코드는 <code>__SYSCALL</code> 매크로의 정의를 바꿔 가며 이 헤더를 세 번 포함합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/entry/syscall_64.c#L34" rel="noopener" target="_blank">arch/x86/entry/syscall_64.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/entry/syscall_64.c" data-line="34" id="cb6"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb6-1"><span class="pp">#define __SYSCALL</span><span class="op">(</span><span class="pp">nr</span><span class="op">,</span><span class="pp"> sym</span><span class="op">)</span><span class="pp"> </span><span class="cf">case</span><span class="pp"> nr</span><span class="op">:</span><span class="pp"> </span><span class="cf">return</span><span class="pp"> __x64_</span><span class="op">##</span><span class="pp">sym</span><span class="op">(</span><span class="pp">regs</span><span class="op">);</span></span>
 <span id="cb6-2"></span>
 <span id="cb6-3"><span class="co">/* The unsigned int @nr argument is intentional as it creates denser code */</span></span>
@@ -445,11 +444,10 @@
 <span id="cb6-18">    <span class="op">}</span></span>
 <span id="cb6-19">    <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb6-20"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 세 군데입니다.</p>
 <ul>
-<li>디스패치는 <strong><code>switch</code> 문</strong>입니다. 헤더의 각 줄이 <code>case 0: return __x64_sys_read(regs);</code>로 펼쳐집니다. 함수 포인터 배열을 색인해 간접 호출하는 것이 아니라, 컴파일러가 만든 분기와 직접 호출입니다.</li>
-<li>없는 번호는 <code>default</code>로 가서 <code>__x64_sys_ni_syscall()</code>이 <code>-ENOSYS</code>를 돌려줍니다.</li>
-<li><code>array_index_nospec()</code>은 범위 검사 뒤에 한 번 더 번호를 눌러 줍니다. 까닭은 <a href="#uaccess">유저 메모리 절</a>에서 봅니다.</li>
+<li>디스패치는 <strong><code>switch</code> 문</strong>으로 구현되어 있습니다. 헤더의 각 줄은 <code>case 0: return __x64_sys_read(regs);</code> 같은 <code>case</code> 하나로 전개됩니다. 함수 포인터 배열을 색인해 간접 호출하는 대신, 컴파일러가 <code>switch</code> 문으로 만든 분기와 직접 호출로 함수를 부릅니다.</li>
+<li>표에 함수가 없는 번호는 <code>default</code>에 해당하므로 <code>__x64_sys_ni_syscall()</code>이 <code>-ENOSYS</code>를 돌려줍니다.</li>
+<li>범위 검사를 통과한 번호는 <code>array_index_nospec()</code>으로 한 번 더 범위 안의 값으로 제한합니다. 그렇게 하는 이유는 <a href="#uaccess">유저 메모리 절</a>에서 설명합니다.</li>
 </ul>
 <figure class="fig" id="fig-dispatch"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 352" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>시스템 콜 표에서 디스패치까지: syscall_64.tbl의 한 줄이 생성된 헤더의 __SYSCALL() 한 줄이 되고, 그 헤더가 함수 선언, 추적용 배열, switch의 case로 세 번 포함된다</title>
@@ -501,20 +499,20 @@
   <text class="t-code" x="524" y="278">case nr:</text>
   <text class="t-code" x="524" y="296">return __x64_##sym(regs);</text>
   <text class="t-xs" x="524" y="322">실제 디스패치</text>
-</svg></div><figcaption><b>그림 19-3</b>표 한 줄이 헤더 한 줄이 되고, 같은 헤더가 <code>__SYSCALL</code>의 정의에 따라 함수 선언, 추적용 배열, <code>switch</code>의 <code>case</code>로 세 번 쓰입니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 19-3</b>표의 한 줄은 헤더의 한 줄이 됩니다. 디스패치 코드는 같은 헤더를 세 번 사용합니다. 매번 <code>__SYSCALL</code>의 정의를 바꿔 함수 선언, 추적용 배열, <code>switch</code>의 <code>case</code>를 차례로 만듭니다.</figcaption></figure>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>거의 모든 자료가 시스템 콜 디스패치를 <code>sys_call_table[nr](regs)</code> 한 줄, 곧 함수 포인터 표의 간접 호출로 설명합니다. v7.3의 x86에서는 그렇지 않습니다. <code>sys_call_table[]</code>은 남아 있지만 위에 붙은 주석대로 "더 이상 시스템 콜에 쓰이지 않고" 추적 코드가 함수 주소를 알아내는 데만 씁니다. 2024년에 나온 6.9에서 바뀌었습니다. 유저가 고른 번호로 간접 분기를 하는 자리는 분기 예측기를 속이는 Spectre 계열 공격(BHI)의 좋은 표적이고, 간접 분기를 보호하는 완화책은 느립니다. <code>switch</code>로 바꾸면 컴파일러가 직접 호출을 만들 수 있습니다. 이 표를 덮어써서 시스템 콜을 가로채던 옛 루트킷과 일부 보안 모듈의 수법도 함께 통하지 않게 되었습니다. arm64는 v7.3에서도 <code>sys_call_table[]</code>을 <code>array_index_nospec()</code>과 함께 색인합니다.</p>
+<p>대부분의 자료는 시스템 콜 디스패치를 <code>sys_call_table[nr](regs)</code> 한 줄, 곧 함수 포인터 표를 통한 간접 호출로 설명합니다. v7.3의 x86은 이 표로 시스템 콜을 호출하지 않습니다. <code>sys_call_table[]</code>은 남아 있지만, <a href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/entry/syscall_64.c#L23-L27" rel="noopener" target="_blank">표 위의 주석</a>이 밝히듯 "더 이상 시스템 콜에 쓰이지 않고" 추적 코드가 함수 주소를 알아내는 데만 쓰입니다. 디스패치 방식은 2024년에 나온 <a href="https://github.com/torvalds/linux/commit/1e3ad78334a69b36e107232e337f9d693dcc9df2" rel="noopener" target="_blank">6.9에서 바뀌었습니다</a>. 유저가 고른 번호로 간접 분기를 하는 코드는 분기 예측기를 속이는 Spectre 계열 공격(BHI)이 가장 쉽게 노릴 수 있는 대상이고, 간접 분기를 보호하는 완화책은 느립니다. 디스패치를 <code>switch</code>로 바꾸면 컴파일러가 간접 호출 대신 직접 호출을 만들 수 있습니다. 이 표를 덮어써서 시스템 콜을 가로채던 옛 루트킷과 일부 보안 모듈의 수법도 이 변화 이후로는 x86에서 통하지 않습니다. arm64는 v7.3에서도 <code>sys_call_table[]</code>을 <code>array_index_nospec()</code>과 함께 색인해 시스템 콜을 호출합니다.</p>
 </div>
-<p>아키텍처마다 표가 따로 있고 번호도 다릅니다. <code>read</code>는 x86-64에서 0번, arm64에서 63번입니다. 이 차이는 역사의 흔적입니다. 새로 생기는 아키텍처는 <code>scripts/syscall.tbl</code> 하나를 같이 쓰고, 모든 아키텍처에서 424번 이후의 새 시스템 콜은 같은 번호를 받습니다.</p>
+<p>시스템 콜 표는 아키텍처마다 따로 있습니다. 각 아키텍처가 서로 다른 시기에 자기 표를 만들며 번호를 정해 왔으므로, 같은 <code>read</code>도 x86-64에서는 0번이고 arm64에서는 63번입니다. 지금은 새로 생기는 아키텍처가 <code>scripts/syscall.tbl</code> 하나를 함께 쓰고, 424번 이후에 추가된 시스템 콜은 알파를 뺀 모든 아키텍처에서 같은 번호를 받습니다. 알파는 같은 시스템 콜에 110을 더한 번호를 씁니다. 예를 들어 424번 <code>pidfd_send_signal</code>이 알파에서는 <a href="https://github.com/torvalds/linux/blob/v7.3/arch/alpha/kernel/syscalls/syscall.tbl#L466" rel="noopener" target="_blank">534번</a>입니다.</p>
 </section>
 <section class="level2" id="define">
 <h2><span class="sec-n">19.5</span>SYSCALL_DEFINE가 펼쳐지는 모습<a aria-label="이 절의 링크" class="anchor" href="#define">#</a></h2>
-<p>표의 <code>sys_read</code>는 소스 어디에도 그 이름으로 정의되어 있지 않습니다. 시스템 콜의 본체는 매크로로 씁니다.</p>
+<p>표에 적힌 <code>sys_read</code>는 소스 어디에도 그 이름 그대로 정의되어 있지 않습니다. 시스템 콜의 본체는 매크로로 정의합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/fs/read_write.c#L723" rel="noopener" target="_blank">fs/read_write.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="fs/read_write.c" data-line="723" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1">SYSCALL_DEFINE3<span class="op">(</span>read<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">int</span><span class="op">,</span> fd<span class="op">,</span> <span class="dt">char</span> __user <span class="op">*,</span> buf<span class="op">,</span> <span class="dt">size_t</span><span class="op">,</span> count<span class="op">)</span></span>
 <span id="cb7-2"><span class="op">{</span></span>
 <span id="cb7-3">    <span class="cf">return</span> ksys_read<span class="op">(</span>fd<span class="op">,</span> buf<span class="op">,</span> count<span class="op">);</span></span>
 <span id="cb7-4"><span class="op">}</span></span></code></pre></div></div>
-<p><code>3</code>은 인자의 수이고, 타입과 이름을 쉼표로 번갈아 적습니다. x86에서 이 매크로는 함수 셋을 만듭니다.</p>
+<p>매크로 이름의 <code>3</code>은 인자의 수이고, 괄호 안에는 시스템 콜 이름 다음에 인자의 타입과 이름을 쉼표로 번갈아 적습니다. x86에서 이 매크로는 함수 세 개를 만듭니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/include/asm/syscall_wrapper.h#L223" rel="noopener" target="_blank">arch/x86/include/asm/syscall_wrapper.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/include/asm/syscall_wrapper.h" data-line="223" id="cb8"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb8-1"><span class="pp">#define __SYSCALL_DEFINEx</span><span class="op">(</span><span class="pp">x</span><span class="op">,</span><span class="pp"> name</span><span class="op">,</span><span class="pp"> </span><span class="op">...)</span><span class="pp">                 </span><span class="op">\</span></span>
 <span id="cb8-2"><span class="pp">    </span><span class="dt">static</span><span class="pp"> </span><span class="dt">long</span><span class="pp"> __se_sys</span><span class="op">##</span><span class="pp">name</span><span class="op">(</span><span class="pp">__MAP</span><span class="op">(</span><span class="pp">x</span><span class="op">,</span><span class="pp">__SC_LONG</span><span class="op">,</span><span class="pp">__VA_ARGS__</span><span class="op">));</span><span class="pp"> </span><span class="op">\</span></span>
 <span id="cb8-3"><span class="pp">    </span><span class="dt">static</span><span class="pp"> </span><span class="kw">inline</span><span class="pp"> </span><span class="dt">long</span><span class="pp"> __do_sys</span><span class="op">##</span><span class="pp">name</span><span class="op">(</span><span class="pp">__MAP</span><span class="op">(</span><span class="pp">x</span><span class="op">,</span><span class="pp">__SC_DECL</span><span class="op">,</span><span class="pp">__VA_ARGS__</span><span class="op">));\</span></span>
@@ -563,20 +561,20 @@
   <text class="t-mono t-b" x="34" y="264">SYSCALL_METADATA</text>
   <text class="t-s" x="34" y="286">인자의 이름과 타입을 문자열 표로 남긴다</text>
   <text class="t-s" x="34" y="306">추적점 syscalls:sys_enter_read가 fd, buf, count를 이름 붙여 보여 주는 근거</text>
-</svg></div><figcaption><b>그림 19-4</b><code>SYSCALL_DEFINE3(read, ...)</code>가 만드는 세 함수. 바깥 둘은 매크로가 만들고, 프로그래머가 쓴 중괄호 안의 코드는 가장 안쪽 함수의 본문이 됩니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 19-4</b><code>SYSCALL_DEFINE3(read, ...)</code>가 만드는 세 함수입니다. 바깥의 두 함수는 매크로가 본문까지 만들고, 프로그래머가 쓴 중괄호 안의 코드는 가장 안쪽 함수의 본문이 됩니다.</figcaption></figure>
 <ul>
-<li><strong><code>__x64_sys_read(const struct pt_regs *regs)</code></strong>. <code>switch</code>가 부르는 함수입니다. <code>regs-&gt;di</code>, <code>regs-&gt;si</code>, <code>regs-&gt;dx</code>를 꺼내 다음 함수에 넘깁니다. 인자가 셋인 시스템 콜은 레지스터 셋만 읽습니다. 유저가 <code>r10</code>, <code>r8</code>, <code>r9</code>에 넣어 둔 값은 본체에 닿지 않습니다.</li>
-<li><strong><code>__se_sys_read(long, long, long)</code></strong>. 인자를 모두 <code>long</code>으로 받아 선언된 타입으로 변환합니다. 32비트 값의 윗비트에 쓰레기가 남아 있어도 여기서 잘립니다. <code>__SC_TEST</code>는 <code>long</code>보다 큰 타입을 인자로 쓰면 빌드가 깨지게 합니다.</li>
-<li><strong><code>__do_sys_read(unsigned int fd, char __user *buf, size_t count)</code></strong>. 중괄호 안의 본문입니다. <code>inline</code>이므로 실제로는 위 함수에 합쳐집니다.</li>
+<li><strong><code>__x64_sys_read(const struct pt_regs *regs)</code></strong>. <code>switch</code>가 부르는 함수입니다. <code>regs-&gt;di</code>, <code>regs-&gt;si</code>, <code>regs-&gt;dx</code>를 읽어 다음 함수에 넘깁니다. 인자가 셋인 시스템 콜이므로 레지스터도 세 개만 읽습니다. 유저가 <code>r10</code>, <code>r8</code>, <code>r9</code>에 넣어 둔 값은 본체에 전달되지 않습니다.</li>
+<li><strong><code>__se_sys_read(long, long, long)</code></strong>. 인자를 모두 <code>long</code>으로 받아 선언된 타입으로 변환합니다. 32비트 인자를 담은 레지스터의 상위 32비트에 쓰레기 값이 남아 있어도 이 변환에서 잘려 나갑니다. <code>__SC_TEST</code>는 <code>long</code>보다 큰 타입을 인자로 선언하면 빌드 오류를 냅니다.</li>
+<li><strong><code>__do_sys_read(unsigned int fd, char __user *buf, size_t count)</code></strong>. 프로그래머가 쓴 중괄호 안의 코드가 이 함수의 본문입니다. <code>inline</code> 함수이므로 컴파일하면 <code>__se_sys_read()</code> 안에 인라인됩니다.</li>
 </ul>
-<p>매크로는 <code>SYSCALL_METADATA</code>도 만듭니다. 인자의 이름과 타입을 문자열로 담은 표이고, 추적점 <code>syscalls:sys_enter_read</code>가 <code>fd</code>, <code>buf</code>, <code>count</code>를 이름 붙여 보여 줄 수 있는 것이 이 덕분입니다.</p>
+<p>매크로는 <code>SYSCALL_METADATA</code>로 인자의 이름과 타입을 문자열로 담은 표도 만듭니다. 추적점 <code>syscalls:sys_enter_read</code>가 인자를 <code>fd</code>, <code>buf</code>, <code>count</code>라는 이름과 함께 보여 주는 것도 이 표 덕분입니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>시스템 콜이 370개이면 "레지스터에서 인자를 꺼내 타입을 맞추고 추적 정보를 등록하는" 코드도 370번 필요합니다. 손으로 쓰면 그 가운데 몇 개는 틀립니다. 2009년에는 일부 64비트 아키텍처에서 32비트 인자의 부호 확장이 빠져 있던 것이 보안 문제(CVE-2009-0029)로 드러났고, 인자를 감싸는 래퍼를 매크로로 만들어 내는 방식이 그 대응으로 들어왔습니다. 매크로로 생성하면 규칙이 한곳에 있고, 규칙을 바꿀 때도 한곳만 고칩니다. 2018년에 x86이 "인자를 레지스터로 직접 받는" 방식에서 "<code>pt_regs</code> 포인터 하나만 받는" 방식으로 바꿨을 때, 수백 개의 시스템 콜 본체는 한 줄도 고치지 않았습니다. 반복되는 경계 코드를 생성하고 검사를 생성기에 넣는 것은 커널 밖에서도 통하는 방법입니다. 대가는 <code>grep sys_read</code>로 정의를 찾을 수 없다는 것입니다. <code>SYSCALL_DEFINE.*read</code>로 찾아야 합니다.</p>
+<p>시스템 콜이 370개이면 "레지스터에서 인자를 꺼내 타입을 맞추고 추적 정보를 등록하는" 코드도 370번 필요합니다. 이 코드를 손으로 쓰면 그 가운데 몇 개는 틀리기 마련입니다. 실제로 2009년에는 일부 64비트 아키텍처에서 32비트 인자의 부호 확장이 빠져 있던 것이 보안 문제(CVE-2009-0029)로 드러났습니다. 그 대응으로 <a href="https://github.com/torvalds/linux/commit/1a94bc34768e463a93cb3751819709ab0ea80a01" rel="noopener" target="_blank">인자를 감싸는 래퍼를 매크로로 생성하는 방식</a>이 도입되었습니다. 래퍼를 매크로로 생성하면 인자를 다루는 규칙이 매크로 정의 한곳에만 있으므로, 규칙을 바꿀 때도 그곳만 고치면 됩니다. 2018년에 x86이 "인자를 레지스터로 직접 받는" 방식에서 "<code>pt_regs</code> 포인터 하나만 받는" 방식으로 바꿨을 때, <a href="https://github.com/torvalds/linux/commit/fa697140f9a20119a9ec8fd7460cc4314fbdaff3" rel="noopener" target="_blank">전환 커밋</a>은 x86 코드와 <code>include/linux/syscalls.h</code>만 고쳤고 수백 개의 시스템 콜 본체는 수정하지 않았습니다. 인터페이스마다 반복되는 변환 코드를 생성기로 만들고 검사도 생성기에 넣는 방법은 커널 밖에서도 쓸모가 있습니다. 대신 <code>grep sys_read</code>로는 정의를 찾을 수 없어서, <code>SYSCALL_DEFINE.*read</code>로 검색해야 합니다.</p>
 </div>
 </section>
 <section class="level2" id="uaccess">
 <h2><span class="sec-n">19.6</span>유저 메모리 접근<a aria-label="이 절의 링크" class="anchor" href="#uaccess">#</a></h2>
-<p><code>read()</code>의 둘째 인자 <code>buf</code>는 유저가 준 주소입니다. 커널은 그 값을 믿을 수 없습니다. 매핑되지 않은 주소일 수도 있고, 커널 영역의 주소를 넣어 커널이 제 손으로 자기 메모리를 덮어쓰게 하려는 것일 수도 있습니다. 그래서 타입에 <code>__user</code>가 붙은 포인터는 직접 역참조하지 않고 정해진 함수로만 다룹니다. <code>__user</code>는 평소에는 아무 뜻이 없고, 정적 검사 도구 sparse로 빌드할 때 "다른 주소 공간의 포인터"로 취급되어 직접 역참조하는 코드를 잡아냅니다.</p>
+<p><code>read()</code>의 둘째 인자 <code>buf</code>는 유저가 넘긴 주소입니다. 커널은 그 값을 믿을 수 없습니다. 매핑되지 않은 주소일 수도 있고, 공격자가 커널 영역의 주소를 넣어 커널이 스스로 자기 메모리를 덮어쓰게 만들려는 것일 수도 있습니다. 이 때문에 커널은 타입에 <code>__user</code>가 붙은 포인터를 직접 역참조하지 않고 정해진 함수로만 다룹니다. <code>__user</code>는 보통 빌드에서는 아무 효과가 없습니다. 정적 검사 도구 sparse로 빌드할 때만 <code>__user</code> 포인터가 "다른 주소 공간의 포인터"로 취급되어, sparse가 이 포인터를 직접 역참조하는 코드를 찾아냅니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/uaccess.h#L165" rel="noopener" target="_blank">include/linux/uaccess.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/uaccess.h" data-line="165" id="cb9"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb9-1"><span class="dt">static</span> <span class="kw">inline</span> __must_check <span class="dt">unsigned</span> <span class="dt">long</span></span>
 <span id="cb9-2">_inline_copy_from_user<span class="op">(</span><span class="dt">void</span> <span class="op">*</span>to<span class="op">,</span> <span class="dt">const</span> <span class="dt">void</span> __user <span class="op">*</span>from<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">long</span> n<span class="op">)</span></span>
 <span id="cb9-3"><span class="op">{</span></span>
@@ -601,9 +599,9 @@
 <span id="cb9-22">    memset<span class="op">(</span>to <span class="op">+</span> <span class="op">(</span>n <span class="op">-</span> res<span class="op">),</span> <span class="dv">0</span><span class="op">,</span> res<span class="op">);</span></span>
 <span id="cb9-23">    <span class="cf">return</span> res<span class="op">;</span></span>
 <span id="cb9-24"><span class="op">}</span></span></code></pre></div></div>
-<p><code>copy_from_user()</code>의 본체입니다. 세 가지를 합니다.</p>
-<p><strong>주소가 유저 영역인지 확인합니다.</strong> 고전적인 방법은 <code>access_ok()</code>로 <code>from + n</code>이 유저 주소의 상한을 넘지 않는지 비교하는 것입니다. x86-64는 그 대신 <code>mask_user_address()</code>를 씁니다. 비교하고 분기하는 대신, 주소가 상한보다 크면 조건부 이동 명령어로 상한값으로 <strong>바꿔 버립니다</strong>. 분기가 없으므로 CPU가 잘못 추측해 커널 주소를 읽는 일이 없고, 바뀐 주소는 매핑되지 않은 자리라 폴트로 끝납니다.</p>
-<p><strong>복사합니다.</strong> <code>raw_copy_from_user()</code>는 x86-64에서 이렇게 생겼습니다.</p>
+<p><code>copy_from_user()</code>의 실제 작업은 이 <code>_inline_copy_from_user()</code>가 합니다.</p>
+<p><strong>주소가 유저 영역인지 확인합니다.</strong> 고전적인 방법은 <code>access_ok()</code>로 <code>from + n</code>이 유저 주소의 상한보다 크지 않은지 비교하는 것입니다. x86-64는 이 비교 대신 <code>mask_user_address()</code>를 씁니다. 이 함수는 비교 결과로 분기하지 않고, 주소가 상한보다 크면 조건부 이동 명령어(<code>cmova</code>)로 주소를 상한값으로 <strong>바꿉니다</strong>. 분기가 없으므로 CPU가 분기를 잘못 예측해 커널 주소를 추측 실행으로 읽는 일이 생기지 않습니다. 상한값은 매핑되지 않은 주소여서, 바뀐 주소에 접근하면 폴트가 나고 복사는 실패합니다.</p>
+<p><strong>복사합니다.</strong> x86-64에서 <code>raw_copy_from_user()</code>가 부르는 <code>copy_user_generic()</code>은 다음과 같습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/include/asm/uaccess_64.h#L118" rel="noopener" target="_blank">arch/x86/include/asm/uaccess_64.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/include/asm/uaccess_64.h" data-line="118" id="cb10"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb10-1"><span class="dt">static</span> __always_inline __must_check <span class="dt">unsigned</span> <span class="dt">long</span></span>
 <span id="cb10-2">copy_user_generic<span class="op">(</span><span class="dt">void</span> <span class="op">*</span>to<span class="op">,</span> <span class="dt">const</span> <span class="dt">void</span> <span class="op">*</span>from<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">long</span> len<span class="op">)</span></span>
 <span id="cb10-3"><span class="op">{</span></span>
@@ -620,8 +618,8 @@
 <span id="cb10-14">    clac<span class="op">();</span></span>
 <span id="cb10-15">    <span class="cf">return</span> len<span class="op">;</span></span>
 <span id="cb10-16"><span class="op">}</span></span></code></pre></div></div>
-<p>복사 자체는 <code>rep movsb</code> 한 줄입니다. 그 앞뒤의 <code>stac()</code>과 <code>clac()</code>은 <strong>SMAP</strong>을 잠깐 풉니다. SMAP은 커널 모드에서 유저 페이지에 접근하면 폴트를 내는 CPU 기능입니다. 커널이 버그로 유저 포인터를 역참조하는 사고를 하드웨어가 막아 줍니다. 정말로 유저 메모리를 읽어야 하는 이 몇 줄에서만 플래그 하나(<code>AC</code>)를 세워 허용합니다. 짝이 되는 SMEP은 커널 모드에서 유저 페이지의 코드를 <strong>실행</strong>하지 못하게 합니다.</p>
-<p><strong>폴트에 대비합니다.</strong> 주소가 유저 영역이어도 매핑되어 있지 않을 수 있습니다. <code>_ASM_EXTABLE_UA(1b, 2b)</code>가 그 대비입니다. "1번 레이블의 명령어에서 폴트가 나면 2번 레이블로 가라"는 한 쌍을 <strong>예외 테이블</strong>이라는 별도의 섹션에 적어 둡니다.</p>
+<p>복사 자체는 <code>rep movsb</code> 명령어 하나가 합니다. <strong>SMAP</strong>은 커널 모드에서 유저 페이지에 접근하면 폴트를 내는 CPU 기능으로, 커널이 버그 때문에 유저 포인터를 직접 역참조하는 사고를 하드웨어 수준에서 막습니다. 유저 메모리를 일부러 읽어야 하는 <code>copy_user_generic()</code>은 복사 직전에 <code>stac()</code>으로 <code>EFLAGS</code>의 <code>AC</code> 플래그를 켜서 SMAP이 금지하던 접근을 잠시 허용하고, 복사가 끝나면 <code>clac()</code>으로 플래그를 꺼 다시 금지합니다. 커널은 유저 메모리를 실제로 읽거나 써야 하는 이런 몇 줄에서만 이 플래그를 켭니다. SMAP과 짝을 이루는 SMEP은 커널 모드에서 유저 페이지의 코드를 <strong>실행</strong>하지 못하게 합니다.</p>
+<p><strong>폴트에 대비합니다.</strong> 유저 영역의 주소여도 그 주소에 페이지가 매핑되어 있지 않을 수 있습니다. 이 경우에 대비하는 코드가 <code>_ASM_EXTABLE_UA(1b, 2b)</code>입니다. 이 매크로는 "1번 레이블의 명령어에서 폴트가 나면 2번 레이블에서 실행을 이어 가라"는 주소 한 쌍을 <strong>예외 테이블</strong>이라는 별도의 섹션에 기록합니다.</p>
 <figure class="fig" id="fig-uaccess-fixup"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 372" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>copy_from_user 도중의 페이지 폴트 처리: 주소가 VMA 안이면 페이지를 채우고 같은 명령어를 다시 실행하고, 아니면 예외 테이블이 가리키는 곳으로 건너뛰어 남은 바이트 수를 돌려준다</title>
 
@@ -673,17 +671,17 @@
   <rect class="box" x="440" y="306" width="300" height="52" rx="10"/>
   <text class="t-s t-ink t-b mid" x="590" y="328">반환값 = 못 복사한 바이트 수</text>
   <text class="t-xs mid" x="590" y="346">0이 아니면 호출한 쪽이 −EFAULT를 돌려준다</text>
-</svg></div><figcaption><b>그림 19-5</b><code>copy_from_user()</code> 도중의 페이지 폴트가 가는 두 길. 유효한 주소면 페이지를 채우고 복사를 잇고, 아니면 예외 테이블이 가리키는 곳으로 건너뛰어 남은 바이트 수를 돌려줍니다.</figcaption></figure>
-<p><code>rep movsb</code>가 폴트를 내면 <a href="ch17.html">17장</a>의 페이지 폴트 핸들러가 돕니다. 주소가 VMA 안이면 평소처럼 페이지를 채우고 같은 명령어를 다시 실행합니다. 복사하는 코드는 폴트가 났는지도 모릅니다. VMA 밖이면 커널 코드에 시그널을 보낼 수는 없으므로 <code>fixup_exception()</code>이 예외 테이블에서 폴트 난 명령어의 주소를 찾고, <code>regs-&gt;ip</code>를 짝지어진 주소로 바꿉니다. 실행은 <code>2:</code>에서 이어지고, <code>rcx</code>에는 못 다 복사한 바이트 수가 남아 있습니다. 그것이 반환값이 되고, 호출한 쪽은 0이 아니면 <code>-EFAULT</code>를 돌려줍니다. 정상 경로에는 검사 명령어가 하나도 없고, 비용은 드물게 일어나는 실패 쪽이 다 집니다.</p>
+</svg></div><figcaption><b>그림 19-5</b><code>copy_from_user()</code> 도중에 페이지 폴트가 나면 주소가 유효한지에 따라 처리가 달라집니다. 유효한 주소라면 커널이 페이지를 채우고 복사를 이어 갑니다. 유효하지 않은 주소라면 예외 테이블에 적힌 주소에서 실행이 이어지고, 함수는 복사하지 못한 바이트 수를 돌려줍니다.</figcaption></figure>
+<p><code>rep movsb</code>가 폴트를 내면 <a href="ch17.html">17장</a>의 페이지 폴트 핸들러가 실행됩니다. 주소가 어떤 VMA에 속한다면 이 폴트는 평범한 페이지 폴트처럼 처리됩니다. 핸들러가 페이지를 채우고 돌아오면 <code>rep movsb</code>가 다시 실행되어 멈췄던 바이트부터 복사를 이어 갑니다. 복사하는 코드는 폴트가 났는지조차 알지 못합니다. 주소가 어떤 VMA에도 속하지 않는 경우, 폴트를 낸 것이 유저 코드라면 커널은 그 프로세스에 시그널을 보냅니다. 그러나 지금 폴트를 낸 것은 복사 중인 커널 코드이므로 시그널로 처리할 수 없습니다. 대신 <code>fixup_exception()</code>이 예외 테이블에서 폴트 난 명령어의 주소를 찾고, <code>regs-&gt;ip</code>를 그 주소와 짝지어진 주소로 바꿉니다. 그러면 실행은 <code>2:</code>에서 이어집니다. <code>rep movsb</code>는 바이트를 하나 복사할 때마다 <code>rcx</code>를 하나씩 줄이므로, 이 시점의 <code>rcx</code> 값은 아직 복사하지 못한 바이트 수입니다. <code>copy_user_generic()</code>은 이 수를 그대로 반환하고, <code>copy_from_user()</code>를 부른 코드는 0이 아닌 값을 받으면 대개 <code>-EFAULT</code> 오류를 돌려줍니다. 폴트 없이 복사될 때는 폴트를 검사하는 명령어가 하나도 실행되지 않습니다. 예외 테이블에서 이어 갈 주소를 찾는 비용은 복사가 실패하는 드문 경우에만 듭니다.</p>
 <div class="callout warn"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-warn"></use></svg>주의</div>
-<p>유저 메모리는 복사한 뒤에만 믿을 수 있습니다. 유저의 구조체에서 길이 필드를 <code>get_user()</code>로 읽어 검사한 다음 같은 구조체를 다시 <code>copy_from_user()</code>로 읽으면, 그 사이에 다른 스레드가 길이를 바꿔 놓을 수 있습니다. 검사한 값과 쓰는 값이 달라지는 <strong>이중 읽기</strong>(double fetch) 버그입니다. 한 번에 커널 버퍼로 복사하고, 검사도 사용도 그 사본으로 합니다.</p>
+<p>유저 메모리의 값은 커널이 읽은 뒤에도 바뀔 수 있고, 커널로 복사한 사본만 그대로 유지됩니다. 유저 구조체의 길이 필드를 <code>get_user()</code>로 읽어 검사한 다음 같은 구조체를 다시 <code>copy_from_user()</code>로 읽으면, 그 사이에 다른 스레드가 길이를 바꿔 놓을 수 있습니다. 이렇게 검사한 값과 실제로 쓰는 값이 달라지는 버그를 <strong>이중 읽기</strong>(double fetch) 버그라고 합니다. 이 버그를 피하려면 유저 데이터를 한 번에 커널 버퍼로 복사하고, 검사와 사용 모두 그 사본으로 해야 합니다.</p>
 </div>
-<p>추측 실행은 범위 검사도 믿지 못하게 만들었습니다. <code>if (nr &lt; NR_syscalls)</code>를 통과하지 못한 값이라도 CPU가 분기를 잘못 예측하면 그 뒤의 코드가 잠깐 실행되고, 흔적이 캐시에 남습니다(Spectre v1). <code>array_index_nospec(nr, NR_syscalls)</code>는 <code>nr</code>이 범위 밖이면 분기 없이 0으로 만드는 마스크 연산입니다. 유저가 준 값으로 배열을 색인하는 곳마다 범위 검사 뒤에 이것이 붙습니다.</p>
+<p>추측 실행 때문에 범위 검사만으로는 안전하지 않게 되었습니다. <code>if (nr &lt; NR_syscalls)</code> 검사에 실패한 값이라도 CPU가 분기를 잘못 예측하면 그 뒤의 코드가 추측 실행되고, 그 코드가 접근한 메모리는 캐시에 그대로 남습니다. 공격자는 캐시 접근 시간을 재서 어떤 메모리가 캐시에 올라왔는지 알아내고, 그로부터 커널 데이터를 추론할 수 있습니다(Spectre v1). <code>array_index_nospec(nr, NR_syscalls)</code>는 <code>nr</code>이 <code>NR_syscalls</code> 이상이면 분기 없이 0으로 만드는 마스크 연산입니다. 커널은 유저가 준 값으로 배열을 색인하는 곳마다 범위 검사 뒤에 <code>array_index_nospec()</code>을 씁니다.</p>
 </section>
 <section class="level2" id="return">
 <h2><span class="sec-n">19.7</span>반환값과 재시작<a aria-label="이 절의 링크" class="anchor" href="#return">#</a></h2>
-<p>시스템 콜 함수는 <code>long</code> 하나를 돌려줍니다. 0 이상이면 성공이고, −1에서 −4095(<code>MAX_ERRNO</code>) 사이면 오류 번호의 부호를 바꾼 것입니다. C 라이브러리의 래퍼가 이 범위의 값을 보면 부호를 뒤집어 <code>errno</code>에 넣고 −1을 돌려줍니다. <code>errno</code>는 커널이 아니라 C 라이브러리가 만든 변수입니다.</p>
-<p>유저에게 보이지 않는 오류 번호도 있습니다. <code>read()</code>가 데이터를 기다리며 잠든 사이에 시그널이 오면, 태스크는 깨어나 <code>-ERESTARTSYS</code>(512)를 들고 시스템 콜에서 빠져나옵니다(<a href="ch03.html">3장</a>). 이 값은 유저 모드에 닿기 전에 처리됩니다.</p>
+<p>시스템 콜 함수는 <code>long</code> 값 하나를 돌려줍니다. 반환값이 0 이상이면 성공입니다. 오류가 나면 오류 번호에 음수 부호를 붙여 돌려줍니다. 오류 번호의 최댓값인 <code>MAX_ERRNO</code>가 4095이므로, 오류를 뜻하는 반환값은 −4095부터 −1까지입니다. C 라이브러리의 래퍼는 이 범위의 값을 받으면 부호를 뒤집어 <code>errno</code>에 넣고 −1을 돌려줍니다. <code>errno</code>는 커널에는 없는 변수로, C 라이브러리가 정의합니다.</p>
+<p>커널 안에서만 쓰여 유저에게는 보이지 않는 오류 번호도 있습니다. <code>read()</code>가 데이터를 기다리며 잠든 사이에 시그널이 오면 태스크가 깨어나고(<a href="ch03.html">3장</a>), 시스템 콜 함수는 <code>-ERESTARTSYS</code>(−512)를 반환값으로 돌려줍니다. 커널은 유저 모드로 돌아가기 전에 시그널을 처리하면서 이 값을 다른 값으로 바꿉니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/kernel/signal.c#L254" rel="noopener" target="_blank">arch/x86/kernel/signal.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/kernel/signal.c" data-line="254" id="cb11"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb11-1"><span class="dt">static</span> <span class="dt">void</span></span>
 <span id="cb11-2">handle_signal<span class="op">(</span><span class="kw">struct</span> ksignal <span class="op">*</span>ksig<span class="op">,</span> <span class="kw">struct</span> pt_regs <span class="op">*</span>regs<span class="op">)</span></span>
 <span id="cb11-3"><span class="op">{</span></span>
@@ -711,12 +709,12 @@
 <span id="cb11-25">    <span class="op">}</span></span>
 <span id="cb11-26">    <span class="co">/* ... */</span></span>
 <span id="cb11-27"><span class="op">}</span></span></code></pre></div></div>
-<p>시그널 핸들러를 <code>SA_RESTART</code> 없이 등록했다면 유저는 <code>EINTR</code>을 봅니다. <code>SA_RESTART</code>가 있으면 두 줄이 시스템 콜을 <strong>다시 걸어 둡니다</strong>. <code>regs-&gt;ax</code>에 원래 번호(<code>orig_ax</code>)를 되돌려 넣고, <code>regs-&gt;ip</code>를 2 줄입니다. <code>syscall</code> 명령어의 길이가 2바이트이므로, 핸들러가 끝나고 돌아가면 프로그램은 같은 <code>syscall</code> 명령어를 한 번 더 실행합니다. <code>pt_regs</code>에 <code>orig_ax</code>가 따로 있는 까닭이 이것입니다. <code>ax</code>는 반환값으로 덮였기 때문입니다.</p>
+<p>시그널 핸들러를 <code>SA_RESTART</code> 없이 등록했다면 유저 프로그램은 <code>EINTR</code> 오류를 받습니다. <code>SA_RESTART</code>를 지정했다면 코드의 두 줄이 시스템 콜을 <strong>다시 실행하도록 준비합니다</strong>. <code>regs-&gt;ax</code>에 원래 시스템 콜 번호(<code>orig_ax</code>)를 되돌려 넣고, <code>regs-&gt;ip</code>를 2만큼 줄입니다. <code>syscall</code> 명령어의 길이가 2바이트이므로, 핸들러가 끝나고 돌아가면 프로그램은 같은 <code>syscall</code> 명령어를 한 번 더 실행합니다. 번호를 <code>orig_ax</code>에서 가져오는 것은 <code>handle_signal()</code>이 실행될 무렵 <code>ax</code>가 이미 반환값으로 덮어써져 있어서입니다. 진입 코드가 <code>pushq %rax</code>로 번호를 <code>pt_regs</code>의 <code>orig_ax</code> 필드에 따로 저장해 두지 않았다면 시스템 콜을 다시 실행할 수 없었을 것입니다.</p>
 </section>
 <section class="level2" id="vdso">
 <h2><span class="sec-n">19.8</span>커널에 들어오지 않는 시스템 콜: vDSO<a aria-label="이 절의 링크" class="anchor" href="#vdso">#</a></h2>
-<p>시스템 콜은 보통의 함수 호출보다 훨씬 비쌉니다. 모드 전환, 레지스터 저장과 복원에 더해, KPTI가 켜져 있으면 <code>CR3</code>를 두 번 바꾸고, 진입할 때마다 분기 예측기를 다독이는 완화책이 돕니다. 로그 한 줄마다 시각을 찍는 프로그램에게 <code>clock_gettime()</code>의 이 비용은 큽니다.</p>
-<p><strong>vDSO</strong>(virtual dynamic shared object)는 커널이 모든 프로세스의 주소 공간에 매핑해 주는 작은 공유 라이브러리입니다. 코드는 커널 소스에서 빌드되지만 <strong>유저 모드에서 실행됩니다</strong>. 커널은 그 옆에 읽기 전용 데이터 페이지를 매핑하고, 틱마다 현재 시각을 계산하는 데 필요한 값을 거기에 갱신합니다(<a href="ch08.html">8장</a>).</p>
+<p>시스템 콜은 보통의 함수 호출보다 훨씬 비쌉니다. 호출 한 번마다 모드를 전환하고 레지스터를 저장했다가 복원해야 합니다. KPTI가 켜져 있으면 커널은 <code>CR3</code>도 두 번 바꿉니다. 진입할 때마다 분기 예측기 상태를 정리하는 완화책도 실행됩니다. 로그 한 줄마다 시각을 기록하는 프로그램이라면 <code>clock_gettime()</code>을 부를 때마다 드는 이 비용을 무시할 수 없습니다.</p>
+<p><strong>vDSO</strong>(virtual dynamic shared object)는 커널이 모든 프로세스의 주소 공간에 매핑해 주는 작은 공유 라이브러리입니다. 코드는 커널 소스에서 빌드되지만 <strong>유저 모드에서 실행됩니다</strong>. 커널은 vDSO 바로 옆 주소에 유저가 읽기만 할 수 있는 데이터 페이지를 매핑하고, 틱마다 현재 시각을 계산하는 데 필요한 값을 그 페이지에 갱신합니다(<a href="ch08.html">8장</a>).</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/lib/vdso/gettimeofday.c#L170" rel="noopener" target="_blank">lib/vdso/gettimeofday.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="lib/vdso/gettimeofday.c" data-line="170" id="cb12"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb12-1"><span class="dt">static</span> __always_inline</span>
 <span id="cb12-2"><span class="dt">bool</span> do_hres<span class="op">(</span><span class="dt">const</span> <span class="kw">struct</span> vdso_time_data <span class="op">*</span>vd<span class="op">,</span> <span class="dt">const</span> <span class="kw">struct</span> vdso_clock <span class="op">*</span>vc<span class="op">,</span></span>
 <span id="cb12-3">         clockid_t clk<span class="op">,</span> <span class="kw">struct</span> __kernel_timespec <span class="op">*</span>ts<span class="op">)</span></span>
@@ -736,7 +734,7 @@
 <span id="cb12-17"></span>
 <span id="cb12-18">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb12-19"><span class="op">}</span></span></code></pre></div></div>
-<p>락이 없습니다. 커널이 데이터를 고치는 동안 순번을 홀수로 만들어 두므로, 읽는 쪽은 순번을 읽고, 값을 읽고, 순번이 그대로인지 확인해 달라졌으면 다시 읽습니다. <a href="ch14.html">14장</a>의 seqlock과 같은 방법입니다. <code>vdso_get_timestamp()</code>는 CPU의 타임스탬프 카운터를 유저 모드에서 직접 읽어 마지막 갱신 이후 흐른 시간을 더합니다. vDSO가 처리할 수 없는 경우(시계 종류를 지원하지 않거나 클럭 소스를 유저 모드에서 읽을 수 없을 때)에는 <code>false</code>가 돌아오고 진짜 시스템 콜로 넘어갑니다.</p>
+<p>이 코드는 락 없이 <a href="ch14.html">14장</a>의 seqlock과 같은 방법으로 일관된 값을 읽습니다. 커널은 데이터를 고치는 동안 순번을 홀수로 만들어 둡니다. 읽는 쪽은 먼저 순번을 확인하고 값을 읽은 다음, 순번을 다시 확인합니다. 읽는 도중에 커널이 데이터를 고쳤다면 두 순번이 달라지고, <code>vdso_read_retry()</code>가 참을 돌려주어 반복문이 처음부터 다시 실행됩니다. <code>vdso_get_timestamp()</code>는 CPU의 타임스탬프 카운터를 유저 모드에서 직접 읽어, 마지막 갱신 이후 흐른 시간을 더합니다. vDSO가 처리할 수 없는 경우(시계 종류를 지원하지 않거나 클럭 소스를 유저 모드에서 읽을 수 없을 때)에는 <code>do_hres()</code>가 <code>false</code>를 돌려주고, vDSO 함수는 실제 시스템 콜을 호출합니다.</p>
 <figure class="fig" id="fig-vdso-vs-syscall"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 344" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>clock_gettime의 두 경로: vDSO 경로는 유저 모드에서 커널이 갱신해 둔 데이터 페이지를 읽어 끝내고, 시스템 콜 경로는 커널에 들어갔다 나온다</title>
 
@@ -784,10 +782,10 @@
   <text class="t-xs mid" x="655" y="284">레지스터 복원</text>
   <path class="ln" d="M655 292 V320 H109 V304" marker-end="url(#ah)"/>
   <text class="t-xs mid" x="380" y="336">모드 전환 두 번, 레지스터 저장과 복원, 진입마다 도는 완화책</text>
-</svg></div><figcaption><b>그림 19-6</b>같은 <code>clock_gettime()</code> 호출의 두 경로. vDSO 경로는 유저 모드를 떠나지 않습니다.</figcaption></figure>
-<p>v7.3의 x86-64 vDSO가 내보내는 것은 <code>clock_gettime</code>, <code>gettimeofday</code>, <code>time</code>, <code>clock_getres</code>, <code>getcpu</code>, <code>getrandom</code> 등입니다. <code>getrandom</code>은 6.11에 들어왔습니다. 난수 생성기의 상태를 프로세스 쪽 메모리에 두되, 커널이 그 메모리를 <code>fork()</code>나 메모리 압박 때 지워 버릴 수 있게 표시해 두는 방식입니다.</p>
+</svg></div><figcaption><b>그림 19-6</b>vDSO로 처리되는 <code>clock_gettime()</code>은 커널이 갱신해 둔 데이터 페이지를 유저 모드에서 읽고 끝납니다. 같은 값을 시스템 콜로 얻으려면 모드를 두 번 전환하고 레지스터를 저장했다가 복원해야 합니다.</figcaption></figure>
+<p>v7.3의 x86-64 vDSO는 <code>clock_gettime</code>, <code>gettimeofday</code>, <code>time</code>, <code>clock_getres</code>, <code>getcpu</code>, <code>getrandom</code> 등을 내보냅니다. <code>getrandom</code>은 <a href="https://kernelnewbies.org/Linux_6.11#Implement_getrandom.28.29_in_a_vDSO" rel="noopener" target="_blank">6.11부터 vDSO로 처리됩니다</a>. vDSO의 <code>getrandom</code>은 난수 생성기의 상태를 프로세스의 메모리에 저장하되, 커널이 <a href="https://lwn.net/Articles/980447/" rel="noopener" target="_blank"><code>fork()</code> 때나 메모리가 부족할 때 그 메모리를 0으로 지울 수 있도록</a> 표시해 둡니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>vDSO가 어디에 매핑되어 있는지, 시각을 읽는 호출이 정말 시스템 콜을 건너뛰는지 확인합니다.</p>
+<p>vDSO가 매핑된 주소를 확인하고, 시각을 읽는 호출이 실제로 시스템 콜 없이 처리되는지 확인해 봅니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ grep -E 'vdso|vvar' /proc/self/maps
 7ffc3a5f2000-7ffc3a5f6000 r--p 00000000 00:00 0   [vvar]
 7ffc3a5f6000-7ffc3a5f8000 r-xp 00000000 00:00 0   [vdso]
@@ -795,16 +793,15 @@
 $ strace -c date &gt; /dev/null
 % time     seconds  usecs/call     calls    errors syscall
 ...</code></pre></div>
-<p><code>strace -c</code>의 표에 <code>clock_gettime</code>은 나오지 않습니다. <code>date</code>는 시각을 읽었지만 커널에 들어오지 않았기 때문입니다. 시스템 전체에서 누가 시스템 콜을 많이 부르는지는 추적점으로 셉니다.</p>
+<p><code>date</code>는 현재 시각을 읽었는데도 <code>strace -c</code>가 출력한 표에는 <code>clock_gettime</code>이 없습니다. 시각을 읽는 호출은 vDSO의 코드만 실행하고 끝나므로 커널에 진입하지 않습니다. <code>strace</code>는 커널에 진입한 시스템 콜만 볼 수 있습니다. 시스템 전체에서 어떤 프로그램이 시스템 콜을 많이 부르는지는 추적점으로 집계할 수 있습니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># bpftrace -e 'tracepoint:raw_syscalls:sys_enter { @[comm] = count(); }'
 # perf trace -s sleep 1</code></pre></div>
 </div>
-<p>vDSO로 옮길 수 없는 시스템 콜의 비용은 횟수를 줄여서 낮춥니다. <code>readv()</code>·<code>sendmmsg()</code>처럼 여러 건을 한 번에 넘기는 호출이 그렇고, 요청과 완료를 공유 메모리의 링에 쌓아 두고 한 번의 진입으로 처리하는 io_uring이 그 끝에 있습니다(<a href="ch21.html">21장</a>).</p>
+<p>vDSO로 처리할 수 없는 시스템 콜의 비용은 호출 횟수를 줄여서 낮춥니다. <code>readv()</code>나 <code>sendmmsg()</code>는 여러 건의 요청을 한 번의 호출로 전달합니다. 요청과 완료를 공유 메모리의 링 버퍼에 모아 두었다가 한 번의 진입으로 처리하는 io_uring은 이 방법을 가장 철저하게 적용한 인터페이스입니다(<a href="ch21.html">21장</a>).</p>
 </section>
 <section class="level2" id="seccomp">
 <h2><span class="sec-n">19.9</span>문 앞의 검문소: seccomp와 ptrace<a aria-label="이 절의 링크" class="anchor" href="#seccomp">#</a></h2>
-<p>진입 작업의 두 손님을 조금 더 봅니다.</p>
-<p><strong>seccomp</strong>는 프로세스가 스스로에게 거는 시스템 콜 필터입니다. 필터는 작은 BPF 프로그램이고, 입력은 시스템 콜 번호, 아키텍처, 명령어 주소, 인자 여섯 개를 담은 <code>struct seccomp_data</code>입니다. 포인터 인자는 값만 볼 수 있고 가리키는 내용은 읽지 못합니다. 필터의 반환값이 처분을 정합니다.</p>
+<p><strong>seccomp</strong>는 프로세스가 스스로에게 설치하는 시스템 콜 필터입니다. 필터는 작은 BPF 프로그램이고, 시스템 콜 번호, 아키텍처, 명령어 주소, 인자 여섯 개를 담은 <code>struct seccomp_data</code>를 입력으로 받습니다. 필터는 포인터 인자의 값(주소)만 볼 수 있고, 그 주소가 가리키는 내용은 읽지 못합니다. 커널은 필터의 반환값에 따라 시스템 콜을 어떻게 처리할지 정합니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 50%"/>
@@ -831,7 +828,7 @@ $ strace -c date &gt; /dev/null
 </tr>
 <tr class="even">
 <td><code>SECCOMP_RET_USER_NOTIF</code></td>
-<td>태스크를 멈추고 감독 프로세스에 알림. 감독 쪽이 대신 처리하고 결과를 정함</td>
+<td>태스크를 멈추고 감독 프로세스에 알림. 감독 프로세스가 대신 처리하고 결과를 정함</td>
 </tr>
 <tr class="odd">
 <td><code>SECCOMP_RET_KILL_PROCESS</code></td>
@@ -839,7 +836,7 @@ $ strace -c date &gt; /dev/null
 </tr>
 </tbody>
 </table></div>
-<p>한 번 건 필터는 풀 수 없고 <code>fork()</code>와 <code>execve()</code>를 넘어 이어집니다. 컨테이너 런타임, 브라우저의 렌더러 프로세스, systemd의 서비스 격리가 이것으로 "이 프로세스가 부를 수 있는 시스템 콜"의 목록을 좁힙니다. 커널의 공격 표면은 시스템 콜 전체이므로, 쓰지 않는 문을 닫아 두는 것입니다.</p>
+<p>한 번 설치한 필터는 제거할 수 없고, <code>fork()</code>로 만든 자식 프로세스에 상속되며 <code>execve()</code> 뒤에도 유지됩니다. 컨테이너 런타임, 브라우저의 렌더러 프로세스, systemd의 서비스 격리 기능이 seccomp로 "이 프로세스가 부를 수 있는 시스템 콜"의 목록을 제한합니다. 커널의 공격 표면은 시스템 콜 전체이므로, 쓰지 않는 시스템 콜을 막으면 공격 표면이 그만큼 줄어듭니다.</p>
 <figure class="fig" id="fig-entry-work"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 300" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>시스템 콜 진입 작업의 순서와 seccomp의 처분: ptrace 보고, seccomp 필터, 추적점과 감사를 거쳐 본체로 가며, 필터의 반환값에 따라 통과, 오류 반환, SIGSYS, 감독 프로세스 통지, 프로세스 종료로 갈린다</title>
 
@@ -902,13 +899,13 @@ $ strace -c date &gt; /dev/null
   <text class="t-xs mid" x="672" y="246">프로세스 종료</text>
 
   <text class="t-s mid" x="380" y="284">ALLOW가 아니면 본체는 실행되지 않는다. ptrace 다음에 검사하므로 추적자가 바꾼 값도 걸러진다</text>
-</svg></div><figcaption><b>그림 19-7</b>진입 작업의 순서와 seccomp의 처분. 필터가 통과시키지 않으면 시스템 콜 본체는 실행되지 않습니다.</figcaption></figure>
-<p><strong>ptrace</strong>는 한 프로세스가 다른 프로세스를 멈추고 들여다보는 장치입니다. <code>strace</code>는 대상에 <code>PTRACE_SYSCALL</code>을 걸어 둡니다. 그러면 대상의 <code>syscall_work</code>에 <code>SYSCALL_WORK_SYSCALL_TRACE</code>가 서고, 대상은 시스템 콜에 들어올 때와 나갈 때마다 멈춰 <code>strace</code>를 깨웁니다. <code>strace</code>는 대상의 <code>pt_regs</code>를 읽어 번호와 인자를 출력하고 대상을 다시 보냅니다. 시스템 콜 한 번에 컨텍스트 스위치가 네 번 끼어드는 셈이라, <code>strace</code>를 붙인 프로그램은 눈에 띄게 느려집니다. 운영 중인 시스템에서는 추적점이나 <code>perf trace</code>가 낫습니다.</p>
+</svg></div><figcaption><b>그림 19-7</b>진입 작업이 처리되는 순서와 seccomp 필터의 처분입니다. 필터가 허용하지 않으면 시스템 콜 본체는 실행되지 않습니다.</figcaption></figure>
+<p><strong>ptrace</strong>는 한 프로세스가 다른 프로세스를 멈추고 그 상태를 읽거나 고치는 기능입니다. <code>strace</code>는 추적 대상에 <code>PTRACE_SYSCALL</code> 요청을 보냅니다. 그러면 대상의 <code>syscall_work</code>에 <code>SYSCALL_WORK_SYSCALL_TRACE</code> 비트가 켜지고, 대상은 시스템 콜에 들어올 때와 나갈 때마다 멈춰서 <code>strace</code>를 깨웁니다. <code>strace</code>는 대상의 <code>pt_regs</code>를 읽어 번호와 인자를 출력한 뒤 대상을 다시 실행시킵니다. 시스템 콜 한 번마다 컨텍스트 스위치가 네 번 더 일어나므로, <code>strace</code>로 추적하는 프로그램은 눈에 띄게 느려집니다. 운영 중인 시스템에서는 추적점이나 <code>perf trace</code>를 쓰는 편이 낫습니다.</p>
 </section>
 <section class="level2" id="design">
 <h2><span class="sec-n">19.10</span>새 시스템 콜을 설계하는 법<a aria-label="이 절의 링크" class="anchor" href="#design">#</a></h2>
-<p>시스템 콜은 한 번 릴리스에 들어가면 <strong>영원히</strong> 지원해야 합니다. 번호만이 아니라 인자의 뜻, 구조체의 배치, 오류 번호까지입니다(<a href="ch26.html">26장</a>). 고칠 수 없다면 처음부터 늘릴 자리를 마련해 두어야 합니다. <code>Documentation/process/adding-syscalls.rst</code>는 지난 실수에서 얻은 규칙을 적어 둔 문서입니다. 문서는 <code>dup2</code>/<code>dup3</code>, <code>pipe</code>/<code>pipe2</code>, <code>renameat</code>/<code>renameat2</code>를 "그렇게 하지 않아서 뒤따라 생긴 시스템 콜"의 예로 듭니다.</p>
-<p><strong><code>flags</code> 인자를 두고, 모르는 비트는 거절한다.</strong> v7.3에서 가장 번호가 큰 시스템 콜이 본보기입니다.</p>
+<p>시스템 콜은 한 번 릴리스에 포함되면 <strong>영원히</strong> 지원해야 합니다. 번호는 물론이고 인자의 뜻, 구조체의 배치, 오류 번호까지 바꿀 수 없습니다(<a href="ch26.html">26장</a>). 나중에 고칠 수 없다면 처음부터 확장할 수 있게 설계해야 합니다. <code>Documentation/process/adding-syscalls.rst</code>는 지난 실수에서 얻은 규칙을 정리한 문서입니다. 이 문서는 <code>dup2</code>/<code>dup3</code>, <code>pipe</code>/<code>pipe2</code>, <code>renameat</code>/<code>renameat2</code> 등을 "확장을 미리 계획하지 않아서 뒤따라 생긴 시스템 콜"의 예로 듭니다.</p>
+<p><strong><code>flags</code> 인자를 두고, 모르는 비트는 거절한다.</strong> v7.3에서 번호가 가장 큰 시스템 콜인 <code>fchroot()</code>가 좋은 예입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/fs/open.c#L621" rel="noopener" target="_blank">fs/open.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="fs/open.c" data-line="621" id="cb15"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb15-1">SYSCALL_DEFINE2<span class="op">(</span>fchroot<span class="op">,</span> <span class="dt">int</span><span class="op">,</span> fd<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">int</span><span class="op">,</span> flags<span class="op">)</span></span>
 <span id="cb15-2"><span class="op">{</span></span>
 <span id="cb15-3">    <span class="kw">struct</span> path path<span class="op">;</span></span>
@@ -918,8 +915,8 @@ $ strace -c date &gt; /dev/null
 <span id="cb15-7">        <span class="cf">return</span> <span class="op">-</span>EINVAL<span class="op">;</span></span>
 <span id="cb15-8">    <span class="co">/* ... */</span></span>
 <span id="cb15-9"><span class="op">}</span></span></code></pre></div></div>
-<p>지금은 쓰는 플래그가 하나도 없는데도 인자를 두고, 0이 아니면 <code>-EINVAL</code>입니다. 거절이 핵심입니다. 모르는 비트를 조용히 무시하면, 프로그램들이 쓰레기 값을 넣은 채로 굳어져 나중에 그 비트에 뜻을 줄 수 없게 됩니다. <code>open()</code>의 플래그가 이 실수를 했습니다.</p>
-<p><strong>인자가 많으면 크기를 실은 구조체로 받는다.</strong> 구조체에 필드를 덧붙일 수 있게, 유저가 자기가 아는 구조체의 크기를 함께 넘깁니다.</p>
+<p><code>fchroot()</code>는 지금 정의된 플래그가 하나도 없는데도 <code>flags</code> 인자를 받고, 그 값이 0이 아니면 <code>-EINVAL</code>을 돌려줍니다. 모르는 비트를 거절하지 않고 조용히 무시하면, 쓰지 않는 비트에 쓰레기 값을 넣는 프로그램이 생겨도 아무 문제 없이 동작합니다. 그러면 나중에 커널이 그 비트에 새 뜻을 주는 순간 그런 프로그램들이 오동작하므로, 그 비트를 새 기능에 쓰기 어려워집니다. <a href="https://lwn.net/Articles/588444/" rel="noopener" target="_blank"><code>open()</code>의 플래그 처리</a>가 이런 실수를 한 예입니다.</p>
+<p><strong>인자가 많으면 구조체에 묶어 크기와 함께 받는다.</strong> 나중에 구조체에 필드를 추가할 수 있도록, 유저 프로그램은 자기가 아는 구조체의 크기를 함께 넘깁니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/uaccess.h#L392" rel="noopener" target="_blank">include/linux/uaccess.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/uaccess.h" data-line="392" id="cb16"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb16-1"><span class="dt">static</span> __always_inline __must_check <span class="dt">int</span></span>
 <span id="cb16-2">copy_struct_from_user<span class="op">(</span><span class="dt">void</span> <span class="op">*</span>dst<span class="op">,</span> <span class="dt">size_t</span> ksize<span class="op">,</span> <span class="dt">const</span> <span class="dt">void</span> __user <span class="op">*</span>src<span class="op">,</span></span>
 <span id="cb16-3">              <span class="dt">size_t</span> usize<span class="op">)</span></span>
@@ -940,9 +937,9 @@ $ strace -c date &gt; /dev/null
 <span id="cb16-18">        <span class="cf">return</span> <span class="op">-</span>EFAULT<span class="op">;</span></span>
 <span id="cb16-19">    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb16-20"><span class="op">}</span></span></code></pre></div></div>
-<p>옛 프로그램이 새 커널을 부르면(<code>usize &lt; ksize</code>) 모자란 뒷부분을 0으로 채웁니다. 새 필드는 0이 "예전과 같은 동작"을 뜻하도록 설계합니다. 새 프로그램이 옛 커널을 부르면(<code>usize &gt; ksize</code>) 커널이 모르는 뒷부분이 전부 0인지 확인하고, 아니면 <code>-E2BIG</code>입니다. 어느 방향으로 버전이 어긋나도 동작합니다. <code>clone3()</code>와 <code>openat2()</code>가 이 함수로 인자를 받습니다.</p>
-<p><strong>커널 객체는 파일 디스크립터로 가리킨다.</strong> 새 종류의 핸들을 만들지 않습니다. fd는 <code>poll()</code>로 기다릴 수 있고, 다른 프로세스에 넘길 수 있고, 닫으면 정리된다는 의미가 이미 정해져 있습니다. PID 대신 <code>pidfd</code>를 쓰는 최근의 API가 이 규칙을 따른 것입니다. fd를 새로 돌려준다면 <code>O_CLOEXEC</code>에 해당하는 플래그도 함께 받습니다.</p>
-<p><strong>경로를 받는다면 <code>*at()</code> 꼴로 만든다.</strong> 기준 디렉터리의 fd를 함께 받으면 "현재 디렉터리"라는 프로세스 전역 상태에 기대지 않아도 됩니다.</p>
+<p>옛 프로그램이 새 커널을 부르면(<code>usize &lt; ksize</code>) 커널은 유저가 넘기지 않은 뒷부분을 0으로 채웁니다. 따라서 새 필드는 값이 0일 때 "예전과 같은 동작"을 뜻하도록 설계해야 합니다. 프로그램이 커널보다 새 버전이라면(<code>usize &gt; ksize</code>) 구조체 뒷부분에 커널이 모르는 필드가 있습니다. 커널은 그 부분이 모두 0이면 프로그램이 새 기능을 쓰지 않은 것으로 보고 받아들이지만, 0이 아닌 바이트가 하나라도 있으면 <code>-E2BIG</code>를 돌려줍니다. 덕분에 프로그램과 커널 가운데 어느 쪽이 더 새 버전이든 커널이 구조체를 잘못 해석하는 일은 없습니다. <code>clone3()</code>와 <code>openat2()</code>가 이 함수로 인자를 받습니다.</p>
+<p><strong>커널 객체는 파일 디스크립터로 가리킨다.</strong> 새 종류의 핸들을 만들지 않습니다. fd로 할 수 있는 일은 이미 정해져 있습니다. <code>poll()</code>로 이벤트를 기다릴 수 있고, 다른 프로세스에 넘길 수 있으며, fd를 닫으면 자원이 정리됩니다. 프로세스를 PID 대신 <code>pidfd</code>로 가리키는 최근의 API도 이 규칙을 따릅니다. 새 fd를 돌려주는 시스템 콜이라면 <code>O_CLOEXEC</code>에 해당하는 플래그도 받아야 합니다.</p>
+<p><strong>경로를 받는다면 <code>*at()</code> 꼴로 만든다.</strong> 기준 디렉터리의 fd를 함께 받으면, 시스템 콜이 "현재 디렉터리"라는 프로세스 전역 상태에 의존하지 않아도 됩니다.</p>
 <figure class="fig" id="fig-open-evolution"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 286" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>파일을 여는 시스템 콜의 세 세대: open은 기준 디렉터리가 없고, openat은 dfd를 더했지만 늘릴 자리가 없고, openat2는 크기가 실린 구조체를 받아 확장할 수 있다</title>
 
@@ -977,44 +974,44 @@ $ strace -c date &gt; /dev/null
   <text class="t-s t-ink" x="526" y="204">resolve · 경로 해석 제한</text>
 
   <text class="t-s mid" x="380" y="264">세 번호 모두 v7.3의 표에 남아 있다. 옛 프로그램은 옛 번호를 그대로 부른다</text>
-</svg></div><figcaption><b>그림 19-8</b>파일을 여는 시스템 콜의 세 세대. 앞 세대에 빠진 것이 다음 세대의 인자로 붙었고, 셋째에 이르러 더 늘릴 수 있는 꼴이 되었습니다.</figcaption></figure>
-<p><code>open()</code>의 역사가 이 규칙들의 요약입니다. <code>open(path, flags, mode)</code>은 기준 디렉터리를 정할 수 없어 2.6.16에 <code>openat(dfd, path, flags, mode)</code>가 생겼습니다. <code>openat()</code>은 모르는 플래그를 거절하지 않고 인자를 더 붙일 자리도 없어, 경로 해석을 제한하는 옵션(<code>RESOLVE_BENEATH</code> 등)을 넣으려 했을 때 또 새 번호가 필요했습니다. 5.6의 <code>openat2(dfd, path, how, size)</code>는 구조체 <code>open_how</code>와 그 크기를 받고, 모르는 플래그를 거절합니다. 세 번호 모두 v7.3의 표에 살아 있습니다(2, 257, 437).</p>
+</svg></div><figcaption><b>그림 19-8</b>파일을 여는 시스템 콜의 세 세대입니다. 앞 세대에 없던 기능이 다음 세대에서 인자로 추가되었고, 셋째 세대인 <code>openat2()</code>부터 인자를 확장할 수 있는 형태가 되었습니다.</figcaption></figure>
+<p><code>open()</code> 계열의 역사를 보면 이 규칙들이 왜 생겼는지 알 수 있습니다. <code>open(path, flags, mode)</code>은 기준 디렉터리를 지정할 수 없어서, 2.6.16에 <code>openat(dfd, path, flags, mode)</code>가 추가되었습니다. 그런데 <code>openat()</code>은 <a href="https://man7.org/linux/man-pages/man2/openat2.2.html" rel="noopener" target="_blank">모르는 플래그를 무시하고</a> 인자를 더 추가할 방법도 없었습니다. 이 때문에 경로 해석을 제한하는 옵션(<code>RESOLVE_BENEATH</code> 등)을 넣으려 했을 때 또 새 번호가 필요했습니다. 5.6에 추가된 <code>openat2(dfd, path, how, size)</code>는 구조체 <code>open_how</code>와 그 크기를 받고, 모르는 플래그를 거절합니다. 세 시스템 콜은 모두 v7.3의 표에 그대로 있습니다(2, 257, 437번).</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>이 규칙들은 "내보낸 인터페이스는 못 바꾼다"는 전제 하나에서 나옵니다. 못 바꾼다면 두 가지를 처음부터 넣어야 합니다. 하나는 <strong>늘릴 자리</strong>(쓰지 않는 플래그 비트, 크기가 실린 구조체)이고, 다른 하나는 <strong>엄격한 거절</strong>(모르는 입력은 오류)입니다. 뒤쪽이 덜 직관적이지만 더 중요합니다. 관대한 인터페이스는 잘못된 입력에 의존하는 사용자를 만들고, 그 사용자가 생기는 순간 그 잘못된 입력도 지켜야 할 약속이 됩니다. 네트워크 프로토콜, 파일 형식, 라이브러리 API처럼 양쪽을 동시에 고칠 수 없는 모든 경계에 같은 규칙이 통합니다.</p>
+<p>이 규칙들은 모두 "공개한 인터페이스는 바꿀 수 없다"는 전제에서 나옵니다. 바꿀 수 없는 인터페이스라면 나중에 기능을 더할 <strong>확장 수단</strong>을 처음부터 갖춰야 합니다. 아직 쓰지 않는 플래그 비트와 크기를 함께 넘기는 구조체가 그런 수단입니다. 모르는 입력은 오류로 처리하는 <strong>엄격한 거절</strong>도 첫 버전부터 지켜야 합니다. 엄격한 거절은 확장 수단보다 덜 직관적이지만 더 중요합니다. 인터페이스가 잘못된 입력을 너그럽게 받아 주면 그 동작에 의존하는 사용자가 생깁니다. 그 뒤로는 잘못된 입력을 처리하는 방식까지 지켜야 할 약속이 됩니다. 네트워크 프로토콜, 파일 형식, 라이브러리 API처럼 양쪽을 동시에 고칠 수 없는 인터페이스에는 모두 같은 규칙이 적용됩니다.</p>
 </div>
 <div class="history"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-branch"></use></svg>변천사</div>
 <dl>
 <dt>2.6.16 · 2006</dt>
 <dd>
-<code>openat()</code>을 비롯한 <code>*at()</code> 계열.
+<a href="https://kernelnewbies.org/Linux_2_6_16" rel="noopener" target="_blank"><code>openat()</code>을 비롯한 <code>*at()</code> 계열 시스템 콜</a>이 등장합니다. 이 시스템 콜들은 상대 경로를 현재 디렉터리 대신 인자로 받은 디렉터리 fd를 기준으로 해석합니다.
 </dd>
 <dt>2.6.27 · 2008</dt>
 <dd>
-<code>pipe2()</code>, <code>dup3()</code> 등 플래그 인자를 덧붙인 변종들.
+<code>pipe2()</code>, <code>dup3()</code>처럼 <a href="https://lwn.net/Articles/585415/" rel="noopener" target="_blank">플래그 인자를 추가한 변종 시스템 콜</a>이 생깁니다.
 </dd>
 <dt>3.5 · 2012</dt>
 <dd>
-seccomp 필터 모드.
+BPF 프로그램으로 시스템 콜을 거르는 <a href="https://kernelnewbies.org/Linux_3.5#Seccomp-based_system_call_filtering" rel="noopener" target="_blank">seccomp 필터 모드</a>가 도입됩니다.
 </dd>
 <dt>5.0 · 2019</dt>
 <dd>
-seccomp 유저 통지(<code>SECCOMP_RET_USER_NOTIF</code>).
+seccomp 필터가 고를 수 있는 처분에 <a href="https://kernelnewbies.org/Linux_5.0#Security" rel="noopener" target="_blank">유저 통지</a>(<code>SECCOMP_RET_USER_NOTIF</code>)가 더해집니다. 이 처분을 받은 시스템 콜은 감독 프로세스가 대신 처리합니다.
 </dd>
 <dt>5.3 · 2019</dt>
 <dd>
-<code>clone3()</code>. 크기를 실은 구조체로 인자를 받습니다.
+<code>clone()</code>의 인자를 구조체와 그 크기로 받는 <a href="https://github.com/torvalds/linux/commit/7f192e3cd316ba58c88dfa26796cf77789dd9872" rel="noopener" target="_blank"><code>clone3()</code></a>가 병합됩니다.
 </dd>
 <dt>5.6 · 2020</dt>
 <dd>
-<code>openat2()</code>.
+<a href="https://kernelnewbies.org/Linux_5.6#Core_.28various.29" rel="noopener" target="_blank"><code>openat2()</code></a>로 경로 해석을 제한할 수 있게 됩니다.
 </dd>
 <dt>6.9 · 2024</dt>
 <dd>
-x86의 디스패치가 함수 포인터 표에서 <code>switch</code> 문으로 바뀝니다.
+x86이 함수 포인터 표 대신 <a href="https://github.com/torvalds/linux/commit/1e3ad78334a69b36e107232e337f9d693dcc9df2" rel="noopener" target="_blank"><code>switch</code> 문으로 시스템 콜을 디스패치하기 시작합니다</a>.
 </dd>
 <dt>6.11 · 2024</dt>
 <dd>
-vDSO의 <code>getrandom()</code>.
+vDSO가 내보내는 함수 목록에 <a href="https://kernelnewbies.org/Linux_6.11#Implement_getrandom.28.29_in_a_vDSO" rel="noopener" target="_blank"><code>getrandom()</code></a>이 포함됩니다.
 </dd>
 </dl>
 </div>
@@ -1022,43 +1019,43 @@ vDSO의 <code>getrandom()</code>.
 <section class="level2" id="summary">
 <h2>정리<a aria-label="이 절의 링크" class="anchor" href="#summary">#</a></h2>
 <ul>
-<li>64비트 x86의 시스템 콜은 <code>syscall</code> 명령어로 들어옵니다. CPU는 <code>rip</code>와 플래그를 레지스터에 옮기고 뛸 뿐이고, 스택 전환과 레지스터 저장은 <code>entry_SYSCALL_64</code>가 합니다.</li>
-<li>유저의 레지스터는 커널 스택에 <code>struct pt_regs</code>로 쌓입니다. 인자 읽기, 반환값 쓰기, ptrace, 재시작이 모두 이 구조체를 통합니다.</li>
-<li><code>do_syscall_64()</code>는 공용 진입 작업(ptrace, seccomp, 추적), 디스패치, 공용 복귀 작업(스케줄, 시그널)의 세 단계입니다.</li>
-<li>v7.3의 x86은 번호를 <code>switch</code> 문으로 함수에 연결합니다. 표는 <code>syscall_64.tbl</code>이고 번호는 다시 쓰지 않습니다.</li>
-<li><code>SYSCALL_DEFINEn</code>은 <code>pt_regs</code>에서 인자를 꺼내는 함수, 타입을 맞추는 함수, 본체를 만들어 냅니다.</li>
-<li>유저 메모리는 <code>copy_from_user()</code> 계열로만 읽습니다. 주소를 유저 영역으로 누르고, SMAP을 잠깐 풀고, 폴트는 예외 테이블로 복구합니다.</li>
-<li>vDSO는 일부 시스템 콜을 유저 모드에서 끝냅니다.</li>
-<li>새 시스템 콜에는 <code>flags</code>와 크기가 실린 구조체를 넣고 모르는 입력은 거절합니다. 한 번 내보내면 바꿀 수 없기 때문입니다.</li>
+<li>64비트 x86 프로그램은 <code>syscall</code> 명령어로 시스템 콜을 부릅니다. CPU는 <code>rip</code>와 플래그를 레지스터에 복사하고 진입점으로 점프할 뿐이고, 스택 전환과 레지스터 저장은 <code>entry_SYSCALL_64</code>가 합니다.</li>
+<li>유저의 레지스터 값은 커널 스택에 <code>struct pt_regs</code> 형태로 저장됩니다. 인자 읽기, 반환값 쓰기, ptrace, 시스템 콜 재시작이 모두 이 구조체를 사용합니다.</li>
+<li><code>do_syscall_64()</code>는 공용 진입 작업(ptrace, seccomp, 추적), 디스패치, 공용 복귀 작업(스케줄, 시그널)을 차례로 실행합니다.</li>
+<li>빌드 과정에서 <code>syscall_64.tbl</code>의 각 줄이 <code>switch</code> 문의 <code>case</code>가 되므로, v7.3의 x86은 함수 포인터 표 없이 번호에 맞는 함수를 직접 호출합니다. 옛 바이너리가 계속 실행되어야 하므로, 이미 쓰인 번호는 새 시스템 콜에 다시 배정되지 않습니다.</li>
+<li><code>SYSCALL_DEFINEn</code>은 <code>pt_regs</code>에서 인자를 꺼내는 함수, 타입을 맞추는 함수, 본체 함수를 만들어 냅니다.</li>
+<li>커널은 유저 메모리를 <code>copy_from_user()</code> 계열 함수로만 읽습니다. x86-64에서 이 함수들은 유저 영역 밖의 주소를 상한값으로 바꾸고, SMAP이 금지하는 유저 페이지 접근을 복사하는 동안만 허용합니다. 페이지를 채울 수 없는 폴트가 나면 커널은 예외 테이블에 적힌 주소에서 실행을 이어 갑니다.</li>
+<li>vDSO는 <code>clock_gettime()</code> 같은 일부 시스템 콜을 커널에 진입하지 않고 유저 모드에서 처리합니다.</li>
+<li>공개한 시스템 콜은 나중에 고칠 수 없으므로, 새 시스템 콜은 <code>flags</code> 인자나 크기를 함께 넘기는 구조체로 처음부터 확장할 방법을 마련하고 모르는 입력은 거절하도록 설계합니다.</li>
 </ul>
 </section>
 <section class="level2" id="quiz">
 <h2>확인 문제<a aria-label="이 절의 링크" class="anchor" href="#quiz">#</a></h2>
 <div class="quiz"><div class="q"><div class="q-body">
-<p><code>entry_SYSCALL_64</code>의 첫 명령어가 <code>swapgs</code>여야 하는 까닭은 무엇입니까? 이 명령어 전에 커널이 할 수 없는 일은 무엇입니까?</p>
+<p><code>entry_SYSCALL_64</code>는 왜 <code>swapgs</code>로 시작해야 합니까? <code>swapgs</code>를 실행하기 전의 커널이 할 수 없는 일과 함께 설명해 보세요.</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>syscall</code> 명령어는 스택도 바꾸지 않고 레지스터도 저장하지 않으므로, 진입 직후에는 유저의 <code>rsp</code>를 쥐고 있고 자유롭게 쓸 레지스터가 없습니다. 커널 스택의 위치는 CPU별 변수에 있고, CPU별 변수는 <code>gs</code> 베이스를 기준으로 접근합니다. <code>swapgs</code>로 <code>gs</code>를 커널 값으로 바꾸기 전에는 CPU별 데이터에 접근할 수 없으므로, 유저의 <code>rsp</code>를 치워 둘 곳도 커널 스택 주소를 읽을 곳도 없습니다.</p>
+<p>진입한 커널은 무엇보다 먼저 유저의 <code>rsp</code>를 보관하고 커널 스택으로 전환해야 합니다. 그런데 <code>syscall</code> 명령어는 스택을 바꾸지도, 레지스터를 저장하지도 않으므로, 진입 직후의 커널에는 임시로 쓸 수 있는 레지스터도 스택도 없습니다. 유저의 <code>rsp</code>를 보관할 <code>tss.sp2</code>와 커널 스택 주소를 담은 <code>cpu_current_top_of_stack</code>은 둘 다 CPU별 변수이고, CPU별 변수에는 <code>gs</code> 베이스를 기준으로 접근합니다. <code>swapgs</code>로 <code>gs</code>를 커널 값으로 바꾸기 전에는 CPU별 데이터에 접근할 수 없으니, 유저의 <code>rsp</code>를 보관하는 일도 커널 스택으로 전환하는 일도 할 수 없습니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>x86-64에서 존재하지 않는 번호 9999로 <code>syscall</code>을 부르면 <code>-ENOSYS</code>가 돌아옵니다. v7.3의 코드에서 이 값이 만들어질 수 있는 자리 두 곳을 찾아보세요.</p>
+<p>x86-64에서 존재하지 않는 번호 9999로 <code>syscall</code>을 부르면 <code>-ENOSYS</code>가 돌아옵니다. v7.3의 코드에서 <code>-ENOSYS</code>를 만들 수 있는 곳 두 군데를 찾고, 9999번 호출에서는 그 가운데 어느 곳이 이 값을 만드는지도 답해 보세요.</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>첫째, 어셈블리 진입 코드의 <code>PUSH_AND_CLEAR_REGS rax=$-ENOSYS</code>가 <code>pt_regs-&gt;ax</code>를 미리 <code>-ENOSYS</code>로 채워 둡니다. <code>do_syscall_x64()</code>는 <code>nr &lt; NR_syscalls</code>가 거짓이면 아무것도 하지 않으므로(x32 범위에도 들지 않으면) 이 값이 그대로 유저에게 돌아갑니다. 9999가 이 경우입니다. 둘째, 번호가 범위 안이지만 표에 함수가 없는 경우에는 <code>x64_sys_call()</code>의 <code>default</code>가 <code>__x64_sys_ni_syscall()</code>을 불러 <code>-ENOSYS</code>를 돌려줍니다.</p>
+<p>첫째, 어셈블리 진입 코드의 <code>PUSH_AND_CLEAR_REGS rax=$-ENOSYS</code>가 <code>pt_regs-&gt;ax</code>에 미리 <code>-ENOSYS</code>를 써 둡니다. <code>do_syscall_x64()</code>는 <code>nr &lt; NR_syscalls</code>가 거짓이면 아무것도 하지 않으므로, 번호가 x32 범위에도 해당하지 않으면 이 값이 그대로 유저에게 돌아갑니다. 9999가 이 경우입니다. 둘째, 번호가 범위 안이지만 표에 함수가 없으면 <code>x64_sys_call()</code>의 <code>default</code>가 <code>__x64_sys_ni_syscall()</code>을 불러 <code>-ENOSYS</code>를 돌려줍니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>인자가 둘인 시스템 콜을 부르면서 <code>rdx</code>, <code>r10</code>에 임의의 값을 넣어 두었습니다. 이 값은 시스템 콜 본체(<code>__do_sys_*</code>)에 전달됩니까? 어느 코드가 그것을 정합니까?</p>
+<p>인자가 둘인 시스템 콜을 부르면서 <code>rdx</code>, <code>r10</code>에 임의의 값을 넣어 두었습니다. 이 값은 시스템 콜 본체(<code>__do_sys_*</code>)에 전달됩니까? 어느 코드가 그 여부를 정합니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>전달되지 않습니다. <code>SYSCALL_DEFINE2</code>가 만든 <code>__x64_sys_*()</code> 스텁은 <code>SC_X86_64_REGS_TO_ARGS</code>로 <code>regs-&gt;di</code>와 <code>regs-&gt;si</code>만 꺼내 <code>__se_sys_*()</code>에 넘깁니다. 나머지 레지스터 값은 <code>pt_regs</code>에 저장되어 있을 뿐 어떤 함수의 인자로도 쓰이지 않습니다. 게다가 진입 코드의 <code>PUSH_AND_CLEAR_REGS</code>가 실제 레지스터를 0으로 지웠으므로, 추측 실행으로도 그 값이 커널 코드에 흘러들지 않습니다.</p>
+<p>전달되지 않습니다. <code>SYSCALL_DEFINE2</code>가 만든 <code>__x64_sys_*()</code> 스텁은 <code>SC_X86_64_REGS_TO_ARGS</code>로 <code>regs-&gt;di</code>와 <code>regs-&gt;si</code>만 꺼내 <code>__se_sys_*()</code>에 넘깁니다. 나머지 레지스터 값은 <code>pt_regs</code>에 저장되어 있을 뿐 어떤 함수의 인자로도 쓰이지 않습니다. 게다가 진입 코드의 <code>PUSH_AND_CLEAR_REGS</code>가 실제 레지스터를 0으로 지웠으므로, 추측 실행 중에도 커널 코드가 그 값을 쓸 수 없습니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p><code>copy_from_user(kbuf, ubuf, 4096)</code>에서 <code>ubuf</code>의 앞 100바이트만 매핑되어 있고 그 뒤는 어떤 VMA에도 속하지 않습니다. 반환값은 얼마이고, <code>kbuf</code>의 내용은 어떻게 됩니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>100바이트를 복사한 뒤 <code>rep movsb</code>가 폴트를 냅니다. 주소가 VMA 밖이므로 페이지 폴트 핸들러는 <code>fixup_exception()</code>으로 가고, 예외 테이블이 가리키는 <code>2:</code> 레이블에서 실행이 이어집니다. <code>rcx</code>에 남은 3996이 반환값입니다. <code>_inline_copy_from_user()</code>는 <code>res</code>가 0이 아니므로 <code>memset(to + (n - res), 0, res)</code>로 <code>kbuf</code>의 나머지 3996바이트를 0으로 채웁니다. 커널 스택이나 힙에 있던 이전 내용이 유저에게 새어 나가지 않게 하려는 것입니다. 호출한 쪽은 보통 반환값이 0이 아니면 <code>-EFAULT</code>를 돌려줍니다.</p>
+<p>100바이트를 복사한 뒤 <code>rep movsb</code>가 폴트를 냅니다. 주소가 어떤 VMA에도 속하지 않으므로 페이지 폴트 핸들러는 <code>fixup_exception()</code>을 부르고, 실행은 예외 테이블에 적힌 <code>2:</code> 레이블에서 이어집니다. <code>rcx</code>가 세고 있던 남은 바이트 수 3996이 반환값입니다. <code>_inline_copy_from_user()</code>는 <code>res</code>가 0이 아니므로 <code>memset(to + (n - res), 0, res)</code>로 <code>kbuf</code>의 나머지 3996바이트를 0으로 채웁니다. 0으로 채우지 않으면 <code>kbuf</code>에 남아 있던 커널 스택이나 힙의 이전 내용이 나중에 유저에게 유출될 수 있습니다. 이 복사를 요청한 시스템 콜은 3996을 보고 복사가 중간에 실패했음을 알게 되고, 대개 <code>-EFAULT</code> 오류로 끝납니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p><code>openat2()</code>를 아는 새 프로그램이 <code>open_how</code>에 커널이 모르는 새 필드를 채워 옛 커널을 불렀습니다. 커널은 어떻게 반응하고, 이 동작이 "조용히 무시"보다 나은 까닭은 무엇입니까?</p>
+<p>새 프로그램이 옛 커널에서 <code>openat2()</code>를 부르면서, 그 커널이 모르는 <code>open_how</code>의 새 필드에 0이 아닌 값을 넣었습니다. 커널은 어떻게 반응합니까? 새 필드를 "조용히 무시하기"보다 이렇게 반응하는 편이 나은 이유도 설명해 보세요.</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>usize &gt; ksize</code>이므로 <code>copy_struct_from_user()</code>가 <code>check_zeroed_user()</code>로 커널이 모르는 뒷부분을 검사하고, 0이 아닌 바이트가 있으므로 <code>-E2BIG</code>를 돌려줍니다. 프로그램은 이 커널이 그 기능을 지원하지 않는다는 것을 알고 다른 방법을 쓸 수 있습니다. 조용히 무시했다면 프로그램은 요청이 받아들여졌다고 믿습니다. 그 필드가 "이 디렉터리 밖으로 나가지 마라" 같은 보안 제약이었다면, 제약 없이 파일이 열리는 사고가 됩니다.</p>
+<p>옛 커널이 아는 <code>open_how</code>는 프로그램이 넘긴 것보다 작아서 <code>usize &gt; ksize</code>가 됩니다. <code>copy_struct_from_user()</code>는 커널이 모르는 뒷부분을 <code>check_zeroed_user()</code>로 검사하다가 0이 아닌 바이트를 발견하고 <code>-E2BIG</code>를 돌려줍니다. 프로그램은 이 오류를 보고 커널이 그 기능을 지원하지 않는다는 것을 알 수 있고, 다른 방법을 쓸 수 있습니다. 커널이 새 필드를 조용히 무시했다면 프로그램은 요청이 받아들여졌다고 믿습니다. 그 필드가 "이 디렉터리 밖의 파일은 열지 마라" 같은 보안 제약이었다면, 제약이 적용되지 않은 채 파일이 열리는 사고가 납니다.</p>
 </div></details></div></div>
 
 
@@ -1094,7 +1091,7 @@ vDSO의 <code>getrandom()</code>.
 </dd>
 <dt>SMAP</dt>
 <dd>
-커널 모드에서 유저 페이지에 접근하면 폴트를 내는 CPU 기능. <code>stac</code>/<code>clac</code>으로 잠깐 푼다.
+커널 모드에서 유저 페이지에 접근하면 폴트를 내는 CPU 기능. 커널은 <code>stac</code>으로 유저 페이지 접근을 잠시 허용하고 <code>clac</code>으로 다시 금지한다.
 </dd>
 <dt>예외 테이블<small>exception table</small></dt>
 <dd>
@@ -1106,11 +1103,11 @@ vDSO의 <code>getrandom()</code>.
 </dd>
 <dt>seccomp</dt>
 <dd>
-프로세스가 스스로에게 거는 시스템 콜 필터. BPF 프로그램으로 쓴다.
+프로세스가 스스로에게 설치하는 시스템 콜 필터. BPF 프로그램으로 작성한다.
 </dd>
 <dt>-ERESTARTSYS</dt>
 <dd>
-시그널로 끊긴 시스템 콜을 다시 걸 수 있음을 뜻하는 커널 내부 오류 번호. 유저에게는 보이지 않는다.
+시그널로 끊긴 시스템 콜을 다시 실행할 수 있음을 뜻하는 커널 내부 오류 번호. 유저에게는 보이지 않는다.
 </dd>
 </dl>
 </section>

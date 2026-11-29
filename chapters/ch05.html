@@ -122,10 +122,10 @@
 <div class="ch-kicker"><span class="ch-no">05</span><span class="part">2부 · 스케줄러</span></div>
 <h1>CFS에서 EEVDF로</h1>
 <p class="ch-sub">공정함을 숫자로 만드는 법과 그 숫자가 바뀐 이유</p>
-<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 50분</span></div>
+<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 60분</span></div>
 <div class="ch-files"><span class="chip-label">읽는 소스</span><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c" target="_blank" rel="noopener">kernel/sched/fair.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c" target="_blank" rel="noopener">kernel/sched/core.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/deadline.c" target="_blank" rel="noopener">kernel/sched/deadline.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/tools/sched_ext/scx_simple.bpf.c" target="_blank" rel="noopener">tools/sched_ext/scx_simple.bpf.c</a></div>
 </header><div class="lead">
-<p>"CPU를 공정하게 나눈다"는 말은 쉽지만, 스케줄러는 그것을 비교할 수 있는 숫자로 바꿔야 합니다. CFS는 그 숫자로 가상 실행 시간 하나를 썼습니다. 가장 적게 돈 태스크를 고른다는 규칙은 16년을 버텼지만, "CPU를 많이 쓰지는 않아도 깨어나면 바로 돌아야 한다"는 요구를 담을 자리가 없었습니다. 그 빈자리를 메우던 휴리스틱을 걷어 내고 숫자를 하나 더 들인 것이 EEVDF입니다. 이 장은 그 숫자들이 <code>kernel/sched/fair.c</code>에서 어떻게 계산되는지 읽고, fair 클래스 위아래에 놓인 클래스들을 훑습니다.</p>
+<p>"CPU를 공정하게 나눈다"는 말은 쉽지만, 스케줄러는 공정함을 서로 비교할 수 있는 숫자로 바꾼 뒤에야 태스크를 고를 수 있습니다. CFS는 그 숫자로 가상 실행 시간 하나만 썼습니다. 가상 실행 시간이 가장 작은 태스크를 고른다는 규칙은 16년 동안 쓰였지만, 이 숫자 하나로는 "CPU를 많이 쓰지는 않아도 깨어나면 바로 실행되어야 한다"는 요구를 표현할 수 없었습니다. EEVDF는 숫자를 하나 더 도입해 이 요구를 표현하고, CFS가 같은 목적으로 써 온 휴리스틱을 없앴습니다. 이 장은 그 숫자들이 <code>kernel/sched/fair.c</code>에서 어떻게 계산되는지 읽고, 우선순위가 fair 클래스보다 높거나 낮은 스케줄링 클래스들을 간단히 살펴봅니다.</p>
 </div>
 <div class="goals"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-search"></use></svg>이 장에서 답하는 질문</div>
 <ul>
@@ -139,8 +139,8 @@
 </div>
 <section class="level2" id="vruntime">
 <h2><span class="sec-n">5.1</span>가상 실행 시간<a aria-label="이 절의 링크" class="anchor" href="#vruntime">#</a></h2>
-<p>CFS(Completely Fair Scheduler)의 출발점은 존재하지 않는 CPU입니다. 태스크 n개를 정말로 동시에, 각각 1/n의 속도로 실행하는 CPU입니다. 실제 CPU는 한 번에 하나만 실행하므로, 스케줄러는 <strong>지금까지 가장 덜 받은 태스크</strong>를 골라 이상에 가까이 갑니다.</p>
-<p>태스크마다 받아야 할 몫이 다를 수 있습니다. 몫은 가중치로 정합니다. 가중치가 w인 태스크의 몫은 w를 실행 가능한 모든 태스크의 가중치 합으로 나눈 값입니다. 그러면 "덜 받았다"를 비교하려면 실행 시간을 가중치로 나눠야 합니다. 이 값이 <strong>가상 실행 시간</strong>(virtual runtime), <code>vruntime</code>입니다.</p>
+<p>CFS(Completely Fair Scheduler)는 실제로는 존재하지 않는 CPU를 기준으로 삼습니다. 이 이상적인 CPU는 태스크 n개를 모두 동시에, 각각 1/n의 속도로 실행합니다. 실제 CPU는 한 번에 태스크 하나만 실행하므로, 스케줄러는 <strong>지금까지 CPU 시간을 가장 덜 받은 태스크</strong>를 골라 실행하면서 이상적인 CPU와의 차이를 줄여 갑니다.</p>
+<p>태스크마다 받아야 할 몫은 다를 수 있으며, 커널은 이 몫을 가중치로 나타냅니다. 가중치가 w인 태스크의 몫은 w를 실행 가능한 모든 태스크의 가중치 합으로 나눈 값입니다. 몫이 서로 다르면 실행 시간을 그대로 비교해서는 누가 덜 받았는지 알 수 없으므로, 실행 시간을 가중치로 나눈 값을 비교합니다. 이 값이 <strong>가상 실행 시간</strong>(virtual runtime), <code>vruntime</code>입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L300" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="300" id="cb1"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><span class="co">/*</span></span>
 <span id="cb1-2"><span class="co"> * delta /= w</span></span>
 <span id="cb1-3"><span class="co"> */</span></span>
@@ -151,8 +151,8 @@
 <span id="cb1-8"></span>
 <span id="cb1-9">    <span class="cf">return</span> delta<span class="op">;</span></span>
 <span id="cb1-10"><span class="op">}</span></span></code></pre></div></div>
-<p><a href="ch04.html">4장</a>에서 본 실행 시간 장부가 <code>delta_exec</code>을 내놓으면, fair 클래스는 <code>curr-&gt;vruntime += calc_delta_fair(delta_exec, curr)</code>로 가상 시간을 더합니다. 계산은 <code>delta × NICE_0_LOAD / weight</code>입니다. nice 0 태스크의 <code>vruntime</code>은 실제 시간과 같은 속도로 흐르고, 가중치가 두 배인 태스크는 절반 속도로 흐릅니다. 가중치의 필드 이름이 <code>h_load</code>인 까닭은 <a href="#group">그룹 스케줄링 절</a>에서 나옵니다.</p>
-<p>가중치는 nice 값에서 나옵니다.</p>
+<p><a href="ch04.html">4장</a>의 시간 장부 코드가 직전 구간의 실행 시간 <code>delta_exec</code>을 구하면, fair 클래스는 <code>curr-&gt;vruntime += calc_delta_fair(delta_exec, curr)</code>로 그만큼의 가상 시간을 <code>vruntime</code>에 더합니다. <code>calc_delta_fair()</code>가 계산하는 값은 <code>delta × NICE_0_LOAD / weight</code>입니다. 따라서 가중치가 클수록 <code>vruntime</code>은 천천히 늘어납니다. nice 0 태스크의 <code>vruntime</code>은 실제 시간과 같은 속도로 흐르고, 가중치가 그 두 배인 태스크는 같은 시간을 실행해도 <code>vruntime</code>이 절반만 늘어납니다. 가중치를 담은 필드의 이름이 <code>h_load</code>인 까닭은 <a href="#group">그룹 스케줄링 절</a>에서 설명합니다.</p>
+<p>각 nice 값의 가중치는 <code>sched_prio_to_weight</code> 배열에 정해져 있습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L10673" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="10673" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1"><span class="dt">const</span> <span class="dt">int</span> sched_prio_to_weight<span class="op">[</span><span class="dv">40</span><span class="op">]</span> <span class="op">=</span> <span class="op">{</span></span>
 <span id="cb2-2"> <span class="co">/* -20 */</span>     <span class="dv">88761</span><span class="op">,</span>     <span class="dv">71755</span><span class="op">,</span>     <span class="dv">56483</span><span class="op">,</span>     <span class="dv">46273</span><span class="op">,</span>     <span class="dv">36291</span><span class="op">,</span></span>
 <span id="cb2-3"> <span class="co">/* -15 */</span>     <span class="dv">29154</span><span class="op">,</span>     <span class="dv">23254</span><span class="op">,</span>     <span class="dv">18705</span><span class="op">,</span>     <span class="dv">14949</span><span class="op">,</span>     <span class="dv">11916</span><span class="op">,</span></span>
@@ -163,7 +163,7 @@
 <span id="cb2-8"> <span class="co">/*  10 */</span>       <span class="dv">110</span><span class="op">,</span>        <span class="dv">87</span><span class="op">,</span>        <span class="dv">70</span><span class="op">,</span>        <span class="dv">56</span><span class="op">,</span>        <span class="dv">45</span><span class="op">,</span></span>
 <span id="cb2-9"> <span class="co">/*  15 */</span>        <span class="dv">36</span><span class="op">,</span>        <span class="dv">29</span><span class="op">,</span>        <span class="dv">23</span><span class="op">,</span>        <span class="dv">18</span><span class="op">,</span>        <span class="dv">15</span><span class="op">,</span></span>
 <span id="cb2-10"><span class="op">};</span></span></code></pre></div></div>
-<p>이웃한 값의 비가 약 1.25입니다. nice가 1 차이 나는 두 태스크가 CPU 하나를 두고 다투면 55% 대 45%로 나뉩니다. 어느 nice 값에서 출발하든 한 단계의 효과가 같도록 등비수열로 만든 표입니다. nice 0과 nice 5라면 1024 대 335이므로 약 75% 대 25%입니다.</p>
+<p>표에서 이웃한 두 값의 비는 약 1.25입니다. 따라서 nice 값이 1 차이 나는 두 태스크가 CPU 하나를 두고 경쟁하면, nice 값이 낮은 태스크가 CPU 시간의 55%를 가져가고 다른 태스크에는 45%가 남습니다. 이 표는 어느 nice 값에서 시작하든 한 단계 차이의 효과가 같도록 <a href="https://docs.kernel.org/scheduler/sched-nice-design.html" rel="noopener" target="_blank">등비수열로 만들었습니다</a>. nice 0과 nice 5의 가중치는 1024 대 335여서, 두 태스크가 받는 CPU 시간은 약 75% 대 25%가 됩니다.</p>
 <figure class="fig" id="fig-vruntime-two-tasks"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 296" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>가중치가 3 대 1인 두 태스크 P와 Q. 실제 실행 시간은 4ms마다 3ms와 1ms로 나뉘지만 두 태스크의 vruntime은 같은 높이로 올라간다.</title>
 
@@ -218,22 +218,22 @@
   <text class="t-code mid" x="580" y="270">12</text>
   <text class="t-code end" x="740" y="270">16ms</text>
   <text class="t-xs mid" x="420" y="290">실제 시간. 4ms마다 두 선이 다시 만난다</text>
-</svg></div><figcaption><b>그림 5-1</b>가중치가 3 대 1인 두 태스크. 실제 실행 시간은 3 대 1로 나뉘지만 <code>vruntime</code>은 나란히 올라갑니다. 스케줄러의 일은 <code>vruntime</code>을 같게 유지하는 것입니다.</figcaption></figure>
-<p>CFS의 규칙은 한 줄이었습니다. <strong><code>vruntime</code>이 가장 작은 태스크를 고른다.</strong> 실행 가능한 태스크를 <code>vruntime</code> 순서의 RB 트리에 넣어 두고 맨 왼쪽 노드를 꺼냈습니다.</p>
+</svg></div><figcaption><b>그림 5-1</b>가중치가 3 대 1인 두 태스크. 같은 기간에 받는 실제 실행 시간은 3 대 1이지만, <code>vruntime</code>은 두 태스크 모두 같은 양만큼 늘어납니다. 스케줄러는 두 태스크의 <code>vruntime</code>이 같게 유지되도록 태스크를 고릅니다.</figcaption></figure>
+<p>CFS가 태스크를 고르는 규칙은 단순했습니다. <strong><code>vruntime</code>이 가장 작은 태스크를 고른다.</strong> CFS는 실행 가능한 태스크를 <code>vruntime</code> 순서로 정렬한 RB 트리에 넣어 두고, 트리의 맨 왼쪽 노드를 다음 태스크로 꺼냈습니다.</p>
 </section>
 <section class="level2" id="cfs-limit">
 <h2><span class="sec-n">5.2</span>CFS가 남긴 문제<a aria-label="이 절의 링크" class="anchor" href="#cfs-limit">#</a></h2>
-<p><code>vruntime</code> 하나는 "얼마나 많이"를 표현합니다. "얼마나 빨리"는 표현하지 못합니다.</p>
-<p>오디오 스레드를 생각해 봅시다. 10ms마다 깨어나 0.2ms 일하고 잠듭니다. CPU는 2%만 씁니다. 이 스레드에 필요한 것은 큰 몫이 아니라 깨어난 직후의 CPU입니다. nice를 낮추면 몫이 커질 뿐입니다. 실시간 정책을 주면 되지만 특권이 필요하고, 버그가 나면 시스템을 멈출 수 있습니다.</p>
-<p>CFS는 이 틈을 휴리스틱으로 메웠습니다. 잠들었다 깬 태스크의 <code>vruntime</code>을 조금 깎아 먼저 돌게 하고, 깨어난 태스크가 현재 태스크를 밀어내려면 <code>vruntime</code> 차이가 어느 문턱을 넘어야 한다는 식입니다. 문턱마다 조정값이 붙었습니다. 한 워크로드에 맞추면 다른 워크로드가 나빠졌고, 값의 뜻은 알고리즘이 아니라 경험에서 나왔습니다.</p>
+<p><code>vruntime</code> 하나로는 태스크가 CPU를 "얼마나 많이" 받았는지는 표현할 수 있지만, "얼마나 빨리" 받아야 하는지는 표현할 수 없습니다.</p>
+<p>오디오 스레드를 예로 들어 봅시다. 10ms마다 깨어나 0.2ms 동안 일하고 다시 잠드는 이 스레드는 CPU를 2%만 씁니다. 이 스레드에는 큰 몫보다 깨어나자마자 CPU를 받는 일이 중요합니다. nice 값을 낮추면 몫만 커집니다. 실시간 정책을 주는 방법도 있습니다. 하지만 이 방법에는 특권이 필요하고, 스레드에 버그가 있으면 시스템 전체가 멈출 수 있습니다.</p>
+<p>CFS는 이 문제를 <a href="https://lwn.net/Articles/925371/" rel="noopener" target="_blank">휴리스틱으로 보완했습니다</a>. 예를 들어 잠들었다 깬 태스크의 <code>vruntime</code>을 조금 줄여 그 태스크가 먼저 실행되게 했습니다. 또 깨어난 태스크는 두 태스크의 <code>vruntime</code> 차이가 정해진 문턱값보다 클 때에만 현재 태스크를 선점할 수 있었습니다. 이런 문턱값마다 조정값이 따로 있었습니다. 조정값을 한 워크로드에 맞추면 다른 워크로드의 성능이 나빠졌고, 각 값은 알고리즘에서 도출되지 않고 경험으로 정해졌습니다.</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>CFS 시절의 자료는 <code>sched_latency_ns</code>, <code>sched_min_granularity_ns</code>, <code>sched_wakeup_granularity_ns</code> 조정으로 응답성을 다듬는 법을 설명합니다. v7.3에는 이 값들이 없습니다. fair 클래스의 조정값은 <code>base_slice_ns</code> 하나이고 <code>/sys/kernel/debug/sched/</code> 아래에 있습니다. "RB 트리의 맨 왼쪽 노드가 다음 태스크"라는 설명도 CFS의 것입니다. v7.3의 트리는 정렬 기준이 다르고, 맨 왼쪽이 뽑힌다는 보장이 없습니다.</p>
+<p>CFS 시절의 자료는 <code>sched_latency_ns</code>, <code>sched_min_granularity_ns</code>, <code>sched_wakeup_granularity_ns</code>를 조정해 응답성을 높이는 방법을 설명합니다. v7.3의 fair 클래스에는 이 세 값이 모두 없고, 남은 조정값은 <code>/sys/kernel/debug/sched/</code> 디렉터리의 <code>base_slice_ns</code> 하나입니다. "RB 트리의 맨 왼쪽 노드가 다음 태스크"라는 설명도 CFS에만 맞습니다. v7.3의 트리는 다른 기준으로 정렬되어 있어서, 맨 왼쪽 노드가 뽑힌다는 보장이 없습니다.</p>
 </div>
 </section>
 <section class="level2" id="eevdf">
 <h2><span class="sec-n">5.3</span>EEVDF: lag, 자격, 가상 데드라인<a aria-label="이 절의 링크" class="anchor" href="#eevdf">#</a></h2>
-<p>EEVDF(Earliest Eligible Virtual Deadline First)는 1995년 논문에 나온 알고리즘이고, <span class="v">v6.6</span>에서 CFS의 자리를 이어받았습니다. <code>vruntime</code>과 가중치는 그대로 두고 개념 셋을 더합니다.</p>
-<p><strong>lag</strong>는 받아야 했던 몫과 실제로 받은 몫의 차이입니다. 소스의 주석이 정의를 적어 두었습니다.</p>
+<p>EEVDF(Earliest Eligible Virtual Deadline First)는 <a href="https://citeseerx.ist.psu.edu/document?repid=rep1&amp;type=pdf&amp;doi=805acf7726282721504c8f00575d91ebfd750564" rel="noopener" target="_blank">1995년 논문</a>에서 제안된 알고리즘이고, <span class="v">v6.6</span>에서 CFS를 대체했습니다. EEVDF는 <code>vruntime</code>과 가중치를 그대로 쓰면서 lag, 자격, 가상 데드라인이라는 세 개념을 더합니다.</p>
+<p><strong>lag</strong>는 받아야 했던 몫과 실제로 받은 몫의 차이입니다. 소스의 주석에 그 정의가 있습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L594" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="594" id="cb3"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb3-1"> <span class="op">*</span> Fair schedulers conserve lag<span class="op">:</span></span>
 <span id="cb3-2"> <span class="op">*</span></span>
 <span id="cb3-3"> <span class="op">*</span>   \Sum lag_i <span class="op">=</span> <span class="dv">0</span></span>
@@ -249,8 +249,8 @@
 <span id="cb3-13"> <span class="op">*</span>          \Sum w_i            W</span>
 <span id="cb3-14"> <span class="op">*</span></span>
 <span id="cb3-15"> <span class="op">*</span> Specifically<span class="op">,</span> this is the weighted average of all entity virtual runtimes<span class="op">.</span></span></code></pre></div></div>
-<p><code>v_i</code>는 태스크 i의 <code>vruntime</code>입니다. <code>V</code>는 이상적인 CPU라면 지금 모든 태스크가 도달해 있을 가상 시각이고, 실행 가능한 태스크들의 <code>vruntime</code>을 가중치로 평균한 값입니다. lag가 양수면 덜 받았고, 음수면 더 받았습니다. 모든 태스크의 lag를 더하면 0입니다. 누군가 더 받았다면 누군가는 덜 받은 것입니다.</p>
-<p><strong>자격</strong>(eligibility)은 lag가 0 이상이라는 뜻입니다. <code>v_i ≤ V</code>와 같습니다. 제 몫보다 더 받은 태스크는 다른 태스크들이 따라올 때까지 뽑히지 않습니다.</p>
+<p><code>v_i</code>는 태스크 i의 <code>vruntime</code>입니다. 이상적인 CPU라면 지금 모든 태스크의 <code>vruntime</code>이 같을 것이고, <code>V</code>는 그 공통 값입니다. 커널은 실행 가능한 태스크들의 <code>vruntime</code>을 가중치로 평균해 <code>V</code>를 구합니다. lag의 부호를 보면 태스크가 제 몫보다 덜 받았는지(양수), 더 받았는지(음수) 알 수 있습니다. 주석의 첫 식대로 모든 태스크의 lag를 더한 값은 늘 0이어서, 한 태스크가 더 받은 시간만큼 다른 태스크들이 덜 받습니다.</p>
+<p>태스크의 lag가 0 이상이면 그 태스크는 <strong>자격</strong>(eligibility)이 있습니다. 이 조건은 <code>v_i ≤ V</code>와 같습니다. 제 몫보다 더 받은 태스크는 자격이 없고, 다른 태스크들이 실행되어 <code>V</code>가 그 태스크의 <code>vruntime</code> 이상으로 커질 때까지 뽑히지 않습니다.</p>
 <figure class="fig" id="fig-lag-meaning"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 250" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>가상 시간 축 위에서 가중 평균 V보다 왼쪽에 있는 태스크는 lag가 양수이고 자격이 있으며, 오른쪽에 있는 태스크는 lag가 음수이고 자격이 없다.</title>
 
@@ -284,8 +284,8 @@
 
   <text class="t-s t-ink mid" x="380" y="208">lag = 가중치 × (V − vruntime). 이상적인 CPU라면 모든 태스크가 V에 있다</text>
   <text class="t-s mid" x="380" y="232">세 태스크의 가중치가 같다면 A의 lag는 B와 C의 lag를 더한 것과 크기가 같다. 합은 언제나 0이다</text>
-</svg></div><figcaption><b>그림 5-2</b>가상 시간 축 위의 세 태스크. 평균 <code>V</code>보다 왼쪽에 있으면 덜 받은 것(lag &gt; 0)이고 자격이 있습니다. 오른쪽에 있으면 더 받은 것이고 자격이 없습니다.</figcaption></figure>
-<p><strong>가상 데드라인</strong>(virtual deadline)은 "이 태스크의 다음 요청이 끝나 있어야 할 가상 시각"입니다. 요청의 크기가 <strong>slice</strong>입니다.</p>
+</svg></div><figcaption><b>그림 5-2</b>가상 시간 축 위의 세 태스크. <code>vruntime</code>이 평균 <code>V</code>보다 작은 왼쪽 태스크는 제 몫보다 덜 받아(lag &gt; 0) 자격이 있습니다. 오른쪽의 태스크는 더 받았으므로 자격이 없습니다.</figcaption></figure>
+<p><strong>가상 데드라인</strong>(virtual deadline)은 "이 태스크의 다음 요청이 처리되어 있어야 할 가상 시각"입니다. 태스크가 한 번에 요청하는 실행 시간의 크기를 <strong>slice</strong>라고 합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L1289" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="1289" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><span class="dt">static</span> <span class="dt">bool</span> update_deadline<span class="op">(</span><span class="kw">struct</span> cfs_rq <span class="op">*</span>cfs_rq<span class="op">,</span> <span class="kw">struct</span> sched_entity <span class="op">*</span>se<span class="op">)</span></span>
 <span id="cb4-2"><span class="op">{</span></span>
 <span id="cb4-3">    <span class="cf">if</span> <span class="op">(</span>vruntime_cmp<span class="op">(</span>se<span class="op">-&gt;</span>vruntime<span class="op">,</span> <span class="st">"&lt;"</span><span class="op">,</span> se<span class="op">-&gt;</span>deadline<span class="op">))</span></span>
@@ -305,15 +305,14 @@
 <span id="cb4-17"><span class="co">     */</span></span>
 <span id="cb4-18">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb4-19"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 두 군데입니다.</p>
 <ul>
-<li>데드라인은 <code>vruntime + slice / weight</code>입니다. slice가 짧을수록, 가중치가 클수록 데드라인이 가깝습니다.</li>
-<li><code>vruntime</code>이 데드라인에 닿으면 요청 하나를 다 쓴 것입니다. 새 데드라인을 받고 <code>true</code>를 반환합니다. 호출한 <code>update_curr()</code>는 이것을 보고 재스케줄을 요청합니다(<a href="ch06.html">6장</a>에서 본 <code>resched_curr_lazy()</code> 호출이 그 자리입니다).</li>
+<li>새 데드라인은 <code>vruntime + slice / weight</code>입니다. slice가 짧을수록, 가중치가 클수록 데드라인이 이릅니다.</li>
+<li>태스크는 <code>vruntime</code>이 데드라인에 도달할 때 요청 하나를 다 씁니다. 이때 <code>update_deadline()</code>은 새 데드라인을 계산하고 <code>true</code>를 반환합니다. 호출한 <code>update_curr()</code>는 이 반환값을 보고 재스케줄을 요청합니다(<a href="ch06.html">6장</a>에서 다루는 <code>resched_curr_lazy()</code> 호출).</li>
 </ul>
-<p>고르는 규칙은 이름 그대로입니다. <strong>자격 있는 태스크 가운데 가상 데드라인이 가장 이른 것.</strong> 자격이 "얼마나 많이"를 지키고, 데드라인이 "얼마나 빨리"를 정합니다.</p>
+<p>EEVDF가 태스크를 고르는 규칙은 이름에 그대로 드러나 있습니다. <strong>자격 있는 태스크 가운데 가상 데드라인이 가장 이른 태스크를 고릅니다.</strong> 이 규칙은 자격 조건으로 각 태스크가 받는 양을 공정하게 유지하고, 앞 절에서 <code>vruntime</code> 하나로는 표현할 수 없었던 "얼마나 빨리"를 데드라인으로 표현합니다.</p>
 <section class="level3" id="숫자로-따라가기">
 <h3>숫자로 따라가기</h3>
-<p>태스크 셋이 CPU 하나에서 돕니다. 가중치는 A가 2, B와 C가 1입니다. slice는 A 3ms, B 4ms, C 1ms입니다. 모두 <code>vruntime</code> 0에서 시작하고, 뽑힌 태스크는 slice를 다 쓴다고 단순화합니다.</p>
+<p>태스크 A, B, C가 CPU 하나에서 실행됩니다. 가중치는 A가 2, B와 C가 1이고, slice는 A가 3ms, B가 4ms, C가 1ms입니다. 세 태스크 모두 <code>vruntime</code> 0에서 시작하고, 뽑힌 태스크는 slice를 다 쓴다고 가정해 단순화합니다.</p>
 <div class="table-wrap"><table style="width:100%;">
 <colgroup>
 <col style="width: 16%"/>
@@ -340,7 +339,7 @@
 <td>0, 1.5</td>
 <td>0, 4</td>
 <td>0, 1</td>
-<td>C. 셋 다 자격이 있고 데드라인이 가장 이릅니다.</td>
+<td>C. 셋 다 자격이 있고, 그중 C의 데드라인이 가장 이릅니다.</td>
 </tr>
 <tr class="even">
 <td>②</td>
@@ -348,7 +347,7 @@
 <td>0, 1.5</td>
 <td>0, 4</td>
 <td><strong>1</strong>, 2</td>
-<td>A. C는 자격이 없습니다.</td>
+<td>A. C는 자격이 없고, A의 데드라인이 B보다 이릅니다.</td>
 </tr>
 <tr class="odd">
 <td>③</td>
@@ -356,7 +355,7 @@
 <td><strong>1.5</strong>, 3</td>
 <td>0, 4</td>
 <td>1, 2</td>
-<td>C. A는 자격이 없고, C가 B보다 이릅니다.</td>
+<td>C. A는 자격이 없고, C의 데드라인이 B보다 이릅니다.</td>
 </tr>
 <tr class="even">
 <td>④</td>
@@ -364,11 +363,11 @@
 <td>1.5, 3</td>
 <td>0, 4</td>
 <td><strong>2</strong>, 3</td>
-<td>B. 데드라인은 가장 늦지만 혼자 자격이 있습니다.</td>
+<td>B. 데드라인은 가장 늦지만 자격이 있는 태스크는 B뿐입니다.</td>
 </tr>
 </tbody>
 </table></div>
-<p>A가 3ms 돌면 <code>vruntime</code>은 3/2 = 1.5만큼 오릅니다. ②의 <code>V</code>는 (2×0 + 1×0 + 1×1) / 4 = 0.25입니다. ③이 CFS와 갈리는 자리입니다. <code>vruntime</code>이 가장 작은 것은 B인데 EEVDF는 C를 고릅니다. C는 slice가 짧아 데드라인이 이르기 때문입니다. 그렇다고 C가 더 많이 받는 것은 아닙니다. ④에서 C는 자격을 잃고, 그동안 밀린 B가 4ms를 한 번에 받습니다. 9ms 동안 A는 3ms, B는 4ms, C는 2ms를 받았고 lag는 차례로 +1.5, −1.75, +0.25입니다. 합은 0입니다.</p>
+<p>가중치가 2인 A가 3ms 실행되면 <code>vruntime</code>은 3/2 = 1.5만큼 늘어납니다. ②의 <code>V</code>는 (2×0 + 1×0 + 1×1) / 4 = 0.25입니다. EEVDF와 CFS의 선택은 ③에서 달라집니다. <code>vruntime</code>이 가장 작은 태스크는 B인데, EEVDF는 slice가 짧아 데드라인이 이른 C를 고릅니다. 그렇다고 C가 CPU를 더 많이 받지는 않습니다. ④에서 C는 자격을 잃고, 그동안 뽑히지 못한 B가 4ms를 한 번에 받습니다. 9ms 동안 A는 3ms, B는 4ms, C는 2ms를 받았고, 이때 lag는 차례로 +1.5, −1.75, +0.25로 합이 0입니다.</p>
 <figure class="fig" id="fig-eevdf-pick"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 296" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>EEVDF의 선택 예: V가 1일 때 A는 vruntime 1.5로 자격이 없고, B와 C는 자격이 있다. 그 가운데 가상 데드라인이 2로 더 이른 C가 뽑힌다.</title>
 
@@ -410,15 +409,15 @@
 
   <text class="t-s t-ink mid" x="380" y="268">막대의 왼쪽 끝은 vruntime, 오른쪽 끝은 가상 데드라인(vruntime + slice ÷ 가중치)이다</text>
   <text class="t-xs mid" x="380" y="288">CFS라면 vruntime이 가장 작은 B를 골랐을 것이다</text>
-</svg></div><figcaption><b>그림 5-3</b>표의 ③ 단계. 자격선 <code>V</code>의 왼쪽에 있는 B와 C만 후보이고, 그 가운데 데드라인이 이른 C가 뽑힙니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 5-3</b>표의 ③ 단계. <code>vruntime</code>이 <code>V</code> 이하인 B와 C만 후보이고, 둘 가운데 데드라인이 이른 C가 뽑힙니다.</figcaption></figure>
 </section>
 </section>
 <section class="level2" id="pick">
 <h2><span class="sec-n">5.4</span>트리에서 고르기<a aria-label="이 절의 링크" class="anchor" href="#pick">#</a></h2>
-<p>"자격 있는 것 중 데드라인이 가장 이른 것"을 빨리 찾으려면 정렬 기준이 둘 필요합니다. 데드라인과 <code>vruntime</code>입니다. 트리 하나로 둘을 처리하는 방법이 <strong>증강 RB 트리</strong>(augmented rbtree)입니다.</p>
+<p>"자격 있는 태스크 중 데드라인이 가장 이른 태스크"를 빨리 찾는 자료구조는 데드라인과 <code>vruntime</code>이라는 두 기준을 함께 다룰 수 있어야 합니다. 트리 하나로 두 기준을 함께 처리하는 방법이 <strong>증강 RB 트리</strong>(augmented rbtree)입니다.</p>
 <ul>
-<li>트리(<code>cfs_rq-&gt;tasks_timeline</code>)는 <strong>데드라인</strong>으로 정렬합니다.</li>
-<li>각 노드는 자기 서브트리 안의 가장 작은 <code>vruntime</code>을 <code>min_vruntime</code>에 따로 적어 둡니다. 노드를 넣고 뺄 때 조상들의 값이 함께 갱신됩니다.</li>
+<li>트리(<code>cfs_rq-&gt;tasks_timeline</code>)는 태스크를 <strong>데드라인</strong> 순서로 정렬합니다.</li>
+<li>각 노드는 자기 서브트리에 속한 노드들의 가장 작은 <code>vruntime</code>을 <code>min_vruntime</code> 필드에 따로 기록합니다. 노드를 넣거나 뺄 때는 조상 노드들의 <code>min_vruntime</code>도 함께 갱신됩니다.</li>
 </ul>
 <figure class="fig" id="fig-tree-compare"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 340" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>CFS의 RB 트리는 vruntime으로 정렬되어 맨 왼쪽 노드가 다음 태스크였다. EEVDF의 트리는 데드라인으로 정렬하고 노드마다 서브트리의 최소 vruntime을 적어, 자격 없는 서브트리를 건너뛰며 자격 있는 것 중 데드라인이 가장 이른 노드를 찾는다.</title>
@@ -484,7 +483,7 @@
 
   <text class="t-s t-ink" x="336" y="290">맨 왼쪽(d 12)은 자격이 없다. 위에서부터 내려간다</text>
   <text class="t-xs" x="336" y="310">자격 있는 v 6과 v 9 가운데 데드라인이 이른 d 15가 답이다</text>
-</svg></div><figcaption><b>그림 5-4</b>CFS의 트리는 <code>vruntime</code>으로 정렬되어 맨 왼쪽이 답이었습니다. EEVDF의 트리는 데드라인으로 정렬하고, 노드마다 서브트리의 최소 <code>vruntime</code>을 적어 자격 없는 가지를 통째로 건너뜁니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 5-4</b>CFS의 트리는 <code>vruntime</code>으로 정렬되어 있어서 맨 왼쪽 노드가 다음 태스크였습니다. EEVDF의 트리는 데드라인으로 정렬되어 있고, 노드마다 서브트리의 최소 <code>vruntime</code>을 기록합니다. <code>pick_eevdf()</code>는 이 값이 <code>V</code>보다 큰 서브트리, 곧 자격 있는 태스크가 하나도 없는 서브트리를 탐색하지 않습니다.</figcaption></figure>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L1187" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="1187" id="cb5"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb5-1"><span class="dt">static</span> <span class="kw">struct</span> sched_entity <span class="op">*</span>pick_eevdf<span class="op">(</span><span class="kw">struct</span> cfs_rq <span class="op">*</span>cfs_rq<span class="op">,</span> <span class="dt">bool</span> protect<span class="op">)</span></span>
 <span id="cb5-2"><span class="op">{</span></span>
 <span id="cb5-3">    <span class="co">/* ... */</span></span>
@@ -525,14 +524,13 @@
 <span id="cb5-38"></span>
 <span id="cb5-39">    <span class="cf">return</span> best<span class="op">;</span></span>
 <span id="cb5-40"><span class="op">}</span></span></code></pre></div></div>
-<p><code>node</code>는 트리의 루트에서, <code>se</code>는 맨 왼쪽 노드에서 시작합니다. 읽을 곳은 네 군데입니다.</p>
 <ul>
-<li><strong>실행 중인 태스크는 트리 밖에 있습니다.</strong> <code>cfs_rq-&gt;curr</code>가 따로 가리킵니다. 그래서 트리에서 찾은 답과 <code>curr</code>를 마지막에 한 번 더 견줍니다.</li>
-<li><strong>맨 왼쪽이 자격 있으면 끝입니다.</strong> 데드라인이 가장 이른 노드이므로 더 볼 것이 없습니다. 흔한 경우입니다.</li>
-<li><strong>아니면 위에서 내려갑니다.</strong> 왼쪽 서브트리의 <code>min_vruntime</code>이 자격선 안이면 그 안에 자격 있는 노드가 있고, 왼쪽은 데드라인이 더 이르므로 왼쪽으로 갑니다. 아니면 자기 자신을 보고, 그것도 아니면 오른쪽으로 갑니다. 높이만큼만 내려가므로 O(log n)입니다.</li>
-<li><strong><code>protect_slice()</code>.</strong> 현재 태스크가 보호받는 구간 안이면 다시 고르지 않고 그대로 둡니다. 다음 절에서 봅니다.</li>
+<li><strong>커널은 태스크를 실행하는 동안 그 태스크를 트리에서 빼 둡니다.</strong> 실행 중인 태스크는 <code>cfs_rq-&gt;curr</code>가 따로 가리킵니다. 따라서 <code>pick_eevdf()</code>는 트리에서 찾은 태스크와 <code>curr</code>를 마지막에 한 번 더 비교합니다.</li>
+<li><strong>맨 왼쪽 노드(<code>se</code>)에 자격이 있으면 탐색이 끝납니다.</strong> 트리에서 이 노드보다 데드라인이 이른 노드는 없으며, 탐색은 실제로도 여기서 끝나는 경우가 흔합니다.</li>
+<li><strong>그렇지 않으면 루트(<code>node</code>)부터 탐색합니다.</strong> 왼쪽 서브트리의 <code>min_vruntime</code>이 자격 조건을 만족하면 그 서브트리에는 자격 있는 노드가 적어도 하나 있습니다. 그 노드들은 현재 노드보다 데드라인이 이르니, 이때는 왼쪽 자식으로 갑니다. 왼쪽 서브트리에 자격 있는 노드가 없을 때에만 현재 노드를 확인합니다. 현재 노드에 자격이 있으면 그 노드를 고르고, 없으면 오른쪽 자식으로 갑니다. 탐색 단계 수는 트리의 높이 이하라서 시간 복잡도가 O(log n)입니다.</li>
+<li><strong><code>protect_slice()</code>는 현재 태스크를 보호합니다.</strong> 현재 태스크가 보호 구간을 다 쓰지 않았으면 다시 고르지 않고 현재 태스크를 그대로 돌려줍니다. 보호 구간은 다음 절에서 봅니다.</li>
 </ul>
-<p>자격 판정은 <code>V</code>를 구해 비교하지 않습니다.</p>
+<p>자격을 판정할 때 커널은 <code>V</code>를 직접 구해 비교하지 않습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L922" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="922" id="cb6"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb6-1"><span class="dt">static</span> <span class="dt">int</span> vruntime_eligible<span class="op">(</span><span class="kw">struct</span> cfs_rq <span class="op">*</span>cfs_rq<span class="op">,</span> u64 vruntime<span class="op">)</span></span>
 <span id="cb6-2"><span class="op">{</span></span>
 <span id="cb6-3">    <span class="kw">struct</span> sched_entity <span class="op">*</span>curr <span class="op">=</span> cfs_rq<span class="op">-&gt;</span>curr<span class="op">;</span></span>
@@ -551,14 +549,14 @@
 <span id="cb6-16">    <span class="cf">return</span> avg <span class="op">&gt;=</span> <span class="op">(</span>__int128<span class="op">)</span>key <span class="op">*</span> load<span class="op">;</span></span>
 <span id="cb6-17">    <span class="co">/* ... */</span></span>
 <span id="cb6-18"><span class="op">}</span></span></code></pre></div></div>
-<p><code>V</code>는 나눗셈의 결과라 정밀도를 잃습니다. 그래서 <code>v ≤ V</code>의 양변에 가중치 합을 곱해 <code>Σ(v_i − v0)·w_i ≥ (v − v0)·Σw_i</code>를 곱셈으로 판정합니다. <code>cfs_rq</code>는 좌변의 합(<code>sum_w_vruntime</code>)과 가중치 합(<code>sum_weight</code>)을 태스크가 트리에 드나들 때마다 갱신해 둡니다. 트리 밖에 있는 <code>curr</code>의 몫은 여기서 따로 더합니다. <code>vruntime</code>을 그대로 쓰지 않고 기준점 <code>zero_vruntime</code>과의 차이로 다루는 것은 64비트 곱셈이 넘치지 않게 하려는 것입니다.</p>
+<p><code>V</code>는 나눗셈으로 구하는 값이고, 정수 나눗셈은 정밀도를 떨어뜨립니다. 이 때문에 커널은 <code>v ≤ V</code>의 양변에 가중치 합을 곱한 <code>Σ(v_i − v0)·w_i ≥ (v − v0)·Σw_i</code>를 곱셈만으로 판정합니다. <code>cfs_rq</code>는 좌변의 합(<code>sum_w_vruntime</code>)과 가중치 합(<code>sum_weight</code>)을 태스크를 트리에 넣거나 뺄 때마다 갱신해 둡니다. 트리에 들어 있지 않은 <code>curr</code>의 몫은 <code>vruntime_eligible()</code>이 판정할 때 따로 더합니다. <code>vruntime</code>을 그대로 쓰지 않고 기준점 <code>zero_vruntime</code>과의 차이로 계산하는 이유는 64비트 곱셈의 오버플로를 막기 위해서입니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>정렬 기준이 둘이라고 자료구조를 둘 두면, 넣고 뺄 때마다 둘을 맞춰야 하고 어긋날 틈이 생깁니다. 증강 트리는 한 기준으로 정렬하고 다른 기준은 <strong>서브트리의 요약값</strong>으로 얹습니다. 요약값만 보고 가지를 버릴 수 있으면 탐색은 여전히 O(log n)입니다. 커널의 <code>rbtree_augmented.h</code>가 이 패턴을 일반화해 두었고, 메모리 관리의 구간 트리도 같은 방식으로 "서브트리 안의 가장 먼 끝점"을 얹습니다.</p>
+<p>정렬 기준이 둘이라고 자료구조를 두 개 두면, 노드를 넣고 뺄 때마다 두 자료구조를 함께 고쳐야 하고 둘의 내용이 서로 달라질 위험이 생깁니다. 증강 트리는 한 기준으로 정렬하고, 다른 기준은 노드마다 <strong>서브트리의 요약값</strong>으로 저장합니다. 요약값만 보고 서브트리 전체를 탐색에서 제외할 수 있으면 탐색은 여전히 O(log n)에 끝납니다. 커널의 <code>rbtree_augmented.h</code>가 이 패턴을 <a href="https://docs.kernel.org/core-api/rbtree.html" rel="noopener" target="_blank">일반화해 두었고</a>, 메모리 관리의 구간 트리도 같은 방식으로 노드마다 "서브트리에서 가장 큰 끝점"을 저장합니다.</p>
 </div>
 </section>
 <section class="level2" id="slice">
 <h2><span class="sec-n">5.5</span>slice와 지연 시간<a aria-label="이 절의 링크" class="anchor" href="#slice">#</a></h2>
-<p>slice는 "한 번에 얼마씩 받겠다"는 요청의 크기입니다. 총량에는 영향이 없습니다. 총량은 가중치가 정합니다. slice가 정하는 것은 <strong>잘게 자주 받을지, 크게 드물게 받을지</strong>입니다.</p>
+<p>slice는 태스크가 "한 번에 얼마씩 받겠다"고 요청하는 실행 시간의 크기입니다. 태스크가 받는 CPU 시간의 총량은 가중치로 결정되며, slice를 바꿔도 총량은 달라지지 않습니다. slice가 정하는 것은 CPU 시간을 <strong>잘게 자주 받을지, 크게 드물게 받을지</strong>입니다.</p>
 <figure class="fig" id="fig-slice-latency"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 270" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>CPU를 계속 쓰는 태스크 L이 도는 중에 태스크 S가 깨어난다. S의 slice가 L과 같으면 L의 보호 구간이 끝날 때까지 기다리고, slice가 짧으면 깨어나자마자 실행된다. S가 받는 CPU 시간은 같다.</title>
 
@@ -586,8 +584,8 @@
 
   <text class="t-s t-ink mid" x="380" y="240">두 경우에 S가 받는 CPU 시간은 같다. 달라지는 것은 기다리는 시간이다</text>
   <text class="t-xs mid" x="380" y="260">가중치가 받는 총량을 정하고, slice가 받는 시점을 정한다</text>
-</svg></div><figcaption><b>그림 5-5</b>CPU를 계속 쓰는 태스크 L이 도는 중에 S가 깨어납니다. S의 slice가 L과 같으면 L의 보호 구간이 끝날 때까지 기다리고, 더 짧으면 깨어나자마자 뽑힙니다. S가 받는 CPU 시간은 같습니다.</figcaption></figure>
-<p>기본값은 <code>sysctl_sched_base_slice</code>입니다. 소스의 초기값은 0.7ms이고, 부팅 때 CPU 수에 따라 <code>1 + log2(min(CPU 수, 8))</code>배가 됩니다. CPU가 8개 이상이면 2.8ms입니다. 태스크마다 다른 값을 주려면 <code>sched_setattr()</code>의 <code>sched_runtime</code> 필드를 씁니다. 원래 <code>SCHED_DEADLINE</code>용이던 필드를 일반 태스크의 slice 요청으로도 쓰게 한 것입니다.</p>
+</svg></div><figcaption><b>그림 5-5</b>CPU를 계속 쓰는 태스크 L이 실행되는 중에 태스크 S가 깨어납니다. S의 slice가 L의 slice와 같으면 S는 L의 보호 구간이 끝날 때까지 기다리고, 더 짧으면 깨어나자마자 뽑힙니다. 두 경우 모두 S가 받는 CPU 시간의 총량은 같습니다.</figcaption></figure>
+<p>slice의 기본값은 <code>sysctl_sched_base_slice</code>입니다. 소스에 적힌 초기값은 0.7ms이고, 부팅할 때 CPU 수에 따라 <code>1 + log2(min(CPU 수, 8))</code>배로 늘어납니다. 따라서 CPU가 8개 이상이면 기본 slice는 2.8ms입니다. 태스크마다 다른 slice는 <code>sched_setattr()</code>의 <code>sched_runtime</code> 필드로 지정합니다. 이 필드는 원래 <code>SCHED_DEADLINE</code>용이었는데, 일반 태스크의 slice 요청에도 <a href="https://github.com/torvalds/linux/commit/857b158dc5e81c6de795ef6be006eed146098fc6" rel="noopener" target="_blank">쓰도록 바뀌었습니다</a>.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L6366" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="6366" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><span class="dt">void</span> __setparam_fair<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">,</span> <span class="dt">const</span> <span class="kw">struct</span> sched_attr <span class="op">*</span>attr<span class="op">)</span></span>
 <span id="cb7-2"><span class="op">{</span></span>
 <span id="cb7-3">    <span class="kw">struct</span> sched_entity <span class="op">*</span>se <span class="op">=</span> <span class="op">&amp;</span>p<span class="op">-&gt;</span>se<span class="op">;</span></span>
@@ -603,11 +601,11 @@
 <span id="cb7-13">        se<span class="op">-&gt;</span>slice <span class="op">=</span> sysctl_sched_base_slice<span class="op">;</span></span>
 <span id="cb7-14">    <span class="op">}</span></span>
 <span id="cb7-15"><span class="op">}</span></span></code></pre></div></div>
-<p>허용 범위는 0.1ms에서 100ms입니다. 특권이 필요 없습니다. slice를 줄인다고 남의 몫을 빼앗지 않기 때문입니다. 앞 절의 오디오 스레드는 slice를 짧게 요청하면 됩니다.</p>
+<p><code>__setparam_fair()</code>가 허용하는 범위는 0.1ms에서 100ms입니다. 특권이 없는 태스크도 slice를 바꿀 수 있습니다. slice를 줄여도 다른 태스크가 받을 몫은 그대로이기 때문입니다. 앞에서 예로 든 오디오 스레드는 짧은 slice만 요청하면 됩니다.</p>
 <div class="callout myth"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-cross"></use></svg>흔한 오해</div>
-<p>"nice 값을 낮추면 응답이 빨라진다." nice는 가중치, 곧 받는 <strong>양</strong>을 바꿉니다. 양이 늘면 자격을 잃는 일이 줄어 결과적으로 덜 기다리기는 하지만, 그 대가로 다른 태스크의 몫을 가져옵니다. 응답 시간만 필요하다면 바꿀 것은 slice입니다.</p>
+<p>"nice 값을 낮추면 응답이 빨라진다." nice 값은 가중치, 곧 태스크가 받는 CPU 시간의 <strong>양</strong>을 바꿉니다. 양이 늘면 자격을 잃는 일이 줄어 결과적으로 덜 기다리게 되기는 하지만, 그만큼 다른 태스크의 몫을 가져옵니다. slice를 짧게 요청하면 다른 태스크의 몫을 가져오지 않고도 응답 시간을 줄일 수 있습니다.</p>
 </div>
-<p>뽑힌 태스크가 얼마나 방해받지 않고 도는지는 <code>kernel/sched/features.h</code>의 기능 플래그가 정합니다.</p>
+<p><code>kernel/sched/features.h</code>의 기능 플래그들은 뽑힌 태스크가 선점되지 않고 계속 실행되는 시간과, 잠드는 태스크를 처리하는 방식을 조절합니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 33%"/>
@@ -625,17 +623,17 @@
 <tr class="odd">
 <td><code>RUN_TO_PARITY</code></td>
 <td>켜짐</td>
-<td>뽑힌 태스크는 lag가 0이 되는 지점이나 slice 끝까지 깨우기 선점을 받지 않습니다.</td>
+<td>뽑힌 태스크는 lag가 0이 되거나 slice를 다 쓸 때까지, 다른 태스크가 깨어나도 선점되지 않습니다.</td>
 </tr>
 <tr class="even">
 <td><code>PREEMPT_SHORT</code></td>
 <td>켜짐</td>
-<td>깨어난 태스크의 slice가 현재 태스크보다 짧으면 위의 보호를 풉니다.</td>
+<td>깨어난 태스크의 slice가 현재 태스크의 slice보다 짧으면 <code>RUN_TO_PARITY</code>의 보호를 해제합니다.</td>
 </tr>
 <tr class="odd">
 <td><code>PLACE_LAG</code></td>
 <td>켜짐</td>
-<td>잠들 때의 lag를 깨어날 때 되살립니다.</td>
+<td>태스크가 잠들 때의 lag를 깨어날 때 복원합니다.</td>
 </tr>
 <tr class="even">
 <td><code>DELAY_DEQUEUE</code></td>
@@ -644,9 +642,9 @@
 </tr>
 </tbody>
 </table></div>
-<p>앞의 <code>pick_eevdf()</code>에 있던 <code>protect_slice(curr)</code>가 이 보호 구간을 확인하는 자리입니다. 보호가 없으면 태스크가 깨어날 때마다 현재 태스크가 끊겨 컨텍스트 스위치만 늘어납니다.</p>
+<p>앞에서 본 <code>pick_eevdf()</code>의 <code>protect_slice(curr)</code> 호출이 이 보호 구간을 확인합니다. 보호 구간이 없으면 다른 태스크가 깨어날 때마다 현재 태스크가 선점되어 컨텍스트 스위치만 늘어납니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>fair 클래스의 조정값과 태스크의 상태를 봅니다.</p>
+<p>fair 클래스의 조정값과 각 태스크의 스케줄링 상태를 확인합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># cat /sys/kernel/debug/sched/base_slice_ns
 2800000
 # cat /sys/kernel/debug/sched/features
@@ -656,8 +654,8 @@ runnable tasks:
  S            task   PID     weight       vruntime   eligible    deadline             slice ...
 -------------------------------------------------------------------------------------------
 &gt;R            bash  4127    1048576    1203.456789   E    1206.256789      2.800000 ...</code></pre></div>
-<p><code>eligible</code> 열은 <code>E</code>(자격 있음)나 <code>N</code>입니다. <code>weight</code> 1048576은 nice 0의 가중치 1024를 64비트 커널이 정밀도를 위해 2^10배 한 값(<code>NICE_0_LOAD</code>)입니다. <code>deadline − vruntime</code>이 slice와 같다면 방금 새 요청을 받은 것입니다.</p>
-<p>slice를 1ms로 줄여 프로그램을 실행합니다. <code>-T</code>가 일반 정책에서 slice를 뜻하는 것은 최근 util-linux부터입니다.</p>
+<p><code>eligible</code> 열의 값은 <code>E</code>(자격 있음)나 <code>N</code>(자격 없음)입니다. 64비트 커널은 정밀도를 높이려고 nice 0의 가중치 1024에 2^10을 곱해 쓰며, <code>weight</code> 열의 1048576이 그 값(<code>NICE_0_LOAD</code>)입니다. nice 0 태스크의 <code>deadline − vruntime</code>이 slice와 같다면, 그 태스크는 방금 새 요청을 시작했습니다.</p>
+<p>slice를 1ms로 줄여 프로그램을 실행해 봅니다. <code>chrt</code>의 <code>-T</code> 옵션으로 일반 정책 태스크의 slice를 정할 수 있는 것은 <a href="https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.41/v2.41-ReleaseNotes" rel="noopener" target="_blank">util-linux 2.41부터</a>입니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ chrt -o -T 1000000 0 sleep 100 &amp;
 $ grep se.slice /proc/$!/sched
 se.slice                                     :              1000000</code></pre></div>
@@ -665,10 +663,9 @@ se.slice                                     :              1000000</code></pre>
 </section>
 <section class="level2" id="sleep">
 <h2><span class="sec-n">5.6</span>잠드는 태스크와 lag<a aria-label="이 절의 링크" class="anchor" href="#sleep">#</a></h2>
-<p>태스크가 잠들면 lag를 어떻게 할지가 문제입니다. 잊어버리면 악용할 수 있습니다. slice를 다 쓴 직후에는 lag가 음수입니다. 그때 잠깐 잠들었다 깨는 것으로 빚이 지워진다면, 그런 태스크는 제 몫보다 더 받습니다. 영원히 기억하는 것도 답이 아닙니다. 한 시간 전의 lag는 지금의 경쟁과 상관이 없습니다.</p>
-<p>v7.3은 두 장치를 씁니다.</p>
-<p><strong>깨어날 때 lag를 되살립니다.</strong> 큐에서 빠질 때 <code>se-&gt;vlag</code>에 <code>V − v</code>를 적어 두고, 다시 들어올 때 <code>place_entity()</code>가 <code>se-&gt;vruntime = V − lag</code>로 자리를 잡아 줍니다. 덜 받고 잠든 태스크는 <code>V</code>보다 왼쪽에서 시작해 곧바로 자격이 있습니다. 적어 두는 lag에는 상한이 있어서(<code>entity_lag()</code>, 큐에서 가장 긴 slice에 틱 하나를 더한 만큼) 오래 굶었다고 한없이 보상받지는 않습니다. 새로 만들어진 태스크는 lag 0에서, slice의 절반만 남은 데드라인으로 시작합니다.</p>
-<p><strong>빚이 있는 태스크는 바로 빼지 않습니다.</strong> 이것이 <strong>지연 디큐</strong>(delayed dequeue)입니다.</p>
+<p>태스크가 잠들 때 그 태스크의 lag를 어떻게 처리할지가 문제입니다. 잠들 때 lag를 버리면 이를 악용할 수 있습니다. slice를 다 쓴 직후에는 lag가 음수인데, 이때 잠깐 잠들었다 깨는 것만으로 이 음수 lag, 곧 빚이 사라진다면 그런 태스크는 제 몫보다 더 받게 됩니다. 반대로 lag를 영원히 기억하는 것도 답이 될 수 없습니다. 한 시간 전에 생긴 lag는 지금의 경쟁과 아무 상관이 없습니다.</p>
+<p><strong>v7.3은 깨어나는 태스크의 lag를 되살립니다.</strong> 태스크가 큐에서 빠질 때 <code>update_entity_lag()</code>가 그 순간의 <code>V − v</code>를 <code>se-&gt;vlag</code>에 기록합니다. 태스크가 다시 들어오면 <code>place_entity()</code>가 이 값을 lag로 써서 <code>vruntime</code>을 <code>se-&gt;vruntime = V − lag</code>로 다시 계산합니다. 따라서 덜 받고 잠든 태스크는 <code>vruntime</code>이 <code>V</code>보다 작은 상태로 다시 시작해 곧바로 자격을 얻습니다. <code>entity_lag()</code>는 기록할 lag의 크기를 큐에서 가장 긴 slice에 틱 하나를 더한 값 이하로 제한해, 오래 굶은 태스크라도 한없이 보상받지 않게 합니다. 새로 만들어진 태스크는 lag 0에서 시작하고, 첫 데드라인은 <code>vruntime</code>에 slice의 절반만 더한 값입니다.</p>
+<p><strong>또 빚이 있는 태스크는 잠들어도 큐에서 바로 빼지 않습니다.</strong> 이 장치를 <strong>지연 디큐</strong>(delayed dequeue)라고 합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L8346" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="8346" id="cb10"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb10-1"><span class="dt">static</span> <span class="dt">bool</span> __dequeue_task<span class="op">(</span><span class="kw">struct</span> rq <span class="op">*</span>rq<span class="op">,</span> <span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">,</span> <span class="dt">int</span> flags<span class="op">)</span></span>
 <span id="cb10-2"><span class="op">{</span></span>
 <span id="cb10-3">    <span class="co">/* ... */</span></span>
@@ -691,13 +688,13 @@ se.slice                                     :              1000000</code></pre>
 <span id="cb10-20">    dequeue_hierarchy<span class="op">(</span>p<span class="op">,</span> flags<span class="op">);</span></span>
 <span id="cb10-21">    <span class="co">/* ... */</span></span>
 <span id="cb10-22"><span class="op">}</span></span></code></pre></div></div>
-<p>잠들려는 태스크에 자격이 없으면(<code>lag &lt; 0</code>) <code>sched_delayed</code> 표시만 하고 <code>false</code>를 반환합니다. 태스크는 잠든 상태지만 트리에는 남아 경쟁에 참여합니다. 다른 태스크들이 실행되어 <code>V</code>가 이 태스크의 <code>vruntime</code>을 따라잡으면 lag가 0이 되고, <code>pick_eevdf()</code>가 이 태스크를 뽑습니다. 그 순간 <code>pick_next_entity()</code>가 표시를 보고 진짜로 큐에서 뺀 뒤 다시 고릅니다. 빚을 다 갚은 뒤에야 떠나는 셈입니다. 그 전에 깨어나면 표시만 지우고 그대로 경쟁을 이어 갑니다. 4장에서 <code>dequeue_task()</code>의 반환형이 <code>bool</code>이었던 이유가 이것입니다.</p>
+<p>잠들려는 태스크에 자격이 없으면(<code>lag &lt; 0</code>) <code>__dequeue_task()</code>는 <code>sched_delayed</code> 표시만 하고 <code>false</code>를 반환합니다. 이 태스크는 잠든 상태지만 트리에서 빠지지 않고 선택 후보로 남습니다. 다른 태스크들이 실행되어 <code>V</code>가 이 태스크의 <code>vruntime</code>까지 커지면 lag가 0이 되고, <code>pick_eevdf()</code>가 이 태스크를 뽑습니다. 뽑힌 태스크에 <code>sched_delayed</code> 표시가 있으면 <code>pick_next_entity()</code>는 그 태스크를 실행하는 대신 큐에서 완전히 빼고, <code>pick_task_fair()</code>가 처음부터 다시 고르게 합니다. 그 전에 태스크가 깨어나면 커널은 표시만 지우고, 태스크는 트리에 남은 채 경쟁을 이어 갑니다. 4장에서 본 <code>dequeue_task()</code>가 <code>bool</code>을 반환하는 이유도 이 지연 디큐에 있습니다.</p>
 </section>
 <section class="level2" id="group">
 <h2><span class="sec-n">5.7</span>그룹 스케줄링<a aria-label="이 절의 링크" class="anchor" href="#group">#</a></h2>
-<p>지금까지는 태스크끼리 나눴습니다. 컨테이너 둘이 있고 한쪽에 스레드가 100개, 다른 쪽에 1개라면 태스크 단위의 공정함은 100 대 1이 됩니다. <strong>그룹 스케줄링</strong>은 먼저 그룹끼리 나누고, 그룹의 몫을 그 안의 태스크들이 나누게 합니다. 그룹은 cgroup이고, 그룹의 가중치는 <code>cpu.weight</code> 파일로 정합니다(<a href="ch22.html">22장</a>).</p>
-<p>커널 안에서는 그룹(<code>struct task_group</code>)이 CPU마다 자기 <code>cfs_rq</code>와, 부모의 큐에서 자기를 대표하는 <code>sched_entity</code>를 하나씩 가집니다. 태스크의 <code>se-&gt;parent</code>를 따라 올라가면 루트에 닿습니다.</p>
-<p>v7.3에서 태스크를 고를 때 이 계층은 <strong>가중치를 계산하는 데만</strong> 쓰입니다. 태스크를 고르는 트리는 CPU마다 하나, 루트 <code>cfs_rq</code>의 것뿐입니다. 태스크가 큐에 들어올 때 계층을 따라 올라가며 각 단계의 비율을 곱해 실효 가중치를 구합니다.</p>
+<p>지금까지는 CPU 시간을 태스크 단위로 배분했습니다. 컨테이너가 둘 있고 한쪽에 스레드가 100개, 다른 쪽에 1개 있다면, 태스크 단위로 공정하게 배분한 CPU 시간은 두 컨테이너에 100 대 1로 돌아갑니다. <strong>그룹 스케줄링</strong>은 CPU 시간을 먼저 그룹 사이에 배분하고, 각 그룹의 몫을 그 그룹의 태스크들에 다시 배분합니다. 여기서 그룹은 cgroup이고, 그룹의 가중치는 <code>cpu.weight</code> 파일로 정합니다(<a href="ch22.html">22장</a>).</p>
+<p>커널에서 그룹(<code>struct task_group</code>)은 CPU마다 자기 <code>cfs_rq</code>를 하나, 부모 그룹의 큐에서 자기를 대표하는 <code>sched_entity</code>를 하나씩 가집니다. 태스크의 <code>se-&gt;parent</code>를 따라 부모 그룹으로 거슬러 올라가면 루트 그룹에 도달합니다.</p>
+<p>v7.3에서 이 계층은 태스크를 고를 때 <strong>가중치를 계산하는 데만</strong> 쓰입니다. 태스크를 고를 때 커널이 보는 트리는 CPU마다 루트 <code>cfs_rq</code>의 트리 하나입니다. 커널은 태스크가 큐에 들어올 때 계층을 따라 루트까지 올라가며 각 단계의 비율을 곱해 실효 가중치를 구합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L4985" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="4985" id="cb11"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb11-1"><span class="co">/*</span></span>
 <span id="cb11-2"><span class="co"> * weight = NICE_0_LOAD;</span></span>
 <span id="cb11-3"><span class="co"> * for_each_entity_se(se)</span></span>
@@ -715,7 +712,7 @@ se.slice                                     :              1000000</code></pre>
 <span id="cb11-15"></span>
 <span id="cb11-16">    <span class="cf">return</span> max<span class="op">(</span>weight<span class="op">,</span> MIN_SHARES<span class="op">);</span></span>
 <span id="cb11-17"><span class="op">}</span></span></code></pre></div></div>
-<p>단계마다 "이 큐의 전체 가중치 가운데 내 가중치의 비율"을 곱합니다. 그 결과가 <code>se-&gt;h_load</code>이고, 앞에서 본 <code>calc_delta_fair()</code>와 lag 계산이 모두 이 값을 씁니다. CPU 하나에서 가중치가 같은 두 그룹에 nice 0 태스크가 각각 4개와 1개 있으면, 앞 그룹의 태스크는 nice 0 가중치의 1/4을, 뒤 그룹의 태스크는 그대로를 실효 가중치로 받아 같은 트리에서 경쟁합니다. 결과는 그룹별로 절반씩입니다.</p>
+<p><code>__calc_prop_weight()</code>는 단계마다 엔티티의 가중치를 그 엔티티가 속한 큐의 전체 가중치로 나눈 비율을 곱합니다. 최종 결과가 <code>se-&gt;h_load</code>이고, 앞에서 본 <code>calc_delta_fair()</code>와 lag 계산이 모두 이 값을 씁니다. 예를 들어 CPU 하나에서 가중치가 같은 두 그룹에 nice 0 태스크가 각각 4개와 1개 있다고 합시다. 태스크가 4개인 그룹에서는 네 태스크가 그룹의 가중치를 나눠 가져, 각 태스크의 실효 가중치가 nice 0 가중치의 1/4이 됩니다. 태스크가 하나뿐인 그룹에서는 그 태스크가 nice 0 가중치를 그대로 받습니다. 다섯 태스크가 이 가중치로 같은 트리에서 경쟁하면, 두 그룹은 CPU 시간을 절반씩 받습니다.</p>
 <figure class="fig" id="fig-flat-hierarchy"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>cgroup 계층은 태스크의 실효 가중치 h_load를 정하는 데 쓰이고, 태스크는 모두 CPU의 루트 cfs_rq 트리 하나에 들어가 거기서 선택된다.</title>
 
@@ -792,18 +789,18 @@ se.slice                                     :              1000000</code></pre>
   <text class="t-s t-ink mid" x="380" y="284">실효 가중치 h_load는 계층을 따라 올라가며 각 단계의 비율을 곱한 값이다</text>
   <text class="t-s mid" x="380" y="306">G1의 넷과 G2의 하나가 같은 트리에서 경쟁하고, 결과는 그룹별로 절반씩이다</text>
   <text class="t-xs mid" x="380" y="324">h_load는 nice 0 가중치에 대한 비. CPU 하나만 본 그림이다</text>
-</svg></div><figcaption><b>그림 5-6</b>cgroup 계층은 태스크의 실효 가중치 <code>h_load</code>를 정합니다. 태스크는 모두 루트 <code>cfs_rq</code>의 트리 하나에 들어가고, <code>pick_eevdf()</code>는 그 트리만 봅니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 5-6</b>커널은 cgroup 계층을 따라 태스크의 실효 가중치 <code>h_load</code>를 계산합니다. 태스크는 모두 루트 <code>cfs_rq</code>의 트리 하나에 들어가고, <code>pick_eevdf()</code>는 그 트리만 봅니다.</figcaption></figure>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>v7.2까지의 fair 클래스는 그룹마다 따로 트리를 두고 <strong>위에서 아래로</strong> 골랐습니다. 루트의 트리에서 엔티티를 고르고, 그것이 그룹이면 그 그룹의 트리에서 다시 고르기를 태스크가 나올 때까지 반복했습니다. 옛 자료의 <code>pick_next_task_fair()</code>에서 <code>group_cfs_rq(se)</code>가 <code>NULL</code>이 될 때까지 도는 <code>do … while</code> 반복문이 그것입니다. 이 방식에서는 그룹 엔티티도 lag와 데드라인을 가져야 했고, 지연 디큐 같은 기능이 계층의 단계마다 따로 얽혔습니다. <span class="v">v7.3</span>의 <code>pick_task_fair()</code>에는 이 반복문이 없습니다. <code>__enqueue_entity()</code>는 트리에 들어오는 것이 루트 큐의 태스크인지 <code>WARN_ON_ONCE</code>로 확인합니다.</p>
+<p>v7.2까지의 fair 클래스는 그룹마다 따로 트리를 두고 계층의 <strong>위에서 아래로</strong> 골랐습니다. 루트의 트리에서 엔티티를 고르고, 고른 엔티티가 그룹이면 그 그룹의 트리에서 다시 고르는 과정을 태스크가 나올 때까지 반복했습니다. 옛 자료에 나오는 <code>pick_next_task_fair()</code>의 <code>do … while</code> 반복문, 곧 <code>group_cfs_rq(se)</code>가 <code>NULL</code>이 될 때까지 도는 반복문이 이 과정을 구현했습니다. 이 방식에서는 그룹 엔티티도 lag와 데드라인을 가져야 했고, 지연 디큐 같은 기능도 계층의 단계마다 따로 처리해야 했습니다. <span class="v">v7.3</span>의 <code>pick_task_fair()</code>는 이 반복문 없이 루트 <code>cfs_rq</code>의 트리에서 바로 태스크를 고릅니다. <code>__enqueue_entity()</code>는 트리에 들어오는 엔티티가 루트 큐의 태스크인지 <code>WARN_ON_ONCE</code>로 확인합니다.</p>
 </div>
-<p>상한을 두는 <code>cpu.max</code>는 다른 장치입니다. 주기마다 쿼터를 주고, 다 쓴 그룹의 태스크를 다음 주기까지 세워 둡니다(CFS 대역폭 제어). 비율이 아니라 절대량을 제한합니다.</p>
+<p>CPU 사용량에 상한을 두는 <code>cpu.max</code>는 별개의 장치입니다. 이 장치는 그룹에 주기마다 쿼터를 주고, 쿼터를 다 쓴 그룹의 태스크는 다음 주기까지 실행되지 않습니다(CFS 대역폭 제어). 그룹 사이의 비율을 조절하는 <code>cpu.weight</code>와 달리, <code>cpu.max</code>는 그룹이 쓸 수 있는 CPU 시간의 절대량을 제한합니다.</p>
 </section>
 <section class="level2" id="rt-dl">
 <h2><span class="sec-n">5.8</span>실시간 클래스와 fair_server<a aria-label="이 절의 링크" class="anchor" href="#rt-dl">#</a></h2>
-<p>fair 클래스 위에는 클래스가 둘 있습니다.</p>
-<p><strong>RT 클래스</strong>(<code>rt.c</code>)는 가장 단순합니다. 우선순위 100개에 리스트가 하나씩 있고, 비어 있지 않은 리스트를 표시하는 비트맵이 있습니다. 고르기는 비트맵에서 첫 비트를 찾아 그 리스트의 맨 앞을 꺼내는 것입니다. <code>SCHED_FIFO</code> 태스크는 스스로 놓거나 더 높은 태스크가 올 때까지 돌고, <code>SCHED_RR</code> 태스크는 100ms(<code>RR_TIMESLICE</code>)를 쓰면 같은 우선순위의 맨 뒤로 갑니다.</p>
-<p><strong>deadline 클래스</strong>(<code>deadline.c</code>)는 태스크가 세 값을 선언합니다. 주기(period)마다 실행 시간(runtime)만큼을 기한(deadline) 안에 달라는 것입니다. 스케줄러는 기한이 가장 이른 태스크를 고르고(EDF), 선언한 실행 시간을 넘긴 태스크는 다음 주기까지 세워 둡니다(CBS). 태스크를 받아들일 때 선언의 합이 CPU 용량을 넘는지 검사하고(<code>sched_dl_overflow()</code>), 넘으면 <code>sched_setattr()</code>가 <code>-EBUSY</code>로 실패합니다.</p>
-<p>클래스의 순서는 엄격하므로, RT 태스크가 무한 반복문에 빠지면 그 CPU의 일반 태스크는 영원히 기다립니다. 셸도, 그 태스크를 죽일 <code>kill</code>도 돌지 못합니다. v7.3의 해법은 <strong>deadline 서버</strong>입니다. deadline 클래스 안에 태스크가 아닌 엔티티를 하나 두고, 이 엔티티가 뽑히면 <strong>fair 클래스에 태스크를 대신 고르게</strong> 합니다.</p>
+<p>fair 클래스보다 우선순위가 높은 클래스 가운데 유저 공간에서 고를 수 있는 것은 RT 클래스와 deadline 클래스입니다.</p>
+<p><strong>RT 클래스</strong>(<code>rt.c</code>)는 구조가 가장 단순합니다. 우선순위는 100개이고 우선순위마다 리스트가 하나씩 있으며, 비트맵이 어느 리스트에 태스크가 있는지 표시합니다. 태스크를 고를 때는 비트맵에서 처음으로 켜진 비트를 찾아 해당 리스트의 맨 앞 태스크를 꺼냅니다. <code>SCHED_FIFO</code> 태스크는 스스로 CPU를 내놓거나 우선순위가 더 높은 태스크가 실행 가능해질 때까지 실행됩니다. <code>SCHED_RR</code> 태스크도 같은 규칙을 따르되, 100ms(<code>RR_TIMESLICE</code>)를 다 쓰면 같은 우선순위 리스트의 맨 뒤로 갑니다.</p>
+<p><strong>deadline 클래스</strong>(<code>deadline.c</code>)에서는 태스크가 값 세 개를 선언해, 주기(period)마다 실행 시간(runtime)만큼 CPU를 기한(deadline)까지 받겠다고 요청합니다. 스케줄러는 기한이 가장 이른 태스크를 고르고(EDF), 선언한 실행 시간을 다 쓴 태스크는 다음 주기까지 실행되지 않습니다(CBS). 새 태스크를 받아들일 때는 선언한 대역폭의 합이 CPU 용량을 초과하는지 검사하고(<code>sched_dl_overflow()</code>), 초과하면 <code>sched_setattr()</code>가 <code>-EBUSY</code>로 실패합니다.</p>
+<p>클래스 사이의 우선순위는 엄격합니다. RT 태스크가 무한 반복문에 빠지면 같은 CPU의 일반 태스크에게는 차례가 영원히 오지 않습니다. 셸도, 그 RT 태스크를 죽일 <code>kill</code>도 실행되지 못합니다. v7.3은 이 문제를 <strong>deadline 서버</strong>로 해결합니다. 커널은 deadline 클래스에 태스크가 아닌 엔티티를 하나 등록해 둡니다. 이 엔티티가 뽑히면 <strong>fair 클래스가 고른 태스크가 대신 실행됩니다</strong>.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/deadline.c#L2817" rel="noopener" target="_blank">kernel/sched/deadline.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/deadline.c" data-line="2817" id="cb12"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb12-1"><span class="dt">static</span> <span class="kw">struct</span> task_struct <span class="op">*</span>__pick_task_dl<span class="op">(</span><span class="kw">struct</span> rq <span class="op">*</span>rq<span class="op">,</span> <span class="kw">struct</span> rq_flags <span class="op">*</span>rf<span class="op">)</span></span>
 <span id="cb12-2"><span class="op">{</span></span>
 <span id="cb12-3">    <span class="co">/* ... */</span></span>
@@ -823,7 +820,7 @@ se.slice                                     :              1000000</code></pre>
 <span id="cb12-17"></span>
 <span id="cb12-18">    <span class="cf">return</span> p<span class="op">;</span></span>
 <span id="cb12-19"><span class="op">}</span></span></code></pre></div></div>
-<p>런큐마다 있는 <code>rq-&gt;fair_server</code>가 그 엔티티이고, <code>server_pick_task</code>는 <code>pick_task_fair()</code>를 부릅니다. 기본 설정은 주기 1초에 실행 시간 50ms입니다. deadline 클래스는 RT보다 높으므로, RT 태스크가 CPU를 붙잡고 있어도 일반 태스크는 1초마다 50ms를 받습니다.</p>
+<p>런큐마다 있는 <code>rq-&gt;fair_server</code>가 그 엔티티이고, 이 엔티티의 <code>server_pick_task</code>는 <code>pick_task_fair()</code>를 부릅니다. <a href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/deadline.c#L1849-L1850" rel="noopener" target="_blank">기본 설정</a>은 주기 1초에 실행 시간 50ms입니다. 이 엔티티가 속한 deadline 클래스는 RT 클래스보다 우선순위가 높습니다. 덕분에 RT 태스크가 CPU를 독점하고 있어도 그 CPU의 일반 태스크들은 1초마다 모두 합쳐 50ms를 받습니다.</p>
 <figure class="fig" id="fig-fair-server"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 300" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>RT 태스크가 CPU를 독점할 때 deadline 클래스의 엔티티인 fair_server가 뽑히면 pick_task_fair를 불러 일반 태스크를 실행한다. 주기 1초마다 50ms가 일반 태스크에 돌아간다.</title>
 
@@ -878,10 +875,10 @@ se.slice                                     :              1000000</code></pre>
 
   <text class="t-s t-ink mid" x="380" y="272">deadline 클래스는 rt보다 높다. 서버가 받은 시간은 fair 클래스의 태스크가 쓴다</text>
   <text class="t-xs mid" x="380" y="292">일반 태스크가 스스로 50ms를 받은 주기에는 서버가 실행되지 않는다. 주기 안의 위치는 개략이다</text>
-</svg></div><figcaption><b>그림 5-7</b>RT 태스크가 CPU를 독점할 때. <code>fair_server</code>는 deadline 클래스의 엔티티로서 RT 태스크를 밀어내고, 받은 50ms를 fair 클래스의 태스크에 넘깁니다.</figcaption></figure>
-<p>서버는 평소에는 나서지 않습니다. 일반 태스크가 제 힘으로 돈 시간도 서버의 예산에서 빼기 때문입니다(<code>update_curr()</code>의 <code>dl_server_update()</code> 호출). 주기 안에 스스로 50ms를 받았다면 서버는 실행되지 않고, 받지 못한 채 주기의 끝이 다가올 때에만 서버가 실행 가능한 deadline 엔티티가 됩니다. ext 클래스를 위한 <code>rq-&gt;ext_server</code>도 같은 방식으로 있습니다.</p>
+</svg></div><figcaption><b>그림 5-7</b>RT 태스크가 CPU를 독점할 때. <code>fair_server</code>는 deadline 클래스의 엔티티로서 RT 태스크를 선점하고, 자신이 받은 50ms 동안 fair 클래스의 태스크를 실행합니다.</figcaption></figure>
+<p>평소에는 서버가 개입하지 않습니다. 일반 태스크가 서버를 거치지 않고 실행된 시간도 서버의 예산에서 빠지므로(<code>update_curr()</code>의 <code>dl_server_update()</code> 호출), 일반 태스크가 한 주기 동안 스스로 50ms를 받았다면 서버가 실행될 일은 없습니다. 50ms를 받지 못한 채 주기의 끝이 다가올 때에만 서버가 실행 가능한 deadline 엔티티가 됩니다. ext 클래스에도 같은 방식으로 동작하는 <code>rq-&gt;ext_server</code>가 있습니다.</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>옛 자료는 이 문제의 해법으로 <strong>RT 스로틀링</strong>을 설명합니다. <code>sched_rt_runtime_us</code>의 기본값 950000은 RT 태스크가 1초 중 0.95초만 쓰게 하고, 나머지 0.05초 동안 RT 클래스 전체를 세워 두었습니다. v7.3의 <code>kernel/sched/rt.c</code>에서 이 값의 초기값은 1000000, 곧 제한 없음이고, 스로틀링 코드는 RT 그룹 스케줄링(<code>CONFIG_RT_GROUP_SCHED</code>)에만 남아 있습니다. 일반 태스크의 보호는 <code>fair_server</code>가 맡습니다. 스로틀링은 일반 태스크가 없어도 CPU를 놀렸지만, 서버는 굶는 태스크가 있을 때만 끼어듭니다.</p>
+<p>옛 자료는 이 문제의 해법으로 <strong>RT 스로틀링</strong>을 설명합니다. <code>sched_rt_runtime_us</code>의 옛 기본값 950000은 RT 태스크가 1초 중 0.95초만 쓰게 하고, 나머지 0.05초 동안은 RT 클래스 전체의 실행을 멈췄습니다. v7.3의 <code>kernel/sched/rt.c</code>에서 이 값의 <a href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/rt.c#L24" rel="noopener" target="_blank">초기값은 1000000</a>, 곧 제한 없음이고, 스로틀링 코드는 RT 그룹 스케줄링(<code>CONFIG_RT_GROUP_SCHED</code>)에만 남아 있습니다. 지금은 <code>fair_server</code>가 일반 태스크를 보호합니다. 스로틀링은 실행할 일반 태스크가 없어도 그 시간 동안 CPU를 놀렸지만, 서버는 굶는 일반 태스크가 있을 때만 개입합니다.</p>
 </div>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
 <p><code>fair_server</code>의 설정은 CPU별로 debugfs에 있습니다. 단위는 나노초입니다.</p>
@@ -889,7 +886,7 @@ se.slice                                     :              1000000</code></pre>
 50000000
 # cat /sys/kernel/debug/sched/fair_server/cpu0/period
 1000000000</code></pre></div>
-<p>시험해 보려면 CPU 하나에 <code>SCHED_FIFO</code> 무한 반복문을 묶어 두고, 같은 CPU에 묶은 일반 태스크의 CPU 사용률을 봅니다. 5% 근처가 나옵니다.</p>
+<p>직접 시험하려면 <code>SCHED_FIFO</code> 정책으로 도는 무한 반복문을 CPU 하나에 고정하고, 같은 CPU에 고정한 일반 태스크의 CPU 사용률을 확인합니다. 일반 태스크의 사용률은 5% 안팎으로 나옵니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># taskset -c 3 chrt -f 50 sh -c 'while :; do :; done' &amp;
 # taskset -c 3 sh -c 'while :; do :; done' &amp;
 # top -b -n 2 -d 3 | grep ' sh$'</code></pre></div>
@@ -897,8 +894,8 @@ se.slice                                     :              1000000</code></pre>
 </section>
 <section class="level2" id="scx">
 <h2><span class="sec-n">5.9</span>sched_ext: BPF로 쓰는 클래스<a aria-label="이 절의 링크" class="anchor" href="#scx">#</a></h2>
-<p>fair 클래스 바로 아래의 ext 클래스(<code>kernel/sched/ext/</code>)는 정책이 비어 있습니다. 정책은 BPF 프로그램이 채웁니다. 커널을 다시 빌드하거나 재부팅하지 않고 스케줄러를 바꿔 끼울 수 있습니다.</p>
-<p>구조는 4장에서 본 것의 반복입니다. 뼈대가 <code>struct sched_class</code>의 콜백으로 클래스에 묻듯이, ext 클래스는 <code>struct sched_ext_ops</code>의 콜백으로 BPF 스케줄러에 묻습니다. 둘 사이의 완충이 <strong>DSQ</strong>(dispatch queue)입니다. CPU는 자기 로컬 DSQ에서만 태스크를 꺼내 실행하고, BPF 스케줄러의 일은 태스크를 알맞은 DSQ에 넣는 것입니다.</p>
+<p>우선순위가 fair 클래스 바로 다음인 ext 클래스(<code>kernel/sched/ext/</code>)의 스케줄링 정책은 커널 코드가 아닌 BPF 프로그램이 구현합니다. 따라서 커널을 다시 빌드하거나 재부팅하지 않고도 스케줄러를 교체할 수 있습니다.</p>
+<p>ext 클래스와 BPF 스케줄러의 관계는 4장에서 본 <code>core.c</code>와 스케줄링 클래스의 관계와 같습니다. <code>core.c</code>가 <code>struct sched_class</code>의 콜백으로 각 클래스에 다음 태스크를 묻듯이, ext 클래스는 <code>struct sched_ext_ops</code>의 콜백으로 BPF 스케줄러에 묻습니다. 커널과 BPF 스케줄러가 태스크를 주고받는 큐가 <strong>DSQ</strong>(dispatch queue)입니다. BPF 스케줄러가 태스크를 알맞은 DSQ에 넣으면, 각 CPU는 자기 로컬 DSQ에 들어온 태스크만 꺼내 실행합니다.</p>
 <figure class="fig" id="fig-scx-arch"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 352" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>sched_ext의 구조: 커널의 ext 클래스가 sched_ext_ops 콜백으로 BPF 스케줄러를 부르고, BPF 스케줄러는 태스크를 DSQ에 넣는다. CPU는 자기 로컬 DSQ에서만 태스크를 꺼낸다. 문제가 생기면 모든 태스크가 fair 클래스로 돌아간다.</title>
 
@@ -953,8 +950,8 @@ se.slice                                     :              1000000</code></pre>
   <use href="#i-shield" x="34" y="290" width="36" height="36" class="ic red"/>
   <text class="t-b" x="82" y="302">안전장치</text>
   <text class="t-s" x="82" y="324">BPF 스케줄러의 오류, 오래 돌지 못한 태스크, SysRq-S → 스케줄러를 떼고 모두 fair 클래스로 되돌린다</text>
-</svg></div><figcaption><b>그림 5-8</b>sched_ext의 구조. 깨어난 태스크는 <code>ops.enqueue()</code>로 BPF 스케줄러에 넘어가고, CPU가 할 일을 찾을 때 <code>ops.dispatch()</code>가 태스크를 그 CPU의 로컬 DSQ로 옮깁니다.</figcaption></figure>
-<p>커널 트리에 든 예제 <code>scx_simple</code>의 핵심은 두 함수입니다.</p>
+</svg></div><figcaption><b>그림 5-8</b>sched_ext의 구조. 깨어난 태스크는 <code>ops.enqueue()</code>를 통해 BPF 스케줄러에 전달되고, CPU가 할 일을 찾을 때 <code>ops.dispatch()</code>가 태스크를 그 CPU의 로컬 DSQ로 옮깁니다.</figcaption></figure>
+<p>커널 트리에 포함된 예제 <code>scx_simple</code>은 아래 두 함수로 스케줄링 정책을 구현합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/tools/sched_ext/scx_simple.bpf.c#L69" rel="noopener" target="_blank">tools/sched_ext/scx_simple.bpf.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="tools/sched_ext/scx_simple.bpf.c" data-line="69" id="cb15"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb15-1"><span class="dt">void</span> BPF_STRUCT_OPS<span class="op">(</span>simple_enqueue<span class="op">,</span> <span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">,</span> u64 enq_flags<span class="op">)</span></span>
 <span id="cb15-2"><span class="op">{</span></span>
 <span id="cb15-3">    stat_inc<span class="op">(</span><span class="dv">1</span><span class="op">);</span>    <span class="co">/* count global queueing */</span></span>
@@ -973,40 +970,40 @@ se.slice                                     :              1000000</code></pre>
 <span id="cb15-16"><span class="op">{</span></span>
 <span id="cb15-17">    scx_bpf_dsq_move_to_local<span class="op">(</span>SHARED_DSQ<span class="op">,</span> <span class="dv">0</span><span class="op">);</span></span>
 <span id="cb15-18"><span class="op">}</span></span></code></pre></div></div>
-<p>실행 가능해진 태스크를 모든 CPU가 같이 쓰는 DSQ 하나에 가상 시간 순서로 넣고, CPU가 일을 찾으면 그 DSQ의 맨 앞을 가져갑니다. 이 장 앞부분에서 본 CFS의 생각을 전역 큐 하나로 구현한 셈이고, 파일 전체가 160줄 남짓입니다.</p>
-<p>BPF 프로그램이 틀릴 수 있으므로 안전장치가 있습니다. BPF 스케줄러가 오류를 내거나, 실행 가능한 태스크를 오래(기본 30초) 돌리지 않거나, 관리자가 <code>SysRq-S</code>를 누르면 커널은 BPF 스케줄러를 떼어 내고 모든 태스크를 fair 클래스로 되돌립니다. v7.3에서는 cgroup 하위 트리마다 다른 BPF 스케줄러를 붙이는 하위 스케줄러(<code>ext/sub.c</code>)도 지원합니다. BPF 검증기와 <code>struct_ops</code>는 <a href="ch24.html">24장</a>에서 다룹니다.</p>
+<p>태스크가 실행 가능해지면 <code>simple_enqueue()</code>가 그 태스크를 모든 CPU가 함께 쓰는 DSQ 하나(<code>SHARED_DSQ</code>)에 가상 시간 순서로 넣습니다. CPU가 할 일을 찾을 때 불리는 <code>simple_dispatch()</code>는 <code>SHARED_DSQ</code>의 맨 앞 태스크를 그 CPU의 로컬 DSQ로 가져옵니다. 이 장 앞부분에서 본 CFS의 규칙을 전역 큐 하나로 구현한 셈이며, 파일 전체가 160줄 남짓입니다.</p>
+<p>BPF 프로그램에 버그가 있을 때를 대비해 sched_ext에는 안전장치가 있습니다. BPF 스케줄러가 오류를 내거나, 실행 가능한 태스크를 오랫동안(<a href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/ext/internal.h#L932-L938" rel="noopener" target="_blank">기본 30초</a>) 실행하지 않거나, 관리자가 <code>SysRq-S</code>를 누르면, 커널은 BPF 스케줄러를 비활성화하고 모든 태스크를 fair 클래스로 되돌립니다. v7.3은 cgroup 하위 트리마다 다른 BPF 스케줄러를 적용하는 하위 스케줄러(<code>ext/sub.c</code>)도 지원합니다. BPF 검증기와 <code>struct_ops</code>는 <a href="ch24.html">24장</a>에서 다룹니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># cat /sys/kernel/sched_ext/state
 enabled
 # cat /sys/kernel/sched_ext/root/ops
 simple</code></pre></div>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>CFS에서 EEVDF로 가는 데 16년이 걸린 데에는 스케줄러를 바꾸는 비용이 큰 탓도 있습니다. 모든 워크로드가 한 알고리즘을 쓰므로, 어느 하나를 낫게 하는 변경이 다른 것을 나쁘게 하지 않는다는 것을 보여야 합니다. sched_ext는 그 비용 구조를 바꿉니다. 정책을 커널 밖에서 만들고, 특정 워크로드에만 적용하고, 틀리면 자동으로 원래 스케줄러로 돌아옵니다. 핵심 경로를 직접 고치는 대신 <strong>안전하게 실패하는 확장 지점</strong>을 여는 방식입니다. 대가도 문서에 적혀 있습니다. BPF 스케줄러에 주는 인터페이스는 안정성을 보장하지 않습니다.</p>
+<p>CFS가 EEVDF로 바뀌기까지 16년이 걸린 데에는 스케줄러를 바꾸는 비용이 크다는 이유도 있을 것입니다. 모든 워크로드가 같은 알고리즘을 쓰는 이상, 스케줄러 변경을 제안하는 개발자는 한 워크로드를 개선하는 변경이 다른 워크로드를 나쁘게 하지 않는다는 것을 보여야 합니다. sched_ext는 <strong>안전하게 실패하는 확장 지점</strong>을 제공해 이 비용 구조를 바꿉니다. 정책은 커널을 고치지 않고 BPF 프로그램으로 만들어 특정 워크로드에만 적용하고, 정책에 문제가 생기면 커널이 자동으로 fair 클래스로 되돌아갑니다. 그 대신 sched_ext가 BPF 스케줄러에 제공하는 인터페이스는 안정성을 보장하지 않습니다. <a href="https://docs.kernel.org/scheduler/sched-ext.html#abi-instability" rel="noopener" target="_blank">커널 문서</a>는 콜백, 상수, <code>scx_bpf_</code> 함수가 커널 버전 사이에서 예고 없이 바뀔 수 있다고 밝힙니다.</p>
 </div>
 <div class="history"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-branch"></use></svg>변천사</div>
 <dl>
 <dt>2.6.23 · 2007</dt>
 <dd>
-CFS. <code>vruntime</code>과 RB 트리.
+<a href="https://kernelnewbies.org/Linux_2_6_23#The_CFS_process_scheduler" rel="noopener" target="_blank">CFS</a>. <code>vruntime</code>과 RB 트리.
 </dd>
 <dt>3.14 · 2014</dt>
 <dd>
-<code>SCHED_DEADLINE</code>. EDF와 CBS.
+<a href="https://kernelnewbies.org/Linux_3.14#Deadline_scheduling_class_for_better_real-time_scheduling" rel="noopener" target="_blank"><code>SCHED_DEADLINE</code></a>. EDF와 CBS.
 </dd>
 <dt>6.6 · 2023</dt>
 <dd>
-EEVDF가 CFS를 대신합니다. lag, 자격, 가상 데드라인.
+EEVDF가 CFS를 <a href="https://kernelnewbies.org/Linux_6.6#New_task_scheduler:_EEVDF" rel="noopener" target="_blank">대신합니다</a>. lag, 자격, 가상 데드라인.
 </dd>
 <dt>6.12 · 2024</dt>
 <dd>
-EEVDF 전환이 마무리됩니다. 지연 디큐, <code>sched_runtime</code>으로 slice 지정, <code>PREEMPT_SHORT</code>. deadline 서버와 sched_ext도 이때 들어옵니다.
+EEVDF 전환이 <a href="https://kernelnewbies.org/Linux_6.12#Complete_the_EEVDF_task_scheduler" rel="noopener" target="_blank">마무리됩니다</a>. 지연 디큐, <code>sched_runtime</code>으로 slice 지정, <code>PREEMPT_SHORT</code>가 이때 추가되고, deadline 서버인 <a href="https://github.com/torvalds/linux/commit/557a6bfc662c4d560f909b78adb1270c9862efa8" rel="noopener" target="_blank"><code>fair_server</code></a>와 sched_ext도 함께 병합됩니다.
 </dd>
 <dt>7.1 · 2026</dt>
 <dd>
-sched_ext의 cgroup 하위 스케줄러가 처음 병합됩니다.
+sched_ext의 cgroup 하위 스케줄러가 <a href="https://kernelnewbies.org/Linux_7.1#sched_ext_sub-scheduler_support" rel="noopener" target="_blank">처음 병합됩니다</a>.
 </dd>
 <dt>7.3 · 2026</dt>
 <dd>
-fair 클래스가 그룹 계층을 내려가며 고르는 대신 런큐 하나에서 고릅니다.
+fair 클래스가 그룹 계층을 단계별로 탐색하는 대신 CPU마다 <a href="https://github.com/torvalds/linux/commit/e2457a664ea02c414c6b9828bff3a0df4c300f63" rel="noopener" target="_blank">런큐 하나에서 태스크를 고릅니다</a>.
 </dd>
 </dl>
 </div>
@@ -1014,43 +1011,43 @@ fair 클래스가 그룹 계층을 내려가며 고르는 대신 런큐 하나�
 <section class="level2" id="summary">
 <h2>정리<a aria-label="이 절의 링크" class="anchor" href="#summary">#</a></h2>
 <ul>
-<li>fair 클래스는 실행 시간을 가중치로 나눈 <code>vruntime</code>으로 "얼마나 받았나"를 잽니다. 가중치는 nice 값에서 나오고 한 단계에 약 1.25배입니다.</li>
-<li>EEVDF는 lag(받아야 할 몫 − 받은 몫), 자격(lag ≥ 0), 가상 데드라인(<code>vruntime + slice/weight</code>)을 더해 "자격 있는 것 중 데드라인이 가장 이른 것"을 고릅니다.</li>
-<li>트리는 데드라인으로 정렬하고 서브트리의 최소 <code>vruntime</code>을 얹은 증강 RB 트리입니다. 실행 중인 태스크는 트리 밖에 있습니다.</li>
-<li>slice는 총량이 아니라 받는 주기를 정합니다. 짧은 slice는 더 빨리, 더 잘게 받습니다. <code>sched_setattr()</code>의 <code>sched_runtime</code>으로 태스크마다 정할 수 있습니다.</li>
-<li>잠드는 태스크의 lag는 보존됩니다. 빚이 있는 태스크는 빚이 갚아질 때까지 큐에 남습니다(지연 디큐).</li>
-<li>v7.3에서 cgroup 계층은 태스크의 실효 가중치만 정하고, 고르기는 CPU마다 트리 하나에서 합니다.</li>
-<li>RT 태스크가 독점해도 <code>fair_server</code>가 일반 태스크에 1초마다 50ms를 보장합니다. 옛 RT 스로틀링을 대신합니다.</li>
-<li>sched_ext는 정책을 BPF 프로그램에 맡기는 클래스이고, 문제가 생기면 fair 클래스로 되돌아갑니다.</li>
+<li>fair 클래스는 실행 시간을 가중치로 나눈 <code>vruntime</code>으로 태스크가 CPU를 "얼마나 받았나"를 잽니다. 가중치는 nice 값으로 정해지며, nice 값이 한 단계 다르면 가중치는 약 1.25배 차이 납니다.</li>
+<li>EEVDF는 lag(받아야 할 몫 − 받은 몫), 자격(lag ≥ 0), 가상 데드라인(<code>vruntime + slice/weight</code>)이라는 세 개념을 도입해 "자격 있는 태스크 가운데 데드라인이 가장 이른 태스크"를 고릅니다.</li>
+<li>fair 클래스의 트리는 데드라인으로 정렬하고, 노드마다 서브트리의 최소 <code>vruntime</code>을 함께 저장하는 증강 RB 트리입니다. 실행 중인 태스크는 트리에서 빠져 있다가, 다음 태스크를 고를 때 트리의 후보와 따로 비교됩니다.</li>
+<li>slice를 바꾸면 CPU를 받는 간격과 한 번에 받는 양이 달라지고, 총량은 그대로입니다. slice가 짧은 태스크는 CPU를 더 빨리, 더 잘게 받습니다. slice는 <code>sched_setattr()</code>의 <code>sched_runtime</code>으로 태스크마다 정할 수 있습니다.</li>
+<li>잠드는 태스크의 lag는 보존됩니다. lag가 음수인 태스크는 잠들어도 lag가 0이 될 때까지 큐에 남습니다(지연 디큐).</li>
+<li>v7.3에서 cgroup 계층은 태스크의 실효 가중치(<code>h_load</code>)에만 영향을 줍니다. 커널은 CPU마다 하나씩 있는 루트 <code>cfs_rq</code>의 트리에서 실행할 태스크를 고릅니다.</li>
+<li>RT 태스크가 CPU를 독점해도, deadline 클래스의 엔티티인 <code>fair_server</code>가 1초 주기마다 50ms를 그 CPU의 일반 태스크 몫으로 보장합니다. 이 장치가 옛 RT 스로틀링을 대신합니다.</li>
+<li>sched_ext는 스케줄링 정책을 BPF 프로그램에 맡기는 클래스이고, BPF 스케줄러에 문제가 생기면 모든 태스크가 fair 클래스로 돌아갑니다.</li>
 </ul>
 </section>
 <section class="level2" id="quiz">
 <h2>확인 문제<a aria-label="이 절의 링크" class="anchor" href="#quiz">#</a></h2>
 <div class="quiz"><div class="q"><div class="q-body">
-<p>nice 0 태스크 둘과 nice 5 태스크 하나가 CPU 하나에서 계속 돕니다. 각자의 CPU 몫은 대략 얼마입니까? nice 5 태스크의 <code>vruntime</code>은 실제 시간보다 몇 배 빨리 흐릅니까?</p>
+<p>nice 0 태스크 둘과 nice 5 태스크 하나가 잠들지 않고 CPU 하나를 두고 경쟁합니다. 각 태스크의 CPU 몫은 대략 얼마입니까? nice 5 태스크가 실행되는 동안 그 <code>vruntime</code>은 실제 시간보다 몇 배 빨리 흐릅니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>가중치는 1024, 1024, 335이고 합은 2383입니다. 몫은 약 43%, 43%, 14%입니다. <code>vruntime</code>은 <code>delta × 1024 / weight</code>만큼 오르므로 nice 5 태스크는 1024/335, 약 3.06배 빨리 흐릅니다. 같은 실제 시간을 돌아도 가상 시간이 빨리 가서 곧 자격을 잃고, 그래서 덜 받게 됩니다.</p>
+<p>가중치는 1024, 1024, 335이고 합은 2383입니다. 각 태스크의 몫은 가중치를 이 합으로 나눈 약 43%, 43%, 14%입니다. <code>vruntime</code>의 증가량은 <code>delta × 1024 / weight</code>이고, nice 5 태스크라면 이 값이 실제 실행 시간 <code>delta</code>의 1024/335, 약 3.06배입니다. 이 태스크는 같은 시간을 실행해도 가상 시간이 빨리 늘어 금방 자격을 잃고, 그만큼 CPU를 덜 받습니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p>가중치가 같은 두 태스크 X(slice 3ms)와 Y(slice 0.5ms)가 있습니다. 오래 지켜보면 누가 CPU를 더 받습니까? Y가 깨어난 직후에는 누가 먼저 뽑힐 가능성이 큽니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>받는 양은 같습니다. 양은 가중치가 정하고, 더 받은 쪽은 <code>vruntime</code>이 <code>V</code>를 넘어 자격을 잃기 때문입니다. 깨어난 직후에는 Y가 먼저 뽑힐 가능성이 큽니다. 데드라인이 <code>vruntime + slice/weight</code>이므로 Y의 데드라인이 훨씬 가깝고, 자격이 있는 한 데드라인이 이른 쪽이 뽑힙니다. <code>PREEMPT_SHORT</code>가 켜져 있으면 X가 slice 보호를 받는 중이어도 Y가 선점할 수 있습니다.</p>
+<p>오래 지켜보면 두 태스크가 받는 양은 같습니다. 받는 양은 가중치로만 정해지고 slice와는 상관이 없습니다. 어느 쪽이든 제 몫보다 더 받으면 <code>vruntime</code>이 <code>V</code>보다 커져 자격을 잃고, 자격을 되찾을 때까지 뽑히지 않습니다. 깨어난 직후에는 대개 Y가 먼저 뽑힙니다. 데드라인 <code>vruntime + slice/weight</code>에서 slice가 짧은 Y의 데드라인이 훨씬 이르고, 자격이 있는 한 데드라인이 이른 쪽이 뽑힙니다. <code>PREEMPT_SHORT</code>가 켜져 있으면 X가 slice 보호를 받는 중이어도 Y가 X를 선점할 수 있습니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p><code>pick_eevdf()</code>가 트리의 맨 왼쪽 노드를 그냥 돌려주지 않는 까닭은 무엇입니까? 왼쪽 서브트리를 건너뛰어도 되는지는 무엇으로 압니까?</p>
+<p><code>pick_eevdf()</code>가 트리의 맨 왼쪽 노드를 그냥 돌려주지 않는 까닭은 무엇입니까? 탐색 중에는 어떤 값을 보고 왼쪽 서브트리를 건너뜁니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>트리는 데드라인 순서이므로 맨 왼쪽은 데드라인이 가장 이른 태스크지만, 그 태스크에 자격이 없을 수 있습니다. 그때는 자격 있는 것 가운데 데드라인이 가장 이른 것을 찾아야 합니다. 각 노드에는 자기 서브트리의 최소 <code>vruntime</code>인 <code>min_vruntime</code>이 있습니다. 왼쪽 자식의 <code>min_vruntime</code>이 자격선을 넘으면 그 서브트리에는 자격 있는 태스크가 하나도 없으므로 통째로 건너뜁니다.</p>
+<p>트리가 데드라인 순서로 정렬되어 있어 맨 왼쪽 노드의 태스크는 데드라인이 가장 이르지만, 그 태스크에 자격이 없을 수도 있습니다. 그때는 자격 있는 태스크 가운데 데드라인이 가장 이른 태스크를 찾아야 합니다. <code>pick_eevdf()</code>는 왼쪽 자식의 <code>min_vruntime</code>, 곧 왼쪽 서브트리에서 가장 작은 <code>vruntime</code>을 <code>V</code>와 비교합니다. 이 최솟값마저 <code>V</code>보다 크다면 왼쪽 서브트리의 어느 태스크도 자격이 없으니, 그 서브트리는 탐색하지 않습니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>slice를 막 다 쓴 태스크가 1ms 동안 잠들었다 깨기를 반복합니다. 지연 디큐가 없다면 이 태스크는 어떤 이득을 봅니까? v7.3은 이것을 어떻게 막습니까?</p>
+<p>slice를 막 다 쓴 태스크가 1ms 동안 잠들었다 깨기를 반복합니다. 지연 디큐가 없다면 이 태스크는 어떤 이득을 봅니까? v7.3은 이 이득을 어떻게 막습니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>slice를 다 쓴 직후에는 lag가 음수입니다. 잠드는 순간 큐에서 빠지면서 그 빚이 사라진다면, 깨어날 때마다 새 태스크처럼 <code>V</code> 근처에서 다시 시작해 제 몫보다 더 받습니다. v7.3은 자격 없는 태스크가 잠들 때 <code>sched_delayed</code>만 표시하고 트리에 남깁니다. 다른 태스크들이 돌아 <code>V</code>가 따라잡을 때까지 이 태스크의 lag는 그대로 계산되고, 그 전에 깨어나면 음수 lag를 그대로 지고 경쟁합니다.</p>
+<p>이 태스크는 slice를 막 다 써서 lag가 음수인 상태입니다. 잠드는 순간 큐에서 빠지면서 이 음수 lag가 사라진다면, 태스크는 깨어날 때마다 새 태스크처럼 <code>V</code> 근처에서 다시 시작해 제 몫보다 더 받습니다. v7.3은 자격 없는 태스크가 잠들 때 <code>sched_delayed</code> 표시만 하고 태스크를 트리에 남깁니다. 다른 태스크들이 실행되는 동안 <code>V</code>가 커지며, 커널은 이 태스크의 lag를 <code>V</code>가 그 <code>vruntime</code>과 같아질 때까지 계속 계산합니다. 그전에 깨어난 태스크는 음수 lag를 그대로 가진 채 경쟁합니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p><code>SCHED_FIFO</code> 태스크가 CPU 2에서 무한 반복문을 돌고 있습니다. 같은 CPU의 일반 태스크는 <code>__pick_next_task()</code>의 클래스 순회에서 어느 클래스의 <code>pick_task()</code>를 통해 선택됩니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>deadline 클래스입니다. 일반 태스크가 굶으면 <code>rq-&gt;fair_server</code>가 deadline 엔티티로 큐에 올라옵니다. 클래스 순회는 stop 다음에 deadline 클래스의 <code>pick_task_dl()</code>을 부르고, 뽑힌 엔티티가 서버이므로 <code>server_pick_task</code>, 곧 <code>pick_task_fair()</code>가 불려 일반 태스크를 돌려줍니다. rt 클래스에는 차례가 가지 않습니다. 서버의 예산 50ms를 다 쓰면 서버는 다음 주기까지 물러나고 RT 태스크가 다시 돕니다.</p>
+<p>deadline 클래스입니다. 일반 태스크가 CPU를 받지 못하면 <code>rq-&gt;fair_server</code>가 deadline 엔티티로 큐에 들어갑니다. 클래스 순회는 stop 클래스 다음에 deadline 클래스의 <code>pick_task_dl()</code>을 부릅니다. <code>pick_task_dl()</code>은 뽑힌 엔티티가 서버인 것을 확인하고 서버의 <code>server_pick_task</code> 콜백을 부릅니다. 이 콜백이 호출하는 <code>pick_task_fair()</code>가 일반 태스크를 골라 돌려줍니다. 이때 순회는 rt 클래스까지 이어지지 않습니다. 서버가 예산 50ms를 다 쓰면 다음 주기까지 실행되지 않고, 그동안 RT 태스크가 다시 실행됩니다.</p>
 </div></details></div></div>
 
 
@@ -1066,11 +1063,11 @@ fair 클래스가 그룹 계층을 내려가며 고르는 대신 런큐 하나�
 </dd>
 <dt>가중치<small>weight</small></dt>
 <dd>
-태스크가 받을 CPU 몫의 상대적 크기. nice 값에서 나온다.
+태스크가 받을 CPU 몫의 상대적 크기. nice 값으로 정해진다.
 </dd>
 <dt>lag</dt>
 <dd>
-이상적인 스케줄러에서 받았을 시간과 실제로 받은 시간의 차이. 양수면 덜 받았다.
+이상적인 스케줄러에서 받았을 시간과 실제로 받은 시간의 차이. 양수면 덜 받은 것이다.
 </dd>
 <dt>자격<small>eligibility</small></dt>
 <dd>
@@ -1078,7 +1075,7 @@ lag가 0 이상인 상태. <code>vruntime</code>이 가중 평균 <code>V</code>
 </dd>
 <dt>가상 데드라인<small>virtual deadline</small></dt>
 <dd>
-<code>vruntime + slice / weight</code>. 자격 있는 태스크 가운데 이 값이 가장 이른 것이 뽑힌다.
+<code>vruntime + slice / weight</code>. 자격 있는 태스크 가운데 이 값이 가장 이른 태스크가 뽑힌다.
 </dd>
 <dt>slice</dt>
 <dd>
@@ -1094,7 +1091,7 @@ lag가 음수인 태스크가 잠들 때 큐에서 바로 빼지 않고 lag가 0
 </dd>
 <dt>그룹 스케줄링<small>group scheduling</small></dt>
 <dd>
-CPU 시간을 먼저 cgroup 사이에 나누고, 그룹의 몫을 그 안의 태스크가 나누게 하는 것.
+CPU 시간을 먼저 cgroup 사이에 배분하고, 각 그룹의 몫을 그 그룹의 태스크에 다시 배분하는 것.
 </dd>
 <dt>deadline 서버<small>deadline server</small></dt>
 <dd>
@@ -1102,7 +1099,7 @@ deadline 클래스의 엔티티로 등록되어, 뽑히면 다른 클래스의 �
 </dd>
 <dt>DSQ<small>dispatch queue</small></dt>
 <dd>
-sched_ext에서 커널과 BPF 스케줄러 사이에 놓이는 태스크 큐.
+sched_ext에서 커널과 BPF 스케줄러가 태스크를 주고받는 큐.
 </dd>
 </dl>
 </section>

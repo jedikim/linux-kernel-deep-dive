@@ -122,10 +122,10 @@
 <div class="ch-kicker"><span class="ch-no">03</span><span class="part">1부 · 태스크</span></div>
 <h1>태스크의 상태와 대기</h1>
 <p class="ch-sub">잠들고, 깨어나고, 죽고, 거둬지기까지</p>
-<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 55분</span></div>
+<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 60분</span></div>
 <div class="ch-files"><span class="chip-label">읽는 소스</span><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/sched.h" target="_blank" rel="noopener">include/linux/sched.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/fs/proc/array.c" target="_blank" rel="noopener">fs/proc/array.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c" target="_blank" rel="noopener">kernel/sched/core.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/wait.h" target="_blank" rel="noopener">include/linux/wait.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/wait.c" target="_blank" rel="noopener">kernel/sched/wait.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/sched/signal.h" target="_blank" rel="noopener">include/linux/sched/signal.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/hung_task.c" target="_blank" rel="noopener">kernel/hung_task.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/exit.c" target="_blank" rel="noopener">kernel/exit.c</a></div>
 </header><div class="lead">
-<p>태스크는 대부분의 시간을 기다리며 보냅니다. 키 입력을, 디스크를, 네트워크 패킷을, 다른 태스크가 쥔 락을 기다립니다. 기다리는 동안에는 CPU를 쓰면 안 되고, 기다리던 일이 일어나면 단 한 번도 놓치지 않고 깨어나야 합니다. 이 두 요구 사이에 틈이 있습니다. "잠들까 말까" 살피는 순간과 실제로 잠드는 순간 사이에 깨우는 신호가 지나가 버리면 태스크는 영영 깨어나지 못합니다. 이 장은 태스크의 상태가 어떤 값으로 표현되는지, 커널이 그 틈을 어떻게 메우는지, 그리고 태스크가 마지막으로 잠드는 종료의 과정을 따라갑니다.</p>
+<p>태스크는 대부분의 시간을 기다리며 보냅니다. 키 입력을, 디스크를, 네트워크 패킷을, 다른 태스크가 잡고 있는 락을 기다립니다. 기다리는 동안에는 CPU를 쓰면 안 되고, 기다리던 일이 일어나면 단 한 번도 놓치지 않고 깨어나야 합니다. 두 요구를 함께 지키기는 쉽지 않습니다. 태스크가 잠들기로 판단한 순간과 실제로 잠드는 순간 사이에 깨움이 도착하면, 그 깨움은 아무 효과를 내지 못하고 태스크는 영영 깨어나지 못합니다.</p>
 </div>
 <div class="goals"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-search"></use></svg>이 장에서 답하는 질문</div>
 <ul>
@@ -133,13 +133,13 @@
 <li>잠드는 코드는 왜 상태를 먼저 바꾸고, 그다음에 조건을 확인하고, 그다음에 <code>schedule()</code>을 부르는가?</li>
 <li><code>wake_up()</code>은 대기 큐에서 누구를 몇이나 깨우는가?</li>
 <li><code>kill -9</code>로도 죽지 않는 프로세스는 왜 생기고, <code>TASK_KILLABLE</code>은 무엇을 고쳤는가?</li>
-<li>좀비는 무엇을 쥐고 있고, 누가 언제 거두는가?</li>
+<li>좀비에게는 무엇이 남아 있고, 누가 언제 거두는가?</li>
 <li>부모가 먼저 죽은 태스크는 누구의 자식이 되는가?</li>
 </ul>
 </div>
 <section class="level2" id="state-bits">
 <h2><span class="sec-n">3.1</span>상태는 비트 묶음이다<a aria-label="이 절의 링크" class="anchor" href="#state-bits">#</a></h2>
-<p>태스크의 상태는 <code>task_struct</code>의 두 필드에 나뉘어 있습니다. <code>__state</code>는 실행할 수 있는지를, <code>exit_state</code>는 종료가 어디까지 진행되었는지를 나타냅니다. 값은 <code>include/linux/sched.h</code>에 한 줄로 이어 정의되어 있습니다.</p>
+<p>태스크의 상태는 <code>task_struct</code>의 두 필드에 기록됩니다. <code>__state</code>를 보면 태스크가 지금 실행될 수 있는지 알 수 있습니다. 종료가 어디까지 진행되었는지는 <code>exit_state</code>가 따로 나타냅니다. 두 필드에 들어가는 값은 <code>include/linux/sched.h</code>에 한데 모여 정의되어 있습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/sched.h#L106" rel="noopener" target="_blank">include/linux/sched.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/sched.h" data-line="106" id="cb1"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><span class="co">/* Used in tsk-&gt;__state: */</span></span>
 <span id="cb1-2"><span class="pp">#define TASK_RUNNING            </span><span class="bn">0x00000000</span></span>
 <span id="cb1-3"><span class="pp">#define TASK_INTERRUPTIBLE      </span><span class="bn">0x00000001</span></span>
@@ -168,11 +168,10 @@
 <span id="cb1-26"><span class="pp">#define TASK_TRACED         __TASK_TRACED</span></span>
 <span id="cb1-27"></span>
 <span id="cb1-28"><span class="pp">#define TASK_IDLE           </span><span class="op">(</span><span class="pp">TASK_UNINTERRUPTIBLE </span><span class="op">|</span><span class="pp"> TASK_NOLOAD</span><span class="op">)</span></span></code></pre></div></div>
-<p>읽을 곳은 세 군데입니다.</p>
 <ul>
-<li>값이 1, 2, 4, 8처럼 <strong>비트 하나씩</strong>입니다. 순서를 매긴 번호가 아니라 겹쳐 쓸 수 있는 플래그입니다.</li>
-<li><code>TASK_RUNNING</code>만 0입니다. "잠들 이유가 하나도 없다"는 뜻입니다. 나머지 비트는 저마다 실행하지 못하는 이유 하나를 가리킵니다.</li>
-<li>아래쪽의 <code>TASK_KILLABLE</code>과 <code>TASK_IDLE</code>은 비트 둘을 묶은 이름입니다. <code>TASK_WAKEKILL</code>, <code>TASK_NOLOAD</code>, <code>TASK_FREEZABLE</code>은 혼자 쓰이지 않고 다른 상태에 붙어 성질을 바꾸는 수식 비트입니다.</li>
+<li>각 값은 1, 2, 4, 8처럼 <strong>비트 하나</strong>에 대응합니다. 이 값들은 차례를 매긴 번호와 달리, 여러 개를 한꺼번에 켤 수 있는 플래그로 쓰입니다.</li>
+<li><code>TASK_RUNNING</code>만 값이 0입니다. 켜진 비트가 하나도 없으니 실행하지 못할 이유도 없습니다. 나머지 비트는 저마다 실행하지 못하는 이유 하나를 나타냅니다.</li>
+<li>코드 아래쪽의 <code>TASK_KILLABLE</code>과 <code>TASK_IDLE</code>은 두 비트를 합친 값에 붙인 이름입니다. <code>TASK_WAKEKILL</code>, <code>TASK_NOLOAD</code>, <code>TASK_FREEZABLE</code>은 단독으로 쓰이지 않고, 다른 상태 비트와 함께 켜져 그 상태의 성질을 바꾸는 수식 비트입니다.</li>
 </ul>
 <figure class="fig" id="fig-state-bits"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 440" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>v7.3의 태스크 상태 비트: __state와 exit_state에 쓰이는 값, ps가 보여 주는 글자, 그리고 여러 비트를 묶은 TASK_KILLABLE, TASK_IDLE, TASK_STOPPED, TASK_NORMAL.</title>
@@ -277,8 +276,8 @@
   <text class="t-code" x="532" y="362">TASK_INTERRUPTIBLE |</text>
   <text class="t-code" x="532" y="378">TASK_UNINTERRUPTIBLE</text>
   <text class="t-xs" x="532" y="398">wake_up()이 깨우는 대상</text>
-</svg></div><figcaption><b>그림 3-1</b>v7.3의 상태 비트 전체와 <code>ps</code>가 보여 주는 글자. 보라색은 다른 상태에 붙여 쓰는 수식 비트입니다.</figcaption></figure>
-<p><code>ps</code>와 <code>/proc/&lt;pid&gt;/status</code>가 보여 주는 한 글자는 이 비트에서 나옵니다.</p>
+</svg></div><figcaption><b>그림 3-1</b>v7.3의 상태 비트 전체와 <code>ps</code>가 보여 주는 글자. 보라색은 다른 상태와 함께 켜는 수식 비트입니다.</figcaption></figure>
+<p><code>ps</code>와 <code>/proc/&lt;pid&gt;/status</code>가 보여 주는 상태 글자는 이 비트로 정해집니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/fs/proc/array.c#L127" rel="noopener" target="_blank">fs/proc/array.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="fs/proc/array.c" data-line="127" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1"><span class="dt">static</span> <span class="dt">const</span> <span class="dt">char</span> <span class="op">*</span> <span class="dt">const</span> task_state_array<span class="op">[]</span> <span class="op">=</span> <span class="op">{</span></span>
 <span id="cb2-2"></span>
 <span id="cb2-3">    <span class="co">/* states in TASK_REPORT: */</span></span>
@@ -294,14 +293,13 @@
 <span id="cb2-13">    <span class="co">/* states beyond TASK_REPORT: */</span></span>
 <span id="cb2-14">    <span class="st">"I (idle)"</span><span class="op">,</span>     <span class="co">/* 0x80 */</span></span>
 <span id="cb2-15"><span class="op">};</span></span></code></pre></div></div>
-<p><code>__state</code>와 <code>exit_state</code>를 합쳐 가장 높은 비트 하나를 고른 뒤 이 표에서 찾습니다. 유저 공간에 내보내는 글자는 아홉 가지뿐이어서 몇몇은 뭉뚱그려집니다. <code>TASK_KILLABLE</code>은 D로, <code>TASK_IDLE</code>은 따로 I로, 얼어 있는 <code>TASK_FROZEN</code>은 D로 보입니다.</p>
+<p>커널은 <code>__state</code>와 <code>exit_state</code>를 합친 값에서 가장 높은 비트 하나를 고르고(<a href="https://github.com/torvalds/linux/blob/v7.3/include/linux/sched.h#L1709-L1729" rel="noopener" target="_blank"><code>__task_state_index()</code></a>), 그 비트에 해당하는 글자를 이 표에서 찾습니다. 유저 공간에 보고하는 글자는 아홉 가지뿐이어서, 서로 다른 상태가 같은 글자로 보이기도 합니다. <code>TASK_KILLABLE</code>과 얼어 있는 <code>TASK_FROZEN</code>은 둘 다 D로 보이고, <code>TASK_IDLE</code>은 D 비트를 포함하지만 따로 I로 보입니다.</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>교과서의 프로세스 상태도는 생성, 준비, 실행, 대기, 종료의 다섯 칸입니다. 리눅스를 설명하는 글도 R, S, D, T, Z 다섯을 하나씩의 상태로 그리곤 합니다. v7.3의 실제 모습은 두 가지가 다릅니다. 첫째, "준비"와 "실행"을 가르는 상태값이 없습니다. 런큐에서 차례를 기다리는 태스크도, 지금 CPU를 쓰는 태스크도 <code>TASK_RUNNING</code>입니다. 둘을 가르는 것은 상태가 아니라 <code>on_rq</code>(런큐에 있는가)와 <code>on_cpu</code>(CPU에서 도는 중인가)라는 별도의 필드입니다. 둘째, 상태는 다섯 개의 칸이 아니라 열여섯 개 남짓의 비트이고 조합됩니다. 필드 이름도 바뀌었습니다. 예전 자료의 <code>task-&gt;state</code>는 v5.14에서 <code>__state</code>가 되었습니다. 밑줄 둘은 "직접 읽고 쓰지 말고 <code>READ_ONCE()</code>나 전용 매크로를 거치라"는 표시입니다.</p>
+<p>운영체제 교과서는 프로세스 상태를 생성, 준비, 실행, 대기, 종료의 다섯 가지로 그립니다. 리눅스를 설명하는 글도 R, S, D, T, Z를 저마다 독립된 상태로 그리곤 합니다. v7.3의 실제 구현은 두 가지 점에서 이 그림과 다릅니다. 첫째, "준비"와 "실행"을 구분하는 상태값이 없습니다. 런큐에서 차례를 기다리는 태스크도, 지금 CPU를 쓰는 태스크도 <code>TASK_RUNNING</code>입니다. 커널은 둘을 <code>on_rq</code>(런큐에 있는가)와 <code>on_cpu</code>(CPU에서 실행 중인가)라는 별도의 필드로 구분합니다. 둘째, 리눅스는 교과서처럼 다섯 가지 값 가운데 하나를 고르지 않고, 열여섯 개 남짓한 비트를 조합해 상태를 나타냅니다. 필드 이름도 바뀌었습니다. 예전 자료의 <code>task-&gt;state</code>는 v5.14에서 <code>__state</code>가 되었습니다. 이름 앞의 밑줄 둘은 "필드를 직접 읽고 쓰지 말고 <code>READ_ONCE()</code>나 전용 매크로로 접근하라"는 표시입니다.</p>
 </div>
 </section>
 <section class="level2" id="transitions">
 <h2><span class="sec-n">3.2</span>상태 사이를 오가는 길<a aria-label="이 절의 링크" class="anchor" href="#transitions">#</a></h2>
-<p>상태가 바뀌는 길을 한 장에 모으면 이렇습니다.</p>
 <figure class="fig" id="fig-state-diagram"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 392" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>v7.3의 태스크 상태도: TASK_NEW에서 wake_up_new_task()로 TASK_RUNNING이 되고, TASK_RUNNING 안에서 런큐 대기와 CPU 실행을 오간다. set_current_state()와 schedule()로 잠들고 try_to_wake_up()으로 깨어난다. SIGSTOP으로 멈추고 SIGCONT로 풀린다. do_exit()로 좀비가 되고 부모의 wait4()로 거둬진다.</title>
 
@@ -369,19 +367,18 @@
   <text class="t-s" x="20" y="330">위쪽 두 상자 사이: 스케줄러가 고르면 오른쪽으로, 선점되거나 양보하면 왼쪽으로.</text>
   <text class="t-s" x="20" y="352">깨우는 도중에는 잠깐 TASK_WAKING을 거친다.</text>
   <text class="t-s" x="20" y="374">종료하는 태스크는 __state가 TASK_DEAD이고, Z와 X는 exit_state에 적힌다.</text>
-</svg></div><figcaption><b>그림 3-2</b>상태 전이와 그것을 일으키는 함수. 태스크의 일생은 대부분 위쪽 초록 상자와 아래쪽 파란 상자 사이를 오가는 일입니다.</figcaption></figure>
-<p>길은 넷으로 나뉩니다.</p>
+</svg></div><figcaption><b>그림 3-2</b>상태 전이와 각 전이를 일으키는 함수. 태스크는 일생의 대부분을 위쪽 초록 상자의 상태와 아래쪽 파란 상자의 상태를 오가며 보냅니다.</figcaption></figure>
 <ul>
-<li><strong>만들어져서 런큐로.</strong> <code>copy_process()</code>가 만든 태스크는 <code>TASK_NEW</code>이고, <code>wake_up_new_task()</code>가 <code>TASK_RUNNING</code>으로 바꿔 런큐에 넣습니다(<a href="ch01.html">1장</a>).</li>
-<li><strong>잠들었다 깨어나기.</strong> 태스크가 스스로 상태를 바꾸고 <code>schedule()</code>을 불러 런큐에서 빠집니다. 다른 누군가가 <code>try_to_wake_up()</code>으로 되돌려 놓습니다. 이 장의 대부분이 이 길 이야기입니다.</li>
-<li><strong>멈췄다 풀리기.</strong> <code>SIGSTOP</code>이나 디버거가 태스크를 세우고, <code>SIGCONT</code>나 디버거가 다시 풉니다.</li>
-<li><strong>죽어서 거둬지기.</strong> <code>do_exit()</code>를 거쳐 좀비가 되고, 부모가 <code>wait4()</code>로 거둡니다.</li>
+<li><strong>만들어져서 런큐로.</strong> <code>copy_process()</code>가 막 만든 태스크의 상태는 <code>TASK_NEW</code>입니다. <code>wake_up_new_task()</code>가 이 상태를 <code>TASK_RUNNING</code>으로 바꾸고 태스크를 런큐에 넣습니다(<a href="ch01.html">1장</a>).</li>
+<li><strong>잠들었다 깨어나기.</strong> 태스크가 스스로 상태를 바꾸고 <code>schedule()</code>을 불러 런큐에서 빠집니다. 깨울 때는 다른 태스크나 인터럽트 핸들러가 <code>try_to_wake_up()</code>을 불러 태스크를 런큐에 되돌려 놓습니다.</li>
+<li><strong>멈췄다 풀리기.</strong> <code>SIGSTOP</code>이나 디버거가 태스크를 멈추고, <code>SIGCONT</code>나 디버거가 그 멈춤을 풉니다.</li>
+<li><strong>죽어서 거둬지기.</strong> 태스크는 <code>do_exit()</code>를 거쳐 좀비가 되고, 부모가 <code>wait4()</code>로 좀비를 거둡니다.</li>
 </ul>
-<p><code>TASK_RUNNING</code> 안에서 "대기"와 "실행" 사이를 오가는 것은 상태 전이가 아닙니다. 스케줄러가 다음 태스크를 고르거나 현재 태스크를 선점하는 일이고, <code>__state</code>는 그대로입니다(<a href="ch04.html">4장</a>, <a href="ch06.html">6장</a>). 반대쪽에도 예외가 있습니다. v7.3의 fair 클래스는 잠든 태스크를 런큐에서 곧바로 빼지 않고 다음에 뽑힐 차례까지 남겨 두기도 합니다(<a href="ch05.html">5장</a>). 그래도 그 태스크가 실행되지는 않습니다.</p>
+<p><code>TASK_RUNNING</code>인 태스크가 런큐에서 차례를 기다리다가 CPU에서 실행되거나, 실행을 멈추고 다시 차례를 기다릴 때는 상태 전이가 일어나지 않습니다. 스케줄러가 다음 태스크를 고르거나 현재 태스크를 선점할 뿐이고, <code>__state</code>는 그대로입니다(<a href="ch04.html">4장</a>, <a href="ch06.html">6장</a>). 거꾸로, 상태는 잠듦으로 바뀌었는데 런큐에 그대로 남는 태스크도 있습니다. v7.3의 fair 클래스는 잠든 태스크를 런큐에서 곧바로 빼지 않고, 다음에 뽑힐 차례가 올 때까지 남겨 두기도 합니다(<a href="ch05.html">5장</a>). 이렇게 남은 태스크도 실행되지는 않습니다.</p>
 </section>
 <section class="level2" id="sleeping">
 <h2><span class="sec-n">3.3</span>잠드는 순서<a aria-label="이 절의 링크" class="anchor" href="#sleeping">#</a></h2>
-<p>커널 코드가 "어떤 조건이 참이 될 때까지 기다린다"를 구현하는 표준 모양이 있습니다. <code>set_current_state()</code>의 주석에 그대로 적혀 있습니다.</p>
+<p>커널 코드가 "어떤 조건이 참이 될 때까지 기다린다"를 구현할 때 쓰는 표준 패턴이 있습니다. <code>set_current_state()</code>의 주석이 이 패턴을 예제 코드로 보여 줍니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/sched.h#L203" rel="noopener" target="_blank">include/linux/sched.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/sched.h" data-line="203" id="cb3"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb3-1"><span class="co">/*</span></span>
 <span id="cb3-2"><span class="co"> * set_current_state() includes a barrier so that the write of current-&gt;__state</span></span>
 <span id="cb3-3"><span class="co"> * is correctly serialised wrt the caller's subsequent test of whether to</span></span>
@@ -395,7 +392,7 @@
 <span id="cb3-11"><span class="co"> *  schedule();</span></span>
 <span id="cb3-12"><span class="co"> *   }</span></span>
 <span id="cb3-13"><span class="co"> *   __set_current_state(TASK_RUNNING);</span></span></code></pre></div></div>
-<p>순서는 셋입니다. ① 자기 상태를 "잠듦"으로 바꾼다. ② 조건을 확인한다. ③ 조건이 거짓이면 <code>schedule()</code>을 부른다. 직관과는 반대입니다. 조건부터 보고, 거짓이면 그때 상태를 바꾸고 자는 편이 자연스러워 보입니다. 그렇게 하면 안 되는 이유가 <strong>깨움 분실</strong>(lost wakeup)입니다.</p>
+<p>태스크는 ① 자기 상태를 "잠듦"으로 바꾸고, ② 조건을 확인한 뒤, ③ 조건이 거짓이면 <code>schedule()</code>을 부릅니다. 이 순서는 직관과 반대입니다. 조건부터 보고, 거짓이면 그때 상태를 바꾸고 잠드는 편이 자연스러워 보입니다. 하지만 그렇게 하면 <strong>깨움 분실</strong>(lost wakeup)이 생깁니다.</p>
 <figure class="fig" id="fig-lost-wakeup"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 392" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>깨움 분실: 조건을 확인한 뒤에 상태를 바꾸면, 그 사이에 온 깨움이 헛되어 태스크가 영영 잠든다. 상태를 먼저 바꾸고 조건을 확인하면 그 사이에 온 깨움이 상태를 TASK_RUNNING으로 되돌려 놓으므로 schedule()을 불러도 잠들지 않는다.</title>
 
@@ -436,9 +433,9 @@
   <text class="t-code" x="414" y="308">⑤ schedule()</text>
   <text class="t-xs" x="406" y="333">상태가 RUNNING이라 런큐에 남는다</text>
   <text class="t-s tc-green t-b" x="404" y="360">A는 곧 돌아와 조건을 다시 보고 빠져나온다</text>
-</svg></div><figcaption><b>그림 3-3</b>조건 확인과 상태 변경의 순서가 바뀌면, 그 사이에 도착한 깨움은 아무 효과 없이 지나갑니다. 상태를 먼저 바꿔 두면 같은 시점의 깨움이 상태를 되돌려 놓습니다.</figcaption></figure>
-<p>깨우는 쪽이 하는 일은 "조건을 참으로 만들고, 그 태스크가 잠든 상태면 <code>TASK_RUNNING</code>으로 되돌린다"입니다. 왼쪽 그림에서는 깨우는 쪽이 왔을 때 A가 아직 <code>TASK_RUNNING</code>이어서 되돌릴 것이 없습니다. 그 뒤에 A가 잠들면 다시 깨워 줄 사람이 없습니다. 오른쪽에서는 A가 이미 "잠듦"이라고 적어 두었으므로 깨우는 쪽이 그것을 <code>TASK_RUNNING</code>으로 고칩니다. A가 그 뒤에 <code>schedule()</code>을 불러도 상태가 <code>TASK_RUNNING</code>이므로 런큐에서 빠지지 않습니다.</p>
-<p>상태를 바꾼 것만으로는 잠든 것이 아닙니다. 태스크를 실제로 런큐에서 빼는 것은 <code>schedule()</code>이고, 그때 <code>__state</code>를 봅니다.</p>
+</svg></div><figcaption><b>그림 3-3</b>조건을 먼저 확인하고 상태를 나중에 바꾸면, 그 사이에 도착한 깨움은 아무 효과도 내지 못합니다. 상태를 먼저 바꿔 두면 같은 시점에 도착한 깨움이 상태를 <code>TASK_RUNNING</code>으로 되돌려 놓습니다.</figcaption></figure>
+<p>그림에서 A를 깨우는 B는 먼저 조건을 참으로 만들고, A의 상태가 "잠듦"일 때만 그 상태를 <code>TASK_RUNNING</code>으로 되돌립니다. 왼쪽 그림에서는 B가 실행될 때 A가 아직 <code>TASK_RUNNING</code>이어서 되돌릴 상태가 없습니다. 그 뒤에 A가 잠들면 A를 다시 깨워 줄 코드가 없습니다. 오른쪽 그림에서는 A가 상태를 이미 "잠듦"으로 바꿔 두었으므로 B가 그 상태를 <code>TASK_RUNNING</code>으로 고칩니다. 그 뒤에 A가 <code>schedule()</code>을 부르면 스케줄러가 상태를 확인하는데, 상태가 이미 <code>TASK_RUNNING</code>이어서 A는 런큐에 남습니다.</p>
+<p>상태만 바꿔서는 태스크가 잠들지 않습니다. <code>schedule()</code>이 <code>__state</code>를 확인하고 태스크를 런큐에서 빼야 비로소 잠듭니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L6748" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="6748" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><span class="dt">static</span> <span class="dt">bool</span> try_to_block_task<span class="op">(</span><span class="kw">struct</span> rq <span class="op">*</span>rq<span class="op">,</span> <span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">,</span></span>
 <span id="cb4-2">                  <span class="dt">unsigned</span> <span class="dt">long</span> <span class="op">*</span>task_state_p<span class="op">,</span> <span class="dt">bool</span> should_block<span class="op">)</span></span>
 <span id="cb4-3"><span class="op">{</span></span>
@@ -459,15 +456,15 @@
 <span id="cb4-18">    block_task<span class="op">(</span>rq<span class="op">,</span> p<span class="op">,</span> task_state<span class="op">);</span></span>
 <span id="cb4-19">    <span class="cf">return</span> true<span class="op">;</span></span>
 <span id="cb4-20"><span class="op">}</span></span></code></pre></div></div>
-<p><code>__schedule()</code>은 현재 태스크의 <code>__state</code>가 0이 아니고 선점으로 들어온 것이 아닐 때 이 함수를 부릅니다. <code>block_task()</code>가 런큐에서 빼는 일을 합니다. 그 앞의 <code>signal_pending_state()</code>는 뒤의 <a href="#signals">시그널 절</a>에서 다시 봅니다.</p>
-<p>"선점으로 들어온 것이 아닐 때"라는 조건이 중요합니다. ①과 ③ 사이에서 태스크가 선점당하면 스케줄러는 상태가 무엇이든 태스크를 런큐에 그대로 둡니다. 그러지 않으면 조건을 확인하기도 전에 잠들어 버리기 때문입니다. <a href="ch06.html">6장</a>의 <code>SM_PREEMPT</code>가 이 구분입니다.</p>
+<p><code>__schedule()</code>은 선점 때문에 불린 경우를 제외하고, 현재 태스크의 <code>__state</code>가 0이 아니면 이 함수를 부릅니다. 함수 끝의 <code>block_task()</code>가 태스크를 런큐에서 뺍니다. 그 전에 부르는 <code>signal_pending_state()</code>는 뒤의 <a href="#signals">시그널 절</a>에서 설명합니다.</p>
+<p>①과 ③ 사이에서 태스크가 선점당하면, 스케줄러는 상태가 무엇이든 태스크를 런큐에 그대로 둡니다. 선점 때문에 태스크를 런큐에서 빼 버리면 태스크는 조건을 확인하기도 전에 잠들게 됩니다. <code>__schedule()</code>이 선점 때문에 불렸는지는 <code>SM_PREEMPT</code> 모드로 구분합니다(<a href="ch06.html">6장</a>).</p>
 <div class="callout note"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-book"></use></svg>참고 · 순서만으로는 모자란다: 메모리 배리어</div>
-<p><code>set_current_state()</code>는 단순한 대입이 아니라 <code>smp_store_mb()</code>입니다. 상태를 쓴 다음 메모리 배리어를 실행해, 그 쓰기가 뒤따르는 조건 읽기보다 먼저 다른 CPU에 보이도록 합니다. 깨우는 쪽도 대칭으로 조건을 쓴 뒤 배리어를 치고 상태를 읽습니다. 배리어가 없으면 CPU가 쓰기를 버퍼에 잠시 쥐고 있는 동안 양쪽이 서로의 옛 값을 읽어, 소스의 순서가 옳아도 깨움을 놓칠 수 있습니다. 메모리 순서는 <a href="ch13.html">13장</a>에서 다룹니다. 조건과 깨움이 같은 락으로 보호될 때는 배리어 없는 <code>__set_current_state()</code>를 써도 됩니다.</p>
+<p><code>set_current_state()</code>는 상태를 단순히 대입하지 않고 <code>smp_store_mb()</code>로 씁니다. 상태를 쓴 다음 메모리 배리어를 실행해, 그 쓰기가 뒤따르는 조건 읽기보다 먼저 다른 CPU에 보이도록 합니다. 깨우는 쪽도 대칭으로, 조건을 쓴 뒤 배리어를 실행하고 나서 상태를 읽습니다. 배리어가 없으면 CPU가 쓰기를 스토어 버퍼에 잠시 담아 두는 동안 양쪽이 서로의 옛 값을 읽을 수 있습니다. 그러면 소스 코드의 순서가 옳아도 깨움을 놓칩니다(<a href="ch13.html">13장</a>). 조건 확인과 조건 변경, 깨움이 모두 같은 락으로 보호될 때는 배리어 없는 <code>__set_current_state()</code>를 써도 <a href="https://github.com/torvalds/linux/blob/v7.3/include/linux/sched.h#L217-L219" rel="noopener" target="_blank">됩니다</a>.</p>
 </div>
 </section>
 <section class="level2" id="wait-queue">
 <h2><span class="sec-n">3.4</span>대기 큐<a aria-label="이 절의 링크" class="anchor" href="#wait-queue">#</a></h2>
-<p>깨우려면 누가 기다리는지 알아야 합니다. 같은 사건을 기다리는 태스크들을 매달아 두는 리스트가 <strong>대기 큐</strong>(wait queue)입니다.</p>
+<p>태스크를 깨우려면 누가 기다리는지 알아야 합니다. 같은 사건을 기다리는 태스크들을 모아 두는 리스트가 <strong>대기 큐</strong>(wait queue)입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/wait.h#L28" rel="noopener" target="_blank">include/linux/wait.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/wait.h" data-line="28" id="cb5"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb5-1"><span class="kw">struct</span> wait_queue_entry <span class="op">{</span></span>
 <span id="cb5-2">    <span class="dt">unsigned</span> <span class="dt">int</span>        flags<span class="op">;</span></span>
 <span id="cb5-3">    <span class="dt">void</span>            <span class="op">*</span>private<span class="op">;</span></span>
@@ -479,7 +476,7 @@
 <span id="cb5-9">    spinlock_t      lock<span class="op">;</span></span>
 <span id="cb5-10">    <span class="kw">struct</span> list_head    head<span class="op">;</span></span>
 <span id="cb5-11"><span class="op">};</span></span></code></pre></div></div>
-<p>머리(<code>wait_queue_head</code>)는 기다릴 대상 쪽에 있습니다. 소켓, 파이프, 터미널 같은 구조체 안에 들어 있습니다. 항목(<code>wait_queue_entry</code>)은 기다리는 쪽이 자기 커널 스택에 만들어 매답니다. <code>private</code>은 보통 기다리는 태스크를 가리키고, <code>func</code>는 깨울 때 불릴 함수입니다.</p>
+<p>머리(<code>wait_queue_head</code>)는 기다리는 대상인 소켓, 파이프, 터미널 같은 객체의 구조체에 들어 있습니다. 항목(<code>wait_queue_entry</code>)은 기다리는 태스크가 자기 커널 스택에 만들어 큐에 연결합니다. 이때 태스크는 보통 항목의 <code>private</code>이 자기 자신을 가리키게 하고, 깨울 때 불릴 함수는 <code>func</code>에 지정합니다.</p>
 <figure class="fig" id="fig-wait-queue"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 340" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>대기 큐의 구조: wait_queue_head의 리스트에 wait_queue_entry가 매달리고, 각 항목의 private이 잠든 태스크를 가리킨다. 비배타 대기자는 앞쪽에, 배타 대기자는 뒤쪽에 놓인다. wake_up()은 비배타 대기자 전부와 배타 대기자 하나를 깨운다.</title>
 
@@ -545,8 +542,8 @@
   <text class="t-s" x="190" y="285">앞에서부터 func를 부른다. 배타 대기자를 하나 깨우면 거기서 멈춘다 (A, B, C)</text>
   <text class="t-mono t-b" x="34" y="309">wake_up_all(&amp;wq)</text>
   <text class="t-s" x="190" y="309">끝까지 간다 (A, B, C, D)</text>
-</svg></div><figcaption><b>그림 3-4</b>대기 큐의 구조. 항목은 리스트로 이어지고, 배타 대기자는 뒤쪽에 모입니다.</figcaption></figure>
-<p>앞 절의 잠드는 순서를 대기 큐와 엮은 것이 <code>wait_event()</code> 계열 매크로입니다. 속은 이 매크로 하나입니다.</p>
+</svg></div><figcaption><b>그림 3-4</b>대기 큐의 구조. 항목은 리스트로 이어지고, 배타 대기자의 항목은 리스트 뒤쪽에 모입니다.</figcaption></figure>
+<p><code>wait_event()</code> 계열 매크로는 앞 절의 잠드는 순서와 대기 큐 등록을 함께 처리합니다. 이 계열의 매크로는 모두 아래 매크로 하나로 구현됩니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/wait.h#L302" rel="noopener" target="_blank">include/linux/wait.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/wait.h" data-line="302" id="cb6"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb6-1"><span class="pp">#define ___wait_event</span><span class="op">(</span><span class="pp">wq_head</span><span class="op">,</span><span class="pp"> condition</span><span class="op">,</span><span class="pp"> state</span><span class="op">,</span><span class="pp"> exclusive</span><span class="op">,</span><span class="pp"> ret</span><span class="op">,</span><span class="pp"> cmd</span><span class="op">)</span><span class="pp">       </span><span class="op">\</span></span>
 <span id="cb6-2"><span class="op">({</span><span class="pp">                                      </span><span class="op">\</span></span>
 <span id="cb6-3"><span class="pp">    __label__ __out</span><span class="op">;</span><span class="pp">                            </span><span class="op">\</span></span>
@@ -573,13 +570,13 @@
 <span id="cb6-24"><span class="pp">    finish_wait</span><span class="op">(&amp;</span><span class="pp">wq_head</span><span class="op">,</span><span class="pp"> </span><span class="op">&amp;</span><span class="pp">__wq_entry</span><span class="op">);</span><span class="pp">                 </span><span class="op">\</span></span>
 <span id="cb6-25"><span class="pp">__out</span><span class="op">:</span><span class="pp">  __ret</span><span class="op">;</span><span class="pp">                                  </span><span class="op">\</span></span>
 <span id="cb6-26"><span class="op">})</span></span></code></pre></div></div>
-<p>앞에서 본 세 단계가 그대로 있습니다. <code>prepare_to_wait_event()</code>가 항목을 큐에 매달고 <code>set_current_state(state)</code>를 부릅니다(①). 이어 <code>condition</code>을 확인하고(②), 거짓이면 <code>cmd</code>, 곧 <code>schedule()</code>을 실행합니다(③). 깨어나면 루프의 처음으로 돌아가 조건을 다시 봅니다. 깨어났다고 조건이 참이라는 보장은 없기 때문입니다. 다른 태스크가 먼저 채 갔을 수도 있고, 다른 이유로 깨워졌을 수도 있습니다. <code>wait_event(wq, cond)</code>는 이 매크로를 <code>TASK_UNINTERRUPTIBLE</code>과 <code>schedule()</code>로 부른 것이고, <code>wait_event_interruptible()</code>은 <code>TASK_INTERRUPTIBLE</code>로 부른 것입니다.</p>
+<p>이 매크로도 앞에서 본 세 단계를 그대로 따릅니다. <code>prepare_to_wait_event()</code>가 항목을 큐에 연결하고 <code>set_current_state(state)</code>를 부릅니다(①). 이어 <code>condition</code>을 확인하고(②), 거짓이면 <code>cmd</code>, 곧 <code>schedule()</code>을 실행합니다(③). 깨어난 태스크는 루프의 처음으로 돌아가 조건을 다시 확인합니다. 기다리던 것을 다른 태스크가 먼저 가져갔거나 태스크가 다른 이유로 깨어났다면, 조건은 아직 거짓일 수 있습니다. <code>wait_event(wq, cond)</code>는 이 매크로에 <code>TASK_UNINTERRUPTIBLE</code>과 <code>schedule()</code>을 넘깁니다. 시그널에 깨어나야 하는 곳에서는 상태 인자만 <code>TASK_INTERRUPTIBLE</code>로 바꾼 <code>wait_event_interruptible()</code>을 씁니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>잠드는 순서는 한 줄만 어긋나도 "백만 번에 한 번 멈추는" 버그가 됩니다. 그런 규약을 호출하는 사람마다 손으로 쓰게 두면 누군가는 틀립니다. 커널은 규약 전체를 <code>wait_event(wq, 조건)</code> 한 줄로 감쌌습니다. 호출하는 쪽은 "무엇을 기다리는가"만 쓰고, "어떤 순서로 잠드는가"는 매크로가 맡습니다. 조건을 인자로 받아 루프 안에서 다시 평가한다는 점도 설계의 일부입니다. 틀리기 쉬운 순서가 있으면 문서로 경고하기 전에 그 순서를 한곳에 가두어, 틀릴 수 없는 인터페이스를 만드는 편이 낫습니다. 락을 쥐고 푸는 순서를 감싼 <code>guard()</code>도 같은 발상입니다(<a href="ch25.html">25장</a>).</p>
+<p>잠드는 순서에서 코드 두 줄의 순서만 바뀌어도 "백만 번에 한 번 멈추는" 버그가 생깁니다. 잠들어야 하는 코드마다 이 순서를 직접 구현하게 하면 누군가는 틀립니다. 커널은 이 절차 전체를 <code>wait_event(wq, 조건)</code> 한 줄로 감쌌습니다. <code>wait_event()</code>를 부르는 코드는 무엇을 기다리는지만 적고, 잠드는 순서는 매크로에 맡깁니다. 조건을 값이 아닌 식으로 받아 루프를 돌 때마다 다시 평가하는 것도 의도된 설계입니다. 틀리기 쉬운 순서는 문서로 경고하기보다 매크로나 함수 하나에 구현해 두는 편이 안전합니다. 락을 잡고 푸는 순서를 감싼 <code>guard()</code>도 같은 발상에서 나왔습니다(<a href="ch25.html">25장</a>).</p>
 </div>
 <section class="level3" id="누구를-깨우는가">
 <h3>누구를 깨우는가</h3>
-<p>깨우는 쪽은 <code>wake_up(&amp;wq)</code>을 부릅니다. 속은 리스트를 도는 반복문입니다.</p>
+<p><code>wake_up(&amp;wq)</code>은 대기 큐의 락을 잡고, 리스트를 순회하는 아래의 <code>__wake_up_common()</code>을 부릅니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/wait.c#L93" rel="noopener" target="_blank">kernel/sched/wait.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/wait.c" data-line="93" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><span class="dt">static</span> <span class="dt">int</span> __wake_up_common<span class="op">(</span><span class="kw">struct</span> wait_queue_head <span class="op">*</span>wq_head<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">int</span> mode<span class="op">,</span></span>
 <span id="cb7-2">            <span class="dt">int</span> nr_exclusive<span class="op">,</span> <span class="dt">int</span> wake_flags<span class="op">,</span> <span class="dt">void</span> <span class="op">*</span>key<span class="op">)</span></span>
 <span id="cb7-3"><span class="op">{</span></span>
@@ -605,15 +602,15 @@
 <span id="cb7-23"></span>
 <span id="cb7-24">    <span class="cf">return</span> nr_exclusive<span class="op">;</span></span>
 <span id="cb7-25"><span class="op">}</span></span></code></pre></div></div>
-<p>항목마다 <code>func</code>를 부르고, 배타 대기자를 <code>nr_exclusive</code>개 깨우면 멈춥니다. <code>wake_up()</code>은 이 값을 1로, <code>wake_up_all()</code>은 0(제한 없음)으로 넘깁니다. 배타 대기자는 큐의 뒤쪽에 넣으므로, <code>wake_up()</code> 한 번은 비배타 대기자 전부와 배타 대기자 하나를 깨웁니다.</p>
-<p><strong>배타 대기</strong>(exclusive wait)가 있는 까닭은 떼로 깨어나는 문제입니다. 워커 스레드 백 개가 같은 리스닝 소켓에서 <code>accept()</code>를 기다린다고 합시다. 연결 하나가 들어왔을 때 백 개를 다 깨우면, 하나만 연결을 얻고 아흔아홉은 조건을 다시 확인한 뒤 도로 잠듭니다. 아흔아홉 번의 컨텍스트 스위치가 낭비입니다. <code>accept()</code>는 배타로 기다리므로(<code>inet_csk_wait_for_connect()</code>) 연결 하나에 하나만 깨어납니다.</p>
-<p><code>func</code>가 함수 포인터라는 점도 쓸모가 있습니다. 기본값인 <code>default_wake_function()</code>은 태스크를 깨우지만, <code>epoll</code>은 여기에 자기 콜백을 걸어 "깨우는 대신 준비 목록에 넣기"를 합니다. 대기 큐가 "사건이 생기면 불러 주는 콜백 목록"으로도 쓰이는 것입니다.</p>
-<p>대기 큐보다 단순한 도구도 있습니다. <a href="ch01.html">1장</a>의 <code>vfork</code>에서 본 <strong>completion</strong>은 "한 번 끝난다"는 사건 전용입니다. 카운터 하나와 단순 대기 큐(<code>swait</code>) 하나로 되어 있고, <code>complete()</code>가 카운터를 올린 뒤 깨우므로 <code>wait_for_completion()</code>이 나중에 불려도 놓치지 않습니다.</p>
+<p><code>__wake_up_common()</code>은 항목마다 <code>func</code>를 부르고, 배타 대기자를 <code>nr_exclusive</code>개 깨우면 순회를 멈춥니다. <code>wake_up()</code>은 이 값을 1로 넘기고, 0을 넘기는 <code>wake_up_all()</code>은 배타 대기자를 제한 없이 깨웁니다. 배타 대기자의 항목은 큐의 뒤쪽에 들어가므로, <code>wake_up()</code> 한 번은 비배타 대기자 전부와 배타 대기자 하나를 깨웁니다.</p>
+<p><strong>배타 대기</strong>(exclusive wait)는 여러 태스크가 한꺼번에 깨어나는 문제(thundering herd)를 막으려고 도입되었습니다. 워커 스레드 백 개가 같은 리스닝 소켓에서 <code>accept()</code>를 기다린다고 합시다. 연결 하나가 들어왔을 때 백 개를 다 깨우면, 하나만 연결을 얻고 아흔아홉은 조건을 다시 확인한 뒤 도로 잠듭니다. 컨텍스트 스위치 아흔아홉 번이 헛되이 일어나는 셈입니다. <code>accept()</code>는 배타로 기다리므로(<code>inet_csk_wait_for_connect()</code>) 연결 하나에 스레드 하나만 깨어납니다.</p>
+<p>깨울 때 할 일은 항목마다 함수 포인터 <code>func</code>에 어떤 함수를 넣느냐에 달려 있습니다. 기본값인 <code>default_wake_function()</code>은 태스크를 깨우지만, <code>epoll</code>은 <code>func</code>에 자기 콜백을 등록해, 태스크를 깨우는 대신 준비된 파일을 epoll의 준비 목록에 넣습니다. 이때 대기 큐는 사건이 생기면 차례로 불리는 콜백 목록 역할을 합니다.</p>
+<p>대기 큐보다 단순한 도구도 있습니다. <a href="ch01.html">1장</a>의 <code>vfork</code>에서 본 <strong>completion</strong>은 "한 번 끝난다"는 사건만 기다리는 도구입니다. completion 구조체에는 완료 횟수를 세는 카운터와 단순 대기 큐(<code>swait</code>)가 하나씩 들어 있습니다. <code>complete()</code>는 카운터를 먼저 올리고 나서 기다리는 태스크를 깨웁니다. 따라서 <code>wait_for_completion()</code>이 <code>complete()</code>보다 늦게 불리면, 이미 올라가 있는 카운터를 보고 잠들지 않은 채 바로 돌아옵니다.</p>
 </section>
 </section>
 <section class="level2" id="wakeup">
 <h2><span class="sec-n">3.5</span>깨우는 쪽<a aria-label="이 절의 링크" class="anchor" href="#wakeup">#</a></h2>
-<p><code>default_wake_function()</code>이 부르는 것이 <code>try_to_wake_up()</code>입니다. 잠든 태스크를 깨우는 길은 모두 이 함수로 모입니다. 주석은 하는 일을 한 줄로 적습니다. <code>@state &amp; @p-&gt;state</code>이면 <code>@p-&gt;state = TASK_RUNNING</code>.</p>
+<p><code>default_wake_function()</code>은 <code>try_to_wake_up()</code>을 부릅니다. 잠든 태스크를 깨우는 함수는 모두 이 함수를 불러 실제 깨움을 처리합니다. <code>try_to_wake_up()</code> 위에 달린 주석은 이 함수가 하는 일을 개념적으로 "<code>@state &amp; @p-&gt;state</code>가 참이면 <code>@p-&gt;state = TASK_RUNNING</code>" 한 줄로 요약합니다.</p>
 <figure class="fig" id="fig-ttwu-path"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 348" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>깨우는 길: wake_up()이 대기 큐의 항목마다 func를 부르고, func는 try_to_wake_up()을 부른다. try_to_wake_up()은 pi_lock을 잡고, 상태를 확인하고, 아직 런큐에 있으면 상태만 고치고, 아니면 CPU를 골라 그 런큐에 태스크를 넣는다.</title>
 
@@ -655,7 +652,7 @@
   <rect class="box blue" x="34" y="284" width="300" height="38" rx="8"/>
   <text class="t-b" x="46" y="308">⑤ 런큐에 넣고 TASK_RUNNING</text>
   <text class="t-s" x="348" y="308">현재 태스크를 선점할지도 여기서 정한다 (6장)</text>
-</svg></div><figcaption><b>그림 3-5</b>대기 큐에서 <code>try_to_wake_up()</code>까지, 그리고 그 안의 다섯 단계.</figcaption></figure>
+</svg></div><figcaption><b>그림 3-5</b>대기 큐에서 <code>try_to_wake_up()</code>이 불리기까지의 호출 경로와, 이 함수가 처리하는 다섯 단계.</figcaption></figure>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L4274" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="4274" id="cb8"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb8-1"><span class="dt">int</span> try_to_wake_up<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">int</span> state<span class="op">,</span> <span class="dt">int</span> wake_flags<span class="op">)</span></span>
 <span id="cb8-2"><span class="op">{</span></span>
 <span id="cb8-3">    guard<span class="op">(</span>preempt<span class="op">)();</span></span>
@@ -682,19 +679,18 @@
 <span id="cb8-24">    <span class="op">}</span></span>
 <span id="cb8-25">    <span class="co">/* ... */</span></span>
 <span id="cb8-26"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 네 군데입니다.</p>
 <ul>
-<li>인자 <code>state</code>는 "어떤 잠을 깨울 것인가"의 마스크입니다. <code>wake_up()</code>은 <code>TASK_NORMAL</code>(S와 D)을 넘깁니다. 태스크의 <code>__state</code>와 겹치는 비트가 없으면 <code>ttwu_state_match()</code>가 거짓을 돌려주고 아무 일도 하지 않습니다. 이미 깨어 있는 태스크를 깨워도 해가 없는 이유입니다.</li>
+<li>인자 <code>state</code>는 어떤 잠을 깨울지 정하는 마스크입니다. <code>wake_up()</code>은 <code>TASK_NORMAL</code>(S와 D)을 넘깁니다. 태스크의 <code>__state</code>와 공통으로 켜진 비트가 없으면 <code>ttwu_state_match()</code>가 거짓을 돌려주고, 함수는 아무 일도 하지 않고 끝납니다. 덕분에 이미 깨어 있는 태스크를 깨워도 문제가 생기지 않습니다.</li>
 <li><code>p-&gt;on_rq</code>가 아직 1이면 태스크는 상태만 바꿨을 뿐 런큐에서 빠지지 않았습니다. 앞의 그림 3-3 오른쪽이 이 경우입니다. <code>ttwu_runnable()</code>이 상태만 <code>TASK_RUNNING</code>으로 되돌리고 끝냅니다.</li>
-<li>런큐에서 빠진 태스크라면 <code>select_task_rq()</code>로 깨울 CPU를 고릅니다. 잠들기 전의 CPU일 수도 있고 다른 CPU일 수도 있습니다(<a href="ch07.html">7장</a>).</li>
-<li><code>ttwu_queue()</code>가 그 CPU의 런큐에 넣고 <code>TASK_RUNNING</code>으로 바꿉니다.</li>
+<li>태스크가 런큐에서 빠진 상태라면 <code>select_task_rq()</code>로 태스크를 실행할 CPU를 고릅니다. 태스크는 잠들기 전에 쓰던 CPU와 다른 CPU에서 실행될 수도 있습니다(<a href="ch07.html">7장</a>).</li>
+<li><code>ttwu_queue()</code>가 태스크를 그 CPU의 런큐에 넣고 상태를 <code>TASK_RUNNING</code>으로 바꿉니다.</li>
 </ul>
-<p>깨운다는 것은 <strong>런큐에 넣는다</strong>는 뜻이지 CPU를 준다는 뜻이 아닙니다. 깨어난 태스크가 언제 실제로 도는지는 스케줄러가 정합니다. 그리고 이 함수는 인터럽트 핸들러에서도 불립니다. 디스크가 읽기를 마쳤다는 인터럽트, 패킷이 도착했다는 인터럽트가 기다리던 태스크를 깨우는 것이 바로 이 길입니다. 그래서 <code>pi_lock</code>은 인터럽트를 끄고 잡는 스핀락입니다.</p>
+<p>커널은 태스크를 <strong>런큐에 넣는</strong> 것으로 깨움을 마칩니다. 깨어난 태스크가 곧바로 CPU에서 실행되는 것은 아니며, 언제 실제로 실행될지는 스케줄러가 정합니다. 디스크가 읽기를 마쳤거나 패킷이 도착하면 인터럽트 핸들러가 기다리던 태스크를 깨우므로, 이 함수는 인터럽트 핸들러에서도 불립니다. 이 때문에 위 코드는 스핀락 <code>pi_lock</code>을 <code>raw_spinlock_irqsave</code>로, 곧 인터럽트를 끈 채로 잡습니다.</p>
 </section>
 <section class="level2" id="signals">
 <h2><span class="sec-n">3.6</span>시그널이 깨우는 잠, 깨우지 못하는 잠<a aria-label="이 절의 링크" class="anchor" href="#signals">#</a></h2>
-<p>잠에는 두 가지가 있습니다. <code>TASK_INTERRUPTIBLE</code>(S)은 기다리던 사건이 오거나 <strong>시그널이 오면</strong> 깨어납니다. <code>TASK_UNINTERRUPTIBLE</code>(D)은 기다리던 사건이 올 때까지 무슨 일이 있어도 잡니다.</p>
-<p>시그널을 보내는 쪽은 대상 태스크에 <code>TIF_SIGPENDING</code> 플래그를 세우고 <code>wake_up_state()</code>를 부릅니다. 넘기는 마스크는 <code>TASK_INTERRUPTIBLE</code>이고, 치명적 시그널이면 <code>TASK_WAKEKILL</code>이 더해집니다. D로 잠든 태스크는 이 마스크에 걸리지 않으므로 깨어나지 않습니다. 잠드는 쪽에서는 앞에서 본 <code>try_to_block_task()</code>와 <code>prepare_to_wait_event()</code>가 이 함수로 "이미 와 있는 시그널"을 확인합니다.</p>
+<p><code>TASK_INTERRUPTIBLE</code>(S)로 잠든 태스크는 기다리던 사건이 일어나거나 <strong>시그널이 오면</strong> 깨어납니다. <code>TASK_UNINTERRUPTIBLE</code>(D)로 잠든 태스크라면 시그널로는 깨울 수 없고, 기다리던 사건이 일어나야만 깨어납니다.</p>
+<p>시그널을 보낼 때 커널은 대상 태스크에 <code>TIF_SIGPENDING</code> 플래그를 세우고 <code>wake_up_state()</code>를 부릅니다. 이때 넘기는 마스크는 <code>TASK_INTERRUPTIBLE</code>이고, 치명적 시그널이면 여기에 <code>TASK_WAKEKILL</code>이 더해집니다. <code>TASK_UNINTERRUPTIBLE</code> 비트만 켜고 잠들었다면 이 마스크와 공통으로 켜진 비트가 하나도 없으니, 태스크는 시그널이 도착해도 계속 잠들어 있습니다. 잠드는 쪽에서는 앞에서 본 <code>try_to_block_task()</code>와 <code>prepare_to_wait_event()</code>가 아래 함수로 이미 도착해 있는 시그널을 확인합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/linux/sched/signal.h#L409" rel="noopener" target="_blank">include/linux/sched/signal.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/linux/sched/signal.h" data-line="409" id="cb9"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb9-1"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">int</span> signal_pending_state<span class="op">(</span><span class="dt">unsigned</span> <span class="dt">int</span> state<span class="op">,</span> <span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">)</span></span>
 <span id="cb9-2"><span class="op">{</span></span>
 <span id="cb9-3">    <span class="cf">if</span> <span class="op">(!(</span>state <span class="op">&amp;</span> <span class="op">(</span>TASK_INTERRUPTIBLE <span class="op">|</span> TASK_WAKEKILL<span class="op">)))</span></span>
@@ -704,9 +700,9 @@
 <span id="cb9-7"></span>
 <span id="cb9-8">    <span class="cf">return</span> <span class="op">(</span>state <span class="op">&amp;</span> TASK_INTERRUPTIBLE<span class="op">)</span> <span class="op">||</span> __fatal_signal_pending<span class="op">(</span>p<span class="op">);</span></span>
 <span id="cb9-9"><span class="op">}</span></span></code></pre></div></div>
-<p>시그널에 깨어난 커널 코드는 하던 일을 접고 <code>-ERESTARTSYS</code>를 들고 유저 모드 쪽으로 나갑니다. 나가는 길에 시그널 핸들러가 실행되고, 그 뒤 시스템 콜을 다시 걸지 <code>EINTR</code>로 실패시킬지가 정해집니다. 다시 거는 방법은 <a href="ch01.html">1장</a>에서 본 요령입니다. <code>pt_regs</code>의 명령어 포인터를 2바이트 뒤로 물려(<code>regs-&gt;ip -= 2</code>) <code>syscall</code> 명령어를 한 번 더 실행하게 합니다.</p>
-<p>그렇다면 왜 D가 있을까요. 하던 일을 중간에 접을 수 없는 코드가 있기 때문입니다. 파일시스템이 디스크 블록 여러 개를 고치는 도중이라면, 시그널이 왔다고 반쯤 고친 채 돌아갈 수는 없습니다. 그런 곳은 D로 기다립니다. 대신 값을 치릅니다. 기다리던 사건이 끝내 오지 않으면, 예컨대 저장 장치가 응답을 멈추면, 그 태스크는 <code>kill -9</code>로도 죽지 않습니다. <code>SIGKILL</code>도 시그널이기 때문입니다.</p>
-<p><code>TASK_KILLABLE</code>이 이 문제를 줄였습니다. D에 <code>TASK_WAKEKILL</code> 비트를 더한 것으로, 보통 시그널은 무시하되 <strong>태스크를 죽일 시그널</strong>에는 깨어납니다. 위 함수의 마지막 줄이 그 판정입니다. 치명적 시그널을 받은 태스크는 유저 코드로 돌아가지 않고 곧 죽을 것이므로, 커널 코드는 "이어 갈 수 있게 되돌리기"가 아니라 "쥔 것을 놓고 빠져나오기"만 하면 됩니다. 되돌리기보다 훨씬 쉬운 일이라, 예전에는 D로만 기다릴 수 있던 많은 자리가 <code>TASK_KILLABLE</code>로 바뀌었습니다.</p>
+<p>시그널에 깨어난 커널 코드는 하던 일을 중단하고 <code>-ERESTARTSYS</code>를 반환하며 유저 모드로 돌아갑니다. 돌아가는 도중에 커널은 시스템 콜을 다시 걸지, <code>EINTR</code>로 실패시킬지를 먼저 <a href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/kernel/signal.c#L263-L283" rel="noopener" target="_blank">정합니다</a>. 그다음 유저 모드에서 시그널 핸들러가 실행되고, 핸들러가 끝나면 시스템 콜이 앞에서 정한 대로 다시 실행되거나 <code>EINTR</code>로 실패합니다. 다시 거는 방법은 <a href="ch01.html">1장</a>에서 본 요령과 같습니다. <code>pt_regs</code>의 명령어 포인터에서 2바이트를 빼서(<code>regs-&gt;ip -= 2</code>) <code>syscall</code> 명령어가 한 번 더 실행되게 합니다.</p>
+<p>그렇다면 D는 왜 있을까요? 커널에는 하던 일을 중간에 그만둘 수 없는 코드가 있습니다. 파일시스템이 디스크 블록 여러 개를 고치는 도중이라면, 시그널이 왔다고 반쯤 고친 채 돌아갈 수는 없습니다. 그런 코드는 D 상태로 기다립니다. 하지만 저장 장치가 응답을 멈추는 경우처럼 기다리던 사건이 끝내 일어나지 않으면, 그 태스크는 <code>kill -9</code>로도 죽지 않습니다. <code>SIGKILL</code>도 시그널이므로 D 상태의 태스크를 깨우지 못합니다.</p>
+<p><code>TASK_KILLABLE</code>이 이 문제를 줄였습니다. <code>TASK_KILLABLE</code>은 D에 <code>TASK_WAKEKILL</code> 비트를 더한 상태로, 보통 시그널에는 깨어나지 않고 <strong>태스크를 죽일 시그널</strong>에만 깨어납니다. 위 <code>signal_pending_state()</code>의 마지막 줄이 이 판정을 합니다. 치명적 시그널을 받은 태스크는 유저 코드로 돌아가지 않고 곧 죽습니다. 따라서 커널 코드는 작업을 나중에 이어 갈 수 있게 되돌려 놓을 필요 없이, 잡고 있던 자원을 해제하고 빠져나오기만 하면 됩니다. 정리만 하고 끝내는 일은 작업을 되돌리는 일보다 훨씬 쉬워서, 예전에는 D로만 기다릴 수 있던 많은 코드가 <code>TASK_KILLABLE</code>로 바뀌었습니다.</p>
 <div class="table-wrap"><table style="width:100%;">
 <colgroup>
 <col style="width: 16%"/>
@@ -761,11 +757,11 @@
 </tr>
 </tbody>
 </table></div>
-<p>표의 오른쪽 두 열이 D 상태의 부작용입니다.</p>
+<p>표의 오른쪽 두 열은 D 상태로 잠들 때 생기는 부작용입니다. D로 잠든 태스크는 부하 평균에 포함되고, hung task 검사는 그중에서도 <code>TASK_UNINTERRUPTIBLE</code>로 잠든 태스크에만 적용됩니다.</p>
 <div class="callout myth"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-cross"></use></svg>흔한 오해</div>
-<p>"load average는 CPU 사용률이다." 리눅스의 부하 평균은 실행 가능한 태스크 수에 <strong>D 상태로 잠든 태스크 수를 더해</strong> 평균한 값입니다(<code>kernel/sched/loadavg.c</code>). CPU는 한가한데 디스크나 NFS가 막혀 태스크 수십 개가 D로 쌓이면 부하 평균은 수십이 됩니다. 부하 평균이 높을 때는 <code>ps</code>에서 R이 많은지 D가 많은지부터 봐야 합니다. 일감을 기다리며 쉬는 커널 스레드가 이 숫자를 부풀리지 않도록 만든 것이 <code>TASK_NOLOAD</code> 비트와 <code>TASK_IDLE</code>입니다.</p>
+<p>"load average는 CPU 사용률이다." 리눅스의 부하 평균은 실행 가능한 태스크 수에 <strong>D 상태로 잠든 태스크 수를 더해</strong> 평균한 값입니다(<a href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/loadavg.c#L18-L19" rel="noopener" target="_blank"><code>kernel/sched/loadavg.c</code></a>). CPU는 한가해도 디스크나 NFS가 응답하지 않아 태스크 수십 개가 D 상태로 기다리면 부하 평균은 수십이 됩니다. 부하 평균이 높으면 <code>ps</code>에서 R 상태가 많은지 D 상태가 많은지부터 확인해야 합니다. <code>TASK_NOLOAD</code> 비트와 <code>TASK_IDLE</code>은 일감을 기다리며 쉬는 커널 스레드가 부하 평균을 높이지 않도록 <a href="https://github.com/torvalds/linux/commit/80ed87c8a9ca0cad7ca66cf3bbdfb17559a66dcf" rel="noopener" target="_blank">추가되었습니다</a>.</p>
 </div>
-<p>D로 너무 오래 잠든 태스크는 커널이 알려 줍니다. <code>khungtaskd</code>라는 커널 스레드가 주기적으로 태스크를 훑습니다.</p>
+<p>D 상태로 너무 오래 잠든 태스크가 있으면 커널이 경고를 출력합니다. <code>khungtaskd</code>라는 커널 스레드가 주기적으로 태스크들을 검사합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/hung_task.c#L103" rel="noopener" target="_blank">kernel/hung_task.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/hung_task.c" data-line="103" id="cb10"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb10-1"><span class="dt">static</span> <span class="dt">bool</span> task_is_hung<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>t<span class="op">,</span> <span class="dt">unsigned</span> <span class="dt">long</span> timeout<span class="op">)</span></span>
 <span id="cb10-2"><span class="op">{</span></span>
 <span id="cb10-3">    <span class="dt">unsigned</span> <span class="dt">long</span> switch_count <span class="op">=</span> t<span class="op">-&gt;</span>nvcsw <span class="op">+</span> t<span class="op">-&gt;</span>nivcsw<span class="op">;</span></span>
@@ -781,9 +777,9 @@
 <span id="cb10-13">        <span class="cf">return</span> false<span class="op">;</span></span>
 <span id="cb10-14">    <span class="co">/* ... */</span></span>
 <span id="cb10-15"><span class="op">}</span></span></code></pre></div></div>
-<p>수식 비트가 붙지 않은 순수한 D이고, 컨텍스트 스위치 횟수가 <code>hung_task_timeout_secs</code>(기본 120초) 동안 그대로이면 "task ... blocked for more than 120 seconds"라는 메시지와 함께 스택을 찍습니다. 이 메시지는 대개 디스크나 네트워크 저장소가 응답하지 않거나, 락을 쥔 태스크가 멈췄다는 신호입니다.</p>
+<p><code>khungtaskd</code>는 D 상태인 태스크 가운데 <code>TASK_WAKEKILL</code>, <code>TASK_NOLOAD</code>, <code>TASK_FROZEN</code> 비트가 모두 꺼진 태스크만 검사합니다. 그런 태스크의 컨텍스트 스위치 횟수가 <code>hung_task_timeout_secs</code>(기본 120초) 동안 그대로이면, 커널은 "task ... blocked for more than 120 seconds"라는 메시지와 함께 그 태스크의 스택을 출력합니다. 이 메시지는 대개 디스크나 네트워크 저장소가 응답하지 않거나, 락을 잡고 있는 태스크가 멈췄을 때 나옵니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>잠든 태스크가 <strong>어디서</strong> 자는지 봅니다.</p>
+<p>잠든 태스크가 <strong>어느 커널 함수에서</strong> 잠들었는지 확인합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ ps -eo pid,stat,wchan:24,comm | awk 'NR==1 || $2 ~ /^[DZ]/'
     PID STAT WCHAN                    COMMAND
    4127 D    folio_wait_bit_common    dd
@@ -798,8 +794,8 @@ $ cat /proc/loadavg
 3.05 2.11 1.40 2/1289 41612
 $ cat /proc/sys/kernel/hung_task_timeout_secs
 120</code></pre></div>
-<p>출력은 예시입니다. <code>WCHAN</code> 열은 태스크가 잠든 커널 함수이고, <code>/proc/&lt;pid&gt;/stack</code>은 거기까지의 호출 경로입니다(root 권한 필요). <code>/proc/loadavg</code>의 네 번째 칸 <code>2/1289</code>는 지금 실행 가능한 태스크 수와 전체 태스크 수입니다.</p>
-<p>상태별로 얼마나 자주 CPU를 내놓는지는 <code>sched_switch</code> 추적점의 <code>prev_state</code>로 셉니다.</p>
+<p>출력은 예시입니다. <code>WCHAN</code> 열에는 태스크가 잠든 커널 함수가 나오고, 그 함수가 불리기까지의 호출 경로는 <code>/proc/&lt;pid&gt;/stack</code>에서 볼 수 있습니다(root 권한 필요). <code>/proc/loadavg</code>의 네 번째 필드 <code>2/1289</code>는 지금 실행 가능한 태스크 수와 전체 태스크 수를 <a href="https://man7.org/linux/man-pages/man5/proc_loadavg.5.html" rel="noopener" target="_blank">나타냅니다</a>.</p>
+<p>상태별로 컨텍스트 스위치가 몇 번 일어났는지는 <code>sched_switch</code> 추적점의 <code>prev_state</code>로 셉니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># bpftrace -e 'tracepoint:sched:sched_switch { @[args.prev_state] = count(); }'
 ^C
 @[2]: 311
@@ -807,23 +803,23 @@ $ cat /proc/sys/kernel/hung_task_timeout_secs
 @[256]: 9034
 @[0]: 12077
 @[1]: 48213</code></pre></div>
-<p>키는 <code>ps</code> 글자와 같은 비트입니다. 1은 S, 2는 D, 128은 I이고, 0은 <code>TASK_RUNNING</code>인 채 스스로 양보한 경우, 256은 선점당한 경우입니다.</p>
+<p>맵의 키는 <code>ps</code> 글자에 대응하는 비트값입니다. 1은 S, 2는 D, 128은 I에 해당합니다. 태스크가 <code>TASK_RUNNING</code>인 채 스스로 CPU를 양보하면 0, 선점당하면 256입니다.</p>
 </div>
 </section>
 <section class="level2" id="stopped">
 <h2><span class="sec-n">3.7</span>멈춤, 주차, 얼림<a aria-label="이 절의 링크" class="anchor" href="#stopped">#</a></h2>
-<p>잠과 닮았지만 "조건을 기다리는" 것이 아닌 상태들이 있습니다. 누가 풀어 줄 때까지 서 있는 상태입니다.</p>
+<p>아래 상태들은 잠과 비슷하지만 조건을 기다리지 않습니다. 이 상태의 태스크는 다른 쪽에서 풀어 줄 때까지 멈춰 있습니다.</p>
 <ul>
-<li><strong>멈춤(T).</strong> <code>SIGSTOP</code>이나 셸의 Ctrl-Z를 받은 태스크는 <code>TASK_STOPPED</code>가 됩니다. <code>SIGCONT</code>를 보내는 쪽이 <code>wake_up_state(t, __TASK_STOPPED)</code>로 풉니다. <code>TASK_STOPPED</code>에는 <code>TASK_WAKEKILL</code>이 들어 있어서, 멈춘 프로세스도 <code>SIGKILL</code>로는 죽습니다.</li>
-<li><strong>추적 멈춤(t).</strong> <code>gdb</code>나 <code>strace</code> 같은 추적 도구가 <code>ptrace</code>로 붙은 태스크는 중단점이나 시스템 콜 경계에서 <code>TASK_TRACED</code>로 섭니다. 추적 도구가 계속하라고 할 때까지입니다.</li>
-<li><strong>주차(P).</strong> CPU별 커널 스레드는 자기 CPU가 꺼질 때 종료하는 대신 <code>TASK_PARKED</code>로 서 있다가, CPU가 다시 켜지면 이어서 돕니다.</li>
-<li><strong>얼림.</strong> 시스템을 절전 상태로 보낼 때 프리저가 태스크들을 <code>TASK_FROZEN</code>으로 만듭니다. 잠들 때 <code>TASK_FREEZABLE</code>을 붙여 둔 태스크는 깨울 필요 없이 그 자리에서 얼릴 수 있습니다.</li>
+<li><strong>멈춤(대문자 T).</strong> <code>SIGSTOP</code>이나 셸의 Ctrl-Z를 받은 태스크는 <code>TASK_STOPPED</code>가 됩니다. <code>SIGCONT</code>를 보내는 쪽이 <code>wake_up_state(t, __TASK_STOPPED)</code>로 멈춤을 풉니다. <code>TASK_STOPPED</code>에는 <code>TASK_WAKEKILL</code>이 들어 있어서, 멈춘 프로세스도 <code>SIGKILL</code>로는 죽습니다.</li>
+<li><strong>추적 멈춤(소문자 t).</strong> <code>gdb</code>나 <code>strace</code> 같은 추적 도구가 <code>ptrace</code>로 추적하는 태스크는 중단점이나 시스템 콜 경계에서 <code>TASK_TRACED</code> 상태로 멈추고, 추적 도구가 계속하라고 할 때까지 기다립니다.</li>
+<li><strong>주차(P).</strong> CPU별 커널 스레드는 자기 CPU가 꺼질 때 종료하지 않고 <code>TASK_PARKED</code> 상태로 멈춰 있다가, CPU가 다시 켜지면 실행을 이어 갑니다.</li>
+<li><strong>얼림.</strong> 시스템이 절전 상태로 들어갈 때 프리저가 태스크들을 <code>TASK_FROZEN</code> 상태로 바꿉니다. <code>TASK_FREEZABLE</code> 비트를 함께 켜고 잠든 태스크는 깨우지 않고 잠든 채로 얼릴 수 있습니다.</li>
 </ul>
-<p>이 상태들은 조건 루프를 돌지 않으므로 <code>set_current_state()</code> 대신 <code>set_special_state()</code>로 들어갑니다. 이 매크로는 <code>pi_lock</code>을 쥐고 상태를 씁니다. 앞에서 본 것처럼 깨우는 쪽은 뒤늦게 <code>TASK_RUNNING</code>을 덮어쓸 수 있는데, 조건 루프가 없는 코드는 그 덮어쓰기를 "한 바퀴 더 돌면 그만"으로 넘길 수 없기 때문입니다.</p>
+<p>이 상태들은 조건 루프를 쓰지 않으므로, 태스크는 <code>set_current_state()</code> 대신 <code>set_special_state()</code>로 상태를 바꿉니다. 이 매크로는 <code>pi_lock</code>을 잡은 채 상태를 씁니다. 락 없이 상태를 쓰면, 이미 진행 중이던 깨움이 뒤이어 <code>__state</code>에 <code>TASK_RUNNING</code>을 써서 방금 바꾼 상태를 <a href="https://github.com/torvalds/linux/blob/v7.3/include/linux/sched.h#L255-L258" rel="noopener" target="_blank">덮어쓸 수 있습니다</a>. 조건 루프 안이라면 루프를 한 번 더 돌면 그만이지만, 조건 루프가 없는 코드에서는 새로 쓴 상태가 그대로 사라집니다. <code>try_to_wake_up()</code>도 상태를 바꿀 때 같은 <code>pi_lock</code>을 잡습니다. 양쪽이 같은 락을 잡은 채 상태를 쓰면, 두 쓰기는 동시에 진행되지 못하고 하나씩 차례로 일어납니다.</p>
 </section>
 <section class="level2" id="exit">
 <h2><span class="sec-n">3.8</span>종료와 좀비<a aria-label="이 절의 링크" class="anchor" href="#exit">#</a></h2>
-<p>태스크는 <code>exit()</code>를 부르거나 치명적 시그널을 받아 끝납니다. 어느 쪽이든 <code>do_exit()</code>(<code>kernel/exit.c</code>)로 옵니다. 만들 때의 <code>copy_process()</code>를 거꾸로 돌린 것과 비슷합니다.</p>
+<p>태스크는 <code>exit()</code>를 부르거나 치명적 시그널을 받아 끝납니다. 어느 경우든 커널은 <code>do_exit()</code>(<code>kernel/exit.c</code>)를 실행합니다. 이 함수는 태스크를 만들 때 <code>copy_process()</code>가 한 일을 대략 거꾸로 되돌립니다.</p>
 <figure class="fig" id="fig-exit-timeline"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 388" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>태스크가 죽어서 사라지기까지: do_exit()가 주소 공간과 파일을 놓고, exit_notify()가 태스크를 좀비로 만들어 부모에게 SIGCHLD를 보낸다. 마지막 스위치에서 커널 스택을 놓고, 부모가 wait4()를 부르면 release_task()가 PID를 놓으며, task_struct 메모리는 RCU 유예 기간이 지난 뒤에 풀린다.</title>
 
@@ -874,12 +870,12 @@ $ cat /proc/sys/kernel/hung_task_timeout_secs
   <text class="t-xs" x="20" y="334">② exit_notify(): exit_state를 EXIT_ZOMBIE로 바꾸고 부모에게 SIGCHLD를 보낸다.</text>
   <text class="t-xs" x="20" y="352">③ 마지막 schedule(). 스위치를 넘겨받은 다음 태스크가 죽은 태스크의 커널 스택을 놓는다.</text>
   <text class="t-xs" x="20" y="370">④ 부모의 wait4()가 release_task()를 불러 PID를 놓는다.   ⑤ RCU 유예 기간 뒤 task_struct 메모리가 풀린다.</text>
-</svg></div><figcaption><b>그림 3-6</b>태스크가 쥔 것들은 한꺼번에 사라지지 않고 네 단계에 걸쳐 놓입니다. 보라색 막대가 각 자원이 살아 있는 구간입니다.</figcaption></figure>
-<p><code>do_exit()</code>의 순서는 이렇습니다.</p>
+</svg></div><figcaption><b>그림 3-6</b>태스크가 가진 자원은 네 단계에 걸쳐 차례로 해제됩니다. 보라색 막대는 각 자원이 유지되는 기간을 나타냅니다.</figcaption></figure>
+<p><code>do_exit()</code>는 다음 순서로 진행됩니다.</p>
 <ol type="1">
-<li><code>exit_signals()</code>로 <code>PF_EXITING</code>을 세웁니다. 이 태스크는 더는 시그널을 받지 않습니다.</li>
-<li><code>exit_mm()</code>, <code>exit_files()</code>, <code>exit_fs()</code> 등으로 자원을 놓습니다. 참조 카운트를 내리고, 마지막 사용자였다면 해제합니다. 주소 공간이 여기서 사라집니다.</li>
-<li><code>exit_notify()</code>로 가족에게 알립니다.</li>
+<li><code>exit_signals()</code>로 <code>PF_EXITING</code>을 세웁니다. 이때부터 태스크는 더는 시그널을 받지 않습니다.</li>
+<li><code>exit_mm()</code>, <code>exit_files()</code>, <code>exit_fs()</code> 등으로 자원을 반납합니다. 각 자원의 참조 카운트를 줄이고, 이 태스크가 마지막 사용자였다면 자원을 해제합니다. 태스크는 이 단계에서 주소 공간을 잃습니다.</li>
+<li><code>exit_notify()</code>로 자식들에게 새 부모를 정해 주고, 자기 부모에게 종료를 알립니다.</li>
 <li><code>do_task_dead()</code>가 <code>__state</code>를 <code>TASK_DEAD</code>로 바꾸고 마지막 <code>schedule()</code>을 부릅니다. 이 호출은 돌아오지 않습니다.</li>
 </ol>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/exit.c#L748" rel="noopener" target="_blank">kernel/exit.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/exit.c" data-line="748" id="cb13"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb13-1"><span class="dt">static</span> <span class="dt">void</span> exit_notify<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>tsk<span class="op">,</span> <span class="dt">int</span> group_dead<span class="op">)</span></span>
@@ -916,26 +912,25 @@ $ cat /proc/sys/kernel/hung_task_timeout_secs
 <span id="cb13-32">        release_task<span class="op">(</span>p<span class="op">);</span></span>
 <span id="cb13-33">    <span class="op">}</span></span>
 <span id="cb13-34"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 세 군데입니다.</p>
 <ul>
-<li><code>forget_original_parent()</code>가 먼저입니다. 죽는 태스크의 자식들에게 새 부모를 찾아 줍니다. 아래에서 봅니다.</li>
-<li><code>exit_state = EXIT_ZOMBIE</code>. 이 순간부터 태스크는 <strong>좀비</strong>(zombie)입니다. <code>do_notify_parent()</code>가 부모에게 <code>exit_signal</code>(보통 <code>SIGCHLD</code>)을 보내고 부모의 <code>wait</code> 대기 큐를 깨웁니다.</li>
-<li><code>autoreap</code>이 참이면 좀비 단계를 건너뛰고 곧바로 <code>release_task()</code>로 갑니다. 스레드 그룹의 리더가 아닌 스레드가 그렇고, 부모가 <code>SIGCHLD</code>를 무시하도록 해 둔 경우와 <a href="ch01.html">1장</a>의 <code>CLONE_AUTOREAP</code>로 만든 자식이 그렇습니다.</li>
+<li>가장 먼저 <code>forget_original_parent()</code>가 죽는 태스크의 자식들에게 새 부모를 찾아 줍니다. 새 부모를 고르는 순서는 아래 "부모가 먼저 죽으면"에 나옵니다.</li>
+<li><code>exit_state = EXIT_ZOMBIE</code>를 실행한 순간부터 태스크는 <strong>좀비</strong>(zombie)입니다. 이어서 <code>do_notify_parent()</code>가 부모에게 <code>exit_signal</code>(보통 <code>SIGCHLD</code>)을 보내고 부모의 <code>wait</code> 대기 큐를 깨웁니다.</li>
+<li><code>autoreap</code>이 참이면 커널은 부모가 거두기를 기다리지 않고, <code>exit_state</code>를 <code>EXIT_DEAD</code>로 바꾼 뒤 곧바로 <code>release_task()</code>로 태스크를 해제합니다. 스레드 그룹의 리더가 아닌 스레드, 부모가 <code>SIGCHLD</code>를 무시하도록 설정해 둔 자식, <a href="ch01.html">1장</a>의 <code>CLONE_AUTOREAP</code>로 만든 자식이 이 경우입니다.</li>
 </ul>
-<p>좀비가 남는 이유는 부모에게 전할 것이 있기 때문입니다. 종료 코드와 그동안 쓴 자원의 통계입니다. 부모가 <code>wait4()</code>나 <code>waitid()</code>로 물어 올 때까지 누군가 그것을 들고 있어야 하고, PID도 그때까지는 다른 태스크에 다시 배정되면 안 됩니다. 좀비는 <code>task_struct</code>와 PID, 그리고 거기 딸린 작은 구조체 몇 개만 쥐고 있습니다. 주소 공간도 파일도 없고, 커널 스택도 마지막 컨텍스트 스위치 직후에 놓습니다. 그러니 좀비 하나는 메모리를 거의 쓰지 않습니다. 문제가 되는 것은 PID와 태스크 수 한도입니다.</p>
-<p>부모가 <code>wait4()</code>를 부르면 <code>wait_task_zombie()</code>가 <code>exit_state</code>를 <code>EXIT_ZOMBIE</code>에서 <code>EXIT_DEAD</code>로 바꾸고(여러 스레드가 동시에 거두지 못하도록 <code>cmpxchg</code>로), 종료 코드를 읽어 내고, <code>release_task()</code>를 부릅니다. <code>release_task()</code>는 PID를 반납하고 태스크를 모든 리스트에서 뗍니다. <code>task_struct</code> 메모리는 그 뒤에도 조금 더 남습니다.</p>
+<p>커널은 부모에게 종료 코드와 그동안 쓴 자원의 통계를 전하려고 죽은 태스크를 좀비로 남겨 둡니다. 부모가 <code>wait4()</code>나 <code>waitid()</code>로 물어 올 때까지 커널은 이 정보를 보관해야 하고, 그때까지 PID를 다른 태스크에 다시 배정해서도 안 됩니다. 그 밖의 자원은 모두 해제하고, 좀비에게는 <code>task_struct</code>와 PID, 거기 딸린 작은 구조체 몇 개만 남깁니다. 주소 공간과 파일은 <code>do_exit()</code>에서 이미 반납되었고, 커널 스택도 마지막 컨텍스트 스위치 직후에 해제됩니다. 따라서 좀비 하나가 쓰는 메모리는 아주 적습니다. 좀비가 많아지면 메모리가 부족해지기 전에 PID가 모자라거나 태스크 수가 한도에 이릅니다.</p>
+<p>부모가 <code>wait4()</code>를 부르면 <code>wait_task_zombie()</code>가 <code>exit_state</code>를 <code>EXIT_ZOMBIE</code>에서 <code>EXIT_DEAD</code>로 바꿉니다. 여러 스레드가 같은 좀비를 동시에 거두지 못하도록 이 변경에는 <code>cmpxchg</code>를 씁니다. 이어서 종료 코드를 읽어 내고 <code>release_task()</code>를 부릅니다. <code>release_task()</code>는 PID를 반납하고 태스크를 모든 리스트에서 제거합니다. 그래도 <code>task_struct</code>의 메모리는 바로 해제되지 않습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/exit.c#L238" rel="noopener" target="_blank">kernel/exit.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/exit.c" data-line="238" id="cb14"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb14-1"><span class="dt">void</span> put_task_struct_rcu_user<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>task<span class="op">)</span></span>
 <span id="cb14-2"><span class="op">{</span></span>
 <span id="cb14-3">    <span class="cf">if</span> <span class="op">(</span>refcount_dec_and_test<span class="op">(&amp;</span>task<span class="op">-&gt;</span>rcu_users<span class="op">))</span></span>
 <span id="cb14-4">        call_rcu<span class="op">(&amp;</span>task<span class="op">-&gt;</span>rcu<span class="op">,</span> delayed_put_task_struct<span class="op">);</span></span>
 <span id="cb14-5"><span class="op">}</span></span></code></pre></div></div>
-<p><code>rcu_users</code>는 2로 시작합니다. 하나는 <code>release_task()</code>가, 하나는 죽은 태스크에서 스위치되어 나온 직후의 스케줄러(<code>finish_task_switch()</code>)가 내립니다. 둘 다 내려간 뒤에도 곧바로 해제하지 않고 <code>call_rcu()</code>에 맡깁니다. 커널 곳곳에 락 없이 <code>task_struct</code>를 읽는 코드가 있기 때문입니다. <code>getppid()</code>가 <code>real_parent</code>를 따라갈 때, <code>kill()</code>이 PID로 태스크를 찾을 때가 그렇습니다. 그런 읽기가 모두 끝났음이 보장되는 시점, 곧 RCU 유예 기간이 지난 뒤에야 메모리를 풉니다(<a href="ch16.html">16장</a>).</p>
+<p><code>rcu_users</code>의 초깃값은 2입니다. <code>release_task()</code>가 이 값을 1 줄이고, 스케줄러도 죽은 태스크에서 다른 태스크로 전환한 직후 <code>finish_task_switch()</code>에서 1을 줄입니다. 값이 0이 되어도 커널은 메모리를 곧바로 해제하지 않고 해제 작업을 <code>call_rcu()</code>에 맡깁니다. 커널 곳곳에는 락 없이 <code>task_struct</code>를 읽는 코드가 있어서, 값이 0이 된 순간에도 그런 읽기가 진행 중일 수 있습니다. <code>getppid()</code>가 <code>real_parent</code>를 따라갈 때, <code>kill()</code>이 PID로 태스크를 찾을 때가 그렇습니다. 커널은 그런 읽기가 모두 끝났음이 보장되는 시점, 곧 RCU 유예 기간이 지난 뒤에야 메모리를 해제합니다(<a href="ch16.html">16장</a>).</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p><code>task_struct</code> 하나를 없애는 데 단계가 넷입니다. 자원은 <code>do_exit()</code>에서, 스택은 마지막 스위치에서, 이름(PID)은 <code>release_task()</code>에서, 메모리는 RCU 콜백에서 풀립니다. 번거로워 보이지만 각 단계는 "이것을 아직 쓰는 쪽이 누구인가"에 대한 답입니다. 스택은 죽는 태스크 자신이 마지막 순간까지 쓰므로 스스로 풀 수 없고, 종료 코드는 부모가 읽어야 하며, 구조체 메모리는 락 없이 읽는 쪽이 남아 있을 수 있습니다. 여럿이 함께 쓰는 객체의 해제는 한 번의 <code>free()</code>가 아니라, 사용자 부류마다 하나씩 참조를 거둬 가는 과정으로 설계해야 합니다. 그 설계가 틀리면 해제 후 사용(use-after-free)이 됩니다.</p>
+<p><code>task_struct</code> 하나와 그 태스크의 자원을 모두 해제하기까지 네 단계를 거칩니다. 자원은 <code>do_exit()</code>에서, 스택은 마지막 스위치에서, 이름(PID)은 <code>release_task()</code>에서, 메모리는 RCU 콜백에서 해제됩니다. 번거로워 보이지만, 자원마다 마지막까지 쓰는 주체가 달라서 해제 시점도 다릅니다. 스택은 죽는 태스크가 마지막 <code>schedule()</code>을 부르는 순간까지 쓰고 있으니, 다른 태스크로 전환한 뒤에야 해제할 수 있습니다. 종료 코드는 부모가 읽어야 하고, 구조체 메모리는 락 없이 읽는 코드가 아직 쓰고 있을 수 있습니다. 여럿이 함께 쓰는 객체는 <code>free()</code> 한 번으로 해제하지 말고, 사용자 부류마다 자기 참조를 하나씩 반납하게 한 뒤 마지막 반납에서 해제하도록 설계해야 합니다. 이 설계가 틀리면 해제 후 사용(use-after-free) 버그가 생깁니다.</p>
 </div>
 <section class="level3" id="부모가-먼저-죽으면">
 <h3>부모가 먼저 죽으면</h3>
-<p>부모가 자식보다 먼저 끝나면 자식은 고아가 됩니다. 고아에게도 종료를 거둬 줄 부모가 있어야 하므로, <code>forget_original_parent()</code>가 새 부모를 정합니다. 찾는 순서는 주석에 적혀 있습니다.</p>
+<p>부모가 자식보다 먼저 끝나면 자식은 고아가 됩니다. 고아에게도 나중에 종료 상태를 거둬 줄 부모가 있어야 하므로, <code>forget_original_parent()</code>가 새 부모를 정합니다. 후보를 살피는 순서는 아래 주석의 1~3번과 같습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/exit.c#L640" rel="noopener" target="_blank">kernel/exit.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/exit.c" data-line="640" id="cb15"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb15-1"><span class="co">/*</span></span>
 <span id="cb15-2"><span class="co"> * When we die, we re-parent all our children, and try to:</span></span>
 <span id="cb15-3"><span class="co"> * 1. give them to another thread in our thread group, if such a member exists</span></span>
@@ -991,8 +986,8 @@ $ cat /proc/sys/kernel/hung_task_timeout_secs
   <text class="t-xs" x="500" y="236">그 PID 네임스페이스의 PID 1</text>
   <text class="t-xs" x="500" y="252">컨테이너라면 컨테이너의 init</text>
   <text class="t-code" x="500" y="296">find_new_reaper()</text>
-</svg></div><figcaption><b>그림 3-7</b>고아의 새 부모 후보 셋. 위에서부터 차례로 찾습니다.</figcaption></figure>
-<p>2번의 <strong>서브리퍼</strong>(subreaper)는 <code>prctl(PR_SET_CHILD_SUBREAPER)</code>로 "내 자손 가운데 고아가 생기면 내가 맡겠다"고 등록한 프로세스입니다. 서비스 관리자가 자기가 띄운 서비스의 손자, 증손자까지 놓치지 않으려고 씁니다. 3번의 init은 그 PID 네임스페이스의 PID 1입니다. 컨테이너 안이라면 컨테이너의 첫 프로세스입니다. 이 프로세스가 <code>wait()</code>를 부르지 않는 프로그램이면 컨테이너 안에 좀비가 쌓입니다. 컨테이너에 작은 init 프로그램을 넣으라고들 하는 이유입니다.</p>
+</svg></div><figcaption><b>그림 3-7</b>고아의 새 부모가 될 수 있는 후보 셋. 커널은 위에서부터 차례로 찾습니다.</figcaption></figure>
+<p>2번의 <strong>서브리퍼</strong>(subreaper)는 <code>prctl(PR_SET_CHILD_SUBREAPER)</code>로 등록한 프로세스입니다. 자손 가운데 고아가 생기면 이 프로세스가 새 부모가 됩니다. 서비스 관리자는 자기가 실행한 서비스의 손자, 증손자 프로세스까지 계속 관리하려고 이 기능을 씁니다. 3번의 init은 그 PID 네임스페이스의 PID 1이고, 컨테이너에서는 컨테이너의 첫 프로세스가 PID 1입니다. 이 프로세스가 <code>wait()</code>를 부르지 않는 프로그램이면 컨테이너에 좀비가 계속 늘어납니다. 컨테이너에 좀비를 거두는 작은 init 프로그램을 PID 1로 두라는 권고는 이 문제에서 나왔습니다. Docker에서는 <a href="https://docs.docker.com/reference/cli/docker/container/run/#init" rel="noopener" target="_blank"><code>--init</code> 옵션</a>을 쓰면 그런 프로그램이 컨테이너의 PID 1로 실행됩니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
 <p>좀비를 직접 만들어 봅니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-file">zombie.c</span><span class="code-ver">C</span></div><div class="sourceCode" id="cb16" name="zombie.c"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb16-1"><span class="pp">#include </span><span class="im">&lt;stdio.h&gt;</span></span>
@@ -1018,25 +1013,25 @@ $ ps -o pid,ppid,stat,rss,comm --ppid $!
   41533   41532 Z        0 zombie &lt;defunct&gt;
 $ grep -E 'State|VmRSS' /proc/41533/status
 State:  Z (zombie)</code></pre></div>
-<p><code>RSS</code>가 0이고 <code>VmRSS</code> 줄이 없습니다. 주소 공간이 이미 없기 때문입니다. 좀비에게 <code>kill -9</code>를 보내도 사라지지 않습니다. 이미 죽은 태스크라 시그널을 받을 주체가 없습니다. 없애려면 부모가 <code>wait()</code>를 부르거나 부모가 끝나야 합니다. 30초 뒤 부모가 끝나면 좀비는 init이나 서브리퍼에게 넘어가 곧 거둬집니다.</p>
+<p>주소 공간이 이미 해제되었으므로 <code>RSS</code>는 0이고 <code>VmRSS</code> 줄은 없습니다. 좀비에게 <code>kill -9</code>를 보내도 좀비는 사라지지 않습니다. 이미 죽은 태스크여서 시그널을 처리할 주체가 없습니다. 좀비를 없애려면 부모가 <code>wait()</code>를 부르거나 부모가 끝나야 합니다. 30초 뒤 부모가 끝나면 좀비는 init이나 서브리퍼의 자식이 되고, 새 부모가 곧 좀비를 거둡니다.</p>
 </div>
 <div class="history"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-branch"></use></svg>변천사</div>
 <dl>
 <dt>2.6.25 · 2008</dt>
 <dd>
-<code>TASK_KILLABLE</code>. 치명적 시그널에만 깨어나는 잠이 생겨, 죽일 수 없는 D 상태 프로세스가 줄기 시작합니다.
+<code>TASK_KILLABLE</code>. 치명적 시그널에만 깨어나는 잠이 <a href="https://lwn.net/Articles/288056/" rel="noopener" target="_blank">생겨</a>, 죽일 수 없는 D 상태 프로세스가 줄기 시작합니다.
 </dd>
 <dt>3.4 · 2012</dt>
 <dd>
-<code>PR_SET_CHILD_SUBREAPER</code>. init이 아닌 프로세스도 자손 고아를 거둘 수 있게 됩니다.
+<code>PR_SET_CHILD_SUBREAPER</code>. init이 아닌 프로세스도 서브리퍼로 <a href="https://github.com/torvalds/linux/commit/ebec18a6d3aa1e7d84aab16225e87fd25170ec2b" rel="noopener" target="_blank">등록하면</a> 자손 가운데 생긴 고아를 거둡니다.
 </dd>
 <dt>5.14 · 2021</dt>
 <dd>
-<code>task_struct</code>의 <code>state</code>가 <code>__state</code>로 이름을 바꿉니다. 직접 접근을 찾아내 <code>READ_ONCE()</code>와 <code>WRITE_ONCE()</code>로 바꾸기 위해서였습니다.
+<code>task_struct</code>의 <code>state</code> 필드 이름이 <code>__state</code>로 바뀝니다. 필드에 직접 접근하는 코드를 모두 찾아내 <code>READ_ONCE()</code>와 <code>WRITE_ONCE()</code>로 바꾸기 <a href="https://github.com/torvalds/linux/commit/2f064a59a11ff9bc22e52e9678bc601404c7cb34" rel="noopener" target="_blank">위해서였습니다</a>.
 </dd>
 <dt>7.1 · 2026</dt>
 <dd>
-<code>CLONE_AUTOREAP</code>. 부모가 <code>wait</code>하지 않아도 좀비로 남지 않는 자식을 만들 수 있게 됩니다.
+<code>CLONE_AUTOREAP</code>. 이 플래그로 만든 자식은 부모가 <code>wait</code>하지 않아도 좀비로 <a href="https://github.com/torvalds/linux/commit/12ae2c81b21cfaa193db2faf035d495807edc3a7" rel="noopener" target="_blank">남지 않습니다</a>.
 </dd>
 </dl>
 </div>
@@ -1045,47 +1040,47 @@ State:  Z (zombie)</code></pre></div>
 <section class="level2" id="summary">
 <h2>정리<a aria-label="이 절의 링크" class="anchor" href="#summary">#</a></h2>
 <ul>
-<li>태스크의 상태는 <code>__state</code>와 <code>exit_state</code> 두 필드의 비트입니다. <code>TASK_RUNNING</code>은 0이고, 나머지 비트는 실행하지 못하는 이유를 하나씩 나타내며 조합됩니다.</li>
-<li>"실행 중"과 "실행 대기"는 상태값이 아니라 <code>on_cpu</code>와 <code>on_rq</code>로 구분됩니다.</li>
-<li>잠드는 순서는 상태를 바꾸고, 조건을 확인하고, <code>schedule()</code>을 부르는 것입니다. 순서가 바뀌면 깨움을 놓칩니다. <code>wait_event()</code> 계열 매크로가 이 순서를 감쌉니다.</li>
-<li>대기 큐는 기다리는 태스크의 항목을 잇는 리스트입니다. <code>wake_up()</code>은 비배타 대기자 전부와 배타 대기자 하나를 깨웁니다.</li>
-<li>깨운다는 것은 <code>try_to_wake_up()</code>이 상태를 <code>TASK_RUNNING</code>으로 되돌리고 런큐에 넣는 일입니다.</li>
-<li>S는 시그널에 깨어나고 D는 깨어나지 않습니다. <code>TASK_KILLABLE</code>은 치명적 시그널에만 깨어납니다. D 상태의 태스크는 부하 평균에 포함됩니다.</li>
-<li>종료한 태스크는 부모가 <code>wait</code>로 거둘 때까지 <code>task_struct</code>와 PID만 쥔 좀비로 남습니다. <code>task_struct</code> 메모리는 RCU 유예 기간 뒤에 풀립니다.</li>
+<li>태스크의 상태는 <code>__state</code>와 <code>exit_state</code> 두 필드의 비트로 표현됩니다. 값이 0인 <code>TASK_RUNNING</code>을 빼면 비트마다 실행하지 못하는 이유가 하나씩 있고, 여러 비트를 함께 켤 수 있습니다.</li>
+<li>"실행 중"과 "실행 대기"는 상태값이 똑같이 <code>TASK_RUNNING</code>이고, <code>on_cpu</code>와 <code>on_rq</code>로 구분합니다.</li>
+<li>태스크는 상태를 바꾸고, 조건을 확인하고, <code>schedule()</code>을 부르는 순서로 잠듭니다. 순서가 바뀌면 깨움을 놓칩니다. <code>wait_event()</code> 계열 매크로가 이 순서를 대신 처리합니다.</li>
+<li>대기 큐는 기다리는 태스크의 항목을 잇는 리스트입니다. <code>wake_up()</code>을 한 번 부르면 비배타 대기자는 모두 깨어나고, 배타 대기자는 하나만 깨어납니다.</li>
+<li>깨움을 처리하는 <code>try_to_wake_up()</code>은 태스크의 상태를 <code>TASK_RUNNING</code>으로 되돌리고 런큐에 넣는 데까지만 하고, 언제 실행할지는 스케줄러에 맡깁니다.</li>
+<li>보통 시그널은 <code>TASK_INTERRUPTIBLE</code>(S)로 잠든 태스크만 깨웁니다. <code>TASK_UNINTERRUPTIBLE</code>(D)의 잠은 <code>SIGKILL</code>로도 깨울 수 없고, <code>ps</code>에서 같은 D로 보이는 <code>TASK_KILLABLE</code>은 치명적 시그널에는 깨어납니다. D 상태의 태스크는 부하 평균에 포함됩니다.</li>
+<li>종료한 태스크는 부모가 <code>wait</code>로 거둘 때까지 <code>task_struct</code>와 PID만 남은 좀비가 됩니다. <code>task_struct</code> 메모리는 RCU 유예 기간 뒤에 해제됩니다.</li>
 <li>고아는 같은 스레드 그룹의 스레드, 가장 가까운 서브리퍼, PID 네임스페이스의 init 순서로 새 부모를 얻습니다.</li>
 </ul>
 </section>
 <section class="level2" id="quiz">
 <h2>확인 문제<a aria-label="이 절의 링크" class="anchor" href="#quiz">#</a></h2>
 <div class="quiz"><div class="q"><div class="q-body">
-<p>다음 코드는 <code>flag</code>가 참이 될 때까지 기다리려는 것입니다. 무엇이 잘못되었고, 어떤 순서로 실행될 때 문제가 드러납니까?</p>
+<p>다음 코드로 <code>flag</code>가 참이 될 때까지 기다리려 합니다. 무엇이 잘못되었고, 어떤 순서로 실행될 때 문제가 드러납니까?</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">C</span></div><div class="sourceCode" id="cb18"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb18-1"><span class="cf">while</span> <span class="op">(!</span>flag<span class="op">)</span> <span class="op">{</span></span>
 <span id="cb18-2">    set_current_state<span class="op">(</span>TASK_INTERRUPTIBLE<span class="op">);</span></span>
 <span id="cb18-3">    schedule<span class="op">();</span></span>
 <span id="cb18-4"><span class="op">}</span></span></code></pre></div></div>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>조건 확인(<code>!flag</code>)이 상태 변경보다 앞에 있습니다. 태스크가 <code>!flag</code>를 참으로 본 직후, <code>set_current_state()</code>를 부르기 전에 다른 CPU가 <code>flag = true</code>로 바꾸고 <code>wake_up_process()</code>를 부르면, 그때 이 태스크는 아직 <code>TASK_RUNNING</code>이므로 깨움은 아무 일도 하지 않습니다. 이어서 태스크가 상태를 <code>TASK_INTERRUPTIBLE</code>로 바꾸고 <code>schedule()</code>을 부르면 런큐에서 빠지고, 다시 깨워 줄 쪽이 없습니다. 고치려면 <code>set_current_state()</code>를 루프의 맨 앞에 두고 그 뒤에 <code>flag</code>를 확인해야 합니다. <code>wait_event_interruptible(wq, flag)</code>를 쓰면 이 순서가 보장됩니다.</p>
+<p>조건 확인(<code>!flag</code>)이 상태 변경보다 앞에 있습니다. 태스크가 <code>!flag</code>를 참으로 본 직후, <code>set_current_state()</code>를 부르기 전에 다른 CPU가 <code>flag = true</code>로 바꾸고 <code>wake_up_process()</code>를 불렀다고 합시다. 이 태스크는 아직 <code>TASK_RUNNING</code>이므로 깨움은 아무 일도 하지 않습니다. 이어서 태스크가 상태를 <code>TASK_INTERRUPTIBLE</code>로 바꾸고 <code>schedule()</code>을 부르면 런큐에서 빠지고, 다시 깨워 줄 쪽이 없습니다. 고치려면 <code>set_current_state()</code>를 루프의 맨 앞에 두고 그 뒤에 <code>flag</code>를 확인해야 합니다. <code>wait_event_interruptible(wq, flag)</code>를 쓰면 이 순서가 보장됩니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p><code>ps</code>에서 어떤 프로세스가 D 상태로 몇 분째 머물러 있고 <code>kill -9</code>에도 반응하지 않습니다. 이 프로세스의 <code>__state</code>는 무엇이고, <code>SIGKILL</code>이 듣지 않는 이유는 무엇입니까? 같은 D로 보이는데 <code>kill -9</code>가 듣는 프로세스는 무엇이 다릅니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>__state</code>는 <code>TASK_UNINTERRUPTIBLE</code>(0x2)입니다. <code>SIGKILL</code>을 보내면 커널은 <code>TIF_SIGPENDING</code>을 세우고 <code>wake_up_state()</code>를 부르는데, 넘기는 마스크는 <code>TASK_INTERRUPTIBLE</code>에 <code>TASK_WAKEKILL</code>을 더한 것입니다. <code>TASK_UNINTERRUPTIBLE</code>과는 겹치는 비트가 없으므로 <code>try_to_wake_up()</code>의 상태 확인에서 걸러집니다. 시그널은 대기 상태로 남아 있다가 태스크가 다른 이유로 깨어나 유저 모드로 나가려 할 때 처리됩니다. <code>kill -9</code>가 듣는 D는 <code>TASK_KILLABLE</code>입니다. <code>TASK_WAKEKILL</code> 비트가 있어 마스크와 겹치고, <code>signal_pending_state()</code>도 치명적 시그널이면 참을 돌려줍니다. <code>ps</code>가 둘을 모두 D로 보여 주는 것은 <code>TASK_WAKEKILL</code>이 보고용 비트(<code>TASK_REPORT</code>)에 들어 있지 않기 때문입니다.</p>
+<p><code>__state</code>는 <code>TASK_UNINTERRUPTIBLE</code>(0x2)입니다. <code>SIGKILL</code>을 보내면 커널은 <code>TIF_SIGPENDING</code>을 세우고 <code>wake_up_state()</code>를 부르는데, 넘기는 마스크는 <code>TASK_INTERRUPTIBLE</code>에 <code>TASK_WAKEKILL</code>을 더한 값입니다. <code>TASK_UNINTERRUPTIBLE</code>과는 공통 비트가 없으므로 <code>try_to_wake_up()</code>의 상태 확인에서 걸러집니다. 시그널은 처리되지 않은 채 남아 있다가, 태스크가 다른 이유로 깨어나 유저 모드로 돌아가려 할 때 처리됩니다. <code>kill -9</code>가 듣는 D는 <code>TASK_KILLABLE</code>입니다. <code>TASK_WAKEKILL</code> 비트가 마스크에도 들어 있어 <code>try_to_wake_up()</code>이 태스크를 깨우고, <code>signal_pending_state()</code>도 치명적 시그널이면 참을 돌려줍니다. <code>TASK_WAKEKILL</code>은 보고용 비트(<code>TASK_REPORT</code>)에 들어 있지 않아서, <code>ps</code>에는 두 상태가 똑같이 D로 나타납니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p>워커 스레드 32개가 한 대기 큐에서 <code>wait_event_interruptible_exclusive()</code>로 일감을 기다립니다. 일감 하나가 들어와 <code>wake_up()</code>이 한 번 불렸습니다. 몇 개의 스레드가 깨어납니까? 깨어난 스레드가 일감을 꺼내려다 실패할 수도 있습니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>하나입니다. 32개 모두 배타 대기자이므로 <code>__wake_up_common()</code>은 첫 항목의 <code>func</code>를 불러 깨우고 <code>nr_exclusive</code>가 0이 되어 멈춥니다. 다만 깨어난 스레드가 일감을 얻는다는 보장은 없습니다. 깨움은 런큐에 넣는 것일 뿐이라, 그 스레드가 실제로 돌기 전에 마침 깨어 있던 다른 스레드가 일감을 먼저 가져갈 수 있습니다. 그래서 <code>wait_event</code> 매크로는 깨어난 뒤 조건을 다시 확인하고, 거짓이면 다시 잠듭니다. "깨어났다"와 "조건이 참이다"는 별개입니다.</p>
+<p>하나입니다. 32개 모두 배타 대기자이므로 <code>__wake_up_common()</code>은 첫 항목의 <code>func</code>를 불러 깨우고 <code>nr_exclusive</code>가 0이 되어 멈춥니다. 그리고 깨어난 스레드는 일감을 꺼내려다 실패할 수 있습니다. 깨움은 스레드를 런큐에 넣을 뿐이어서, 그 스레드가 실제로 실행되기 전에 마침 깨어 있던 다른 스레드가 일감을 먼저 가져갈 수 있습니다. 이 때문에 <code>wait_event</code> 매크로는 깨어난 뒤 조건을 다시 확인하고, 거짓이면 다시 잠듭니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>좀비 프로세스 천 개가 쌓인 서버가 있습니다. 메모리는 거의 줄지 않았는데 새 프로세스가 <code>fork: Resource temporarily unavailable</code>로 실패하기 시작했습니다. 좀비가 쥐고 있는 것과 쥐고 있지 않은 것으로 이 현상을 설명해 보세요.</p>
+<p>좀비 프로세스가 천 개 남아 있는 서버가 있습니다. 사용 가능한 메모리는 거의 줄지 않았는데, 새 프로세스를 만들려고 하면 <code>fork: Resource temporarily unavailable</code> 오류가 나기 시작했습니다. 좀비에게 남아 있는 자원과 이미 해제된 자원을 들어 이 현상을 설명해 보세요.</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>좀비는 <code>do_exit()</code>에서 주소 공간, 파일, 네임스페이스 참조를 이미 놓았고 커널 스택도 마지막 스위치 뒤에 놓았습니다. 남은 것은 <code>task_struct</code>와 <code>struct pid</code>, 그리고 종료 코드와 통계뿐입니다. 그래서 좀비 하나가 쓰는 메모리는 <code>task_struct</code> 하나 남짓입니다. 그러나 좀비도 태스크 하나로 셉니다. <code>release_task()</code>가 불리기 전까지 사용자별 <code>RLIMIT_NPROC</code> 계수, cgroup의 <code>pids.current</code>, PID 번호가 그대로 잡혀 있습니다. <code>fork()</code>가 돌려준 <code>EAGAIN</code>은 <a href="ch01.html">1장</a>에서 본 이 한도들 가운데 하나에 걸린 것입니다. 해결은 좀비를 죽이는 것이 아니라(이미 죽었습니다) 부모가 <code>wait()</code>를 부르게 하거나 부모를 끝내 고아로 만들어 init이 거두게 하는 것입니다.</p>
+<p>좀비는 <code>do_exit()</code>에서 주소 공간, 파일, 네임스페이스 참조를 이미 반납했고, 커널 스택도 마지막 스위치 뒤에 해제되었습니다. <code>task_struct</code>와 <code>struct pid</code>는 아직 해제되지 않았고, 종료 코드와 통계도 부모가 읽을 때까지 보관됩니다. 따라서 좀비 하나가 쓰는 메모리는 <code>task_struct</code> 하나 남짓입니다. 그러나 좀비도 태스크 하나로 셉니다. <code>release_task()</code>가 불리기 전까지 사용자별 <code>RLIMIT_NPROC</code> 계수, cgroup의 <code>pids.current</code>, PID 번호가 그대로 남아 있습니다. 이 가운데 하나라도 <a href="ch01.html">1장</a>에서 본 한도에 이르면 <code>fork()</code>는 <code>EAGAIN</code>을 돌려줍니다. 좀비는 이미 죽었으므로 죽여서 없앨 수 없습니다. 부모가 <code>wait()</code>를 부르게 하거나, 부모를 끝내 좀비를 고아로 만들어 init이 거두게 해야 합니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>스레드 넷으로 된 프로세스에서 메인 스레드가 아닌 스레드 하나가 <code>pthread_exit()</code>로 끝났습니다. 이 스레드는 좀비가 됩니까? 반대로 메인 스레드만 <code>pthread_exit()</code>로 끝나고 나머지 셋이 계속 돌면 <code>ps</code>에는 어떻게 보입니까?</p>
+<p>스레드 넷으로 된 프로세스에서 메인 스레드가 아닌 스레드 하나가 <code>pthread_exit()</code>로 끝났습니다. 이 스레드는 좀비가 됩니까? 반대로 메인 스레드만 <code>pthread_exit()</code>로 끝나고 나머지 셋이 계속 실행되면 <code>ps</code>에는 어떻게 보입니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>리더가 아닌 스레드는 좀비로 남지 않습니다. <code>exit_notify()</code>에서 <code>thread_group_leader()</code>가 거짓이므로 <code>autoreap</code>이 참이 되고, <code>exit_state</code>가 곧바로 <code>EXIT_DEAD</code>가 되어 <code>release_task()</code>로 넘어갑니다. 스레드의 종료를 기다리는 <code>pthread_join()</code>은 커널의 <code>wait</code>가 아니라 <code>CLONE_CHILD_CLEARTID</code>와 futex로 구현되기 때문에 좀비가 필요 없습니다. 메인 스레드(그룹 리더)만 끝난 경우는 다릅니다. 리더는 <code>EXIT_ZOMBIE</code>가 되지만 <code>thread_group_empty()</code>가 거짓이라 부모에게 알리지 않고, 나머지 스레드가 모두 끝날 때까지 좀비로 남습니다. 리더의 <code>task_struct</code>가 스레드 그룹의 PID(<code>tgid</code>)를 대표하기 때문입니다. <code>ps</code>에는 그 프로세스가 <code>Zl</code>처럼 좀비이면서 다중 스레드인 상태로 보이고, 나머지 스레드는 <code>ps -L</code>에서 정상적으로 돕니다.</p>
+<p>리더가 아닌 스레드는 좀비로 남지 않습니다. <code>exit_notify()</code>에서 <code>thread_group_leader()</code>가 거짓이므로 <code>autoreap</code>이 참이 되고, <code>exit_state</code>가 곧바로 <code>EXIT_DEAD</code>가 된 뒤 <code>release_task()</code>가 불립니다. 스레드의 종료를 기다리는 <code>pthread_join()</code>은 커널의 <code>wait</code>를 쓰지 않고 <a href="https://man7.org/linux/man-pages/man2/clone.2.html" rel="noopener" target="_blank"><code>CLONE_CHILD_CLEARTID</code></a>와 futex로 구현되므로, 스레드에는 좀비 단계가 필요 없습니다. 메인 스레드(그룹 리더)만 끝난 경우는 다릅니다. 리더는 <code>EXIT_ZOMBIE</code>가 되지만 <code>thread_group_empty()</code>가 거짓이라 부모에게 알리지 않고, 나머지 스레드가 모두 끝날 때까지 좀비로 남습니다. 리더의 <code>task_struct</code>는 스레드 그룹의 PID(<code>tgid</code>)를 대표하는 구조체여서, 다른 스레드가 실행 중인 동안에는 해제되지 않습니다. <code>ps</code>에는 그 프로세스가 <code>Zl</code>처럼 좀비이면서 다중 스레드인 상태로 보이고, 나머지 스레드는 <code>ps -L</code>에서 정상적으로 실행 중인 것으로 보입니다.</p>
 </div></details></div></div>
 
 
@@ -1105,7 +1100,7 @@ State:  Z (zombie)</code></pre></div>
 </dd>
 <dt>깨움 분실<small>lost wakeup</small></dt>
 <dd>
-조건 확인과 잠들기 사이에 깨움이 지나가, 태스크가 깨워 줄 이 없이 잠드는 경쟁 조건.
+조건 확인과 잠들기 사이에 도착한 깨움이 효과를 내지 못해, 깨워 줄 코드가 없는 채로 태스크가 잠드는 경쟁 조건.
 </dd>
 <dt>대기 큐<small>wait queue</small></dt>
 <dd>
@@ -1113,11 +1108,11 @@ State:  Z (zombie)</code></pre></div>
 </dd>
 <dt>배타 대기<small>exclusive wait</small></dt>
 <dd>
-<code>wake_up()</code> 한 번에 하나만 깨어나도록 표시한 대기. 떼로 깨어나는 낭비를 막는다.
+<code>wake_up()</code> 한 번에 배타 대기자 가운데 하나만 깨어나도록 표시한 대기. 떼로 깨어나는 낭비를 막는다.
 </dd>
 <dt>try_to_wake_up</dt>
 <dd>
-태스크의 상태를 <code>TASK_RUNNING</code>으로 되돌리고 런큐에 넣는 함수. 모든 깨움이 여기로 모인다.
+태스크의 상태를 <code>TASK_RUNNING</code>으로 되돌리고 런큐에 넣는 함수. 태스크를 깨우는 함수는 모두 이 함수를 부른다.
 </dd>
 <dt>TASK_KILLABLE</dt>
 <dd>
@@ -1125,7 +1120,7 @@ State:  Z (zombie)</code></pre></div>
 </dd>
 <dt>TASK_IDLE</dt>
 <dd>
-부하 평균에 넣지 않는 시그널 불가 잠. 일감을 기다리는 커널 스레드가 쓴다.
+부하 평균에 넣지 않으며 시그널로 깨울 수 없는 잠. 일감을 기다리는 커널 스레드가 쓴다.
 </dd>
 <dt>completion</dt>
 <dd>
@@ -1152,8 +1147,8 @@ State:  Z (zombie)</code></pre></div>
 <li><a href="https://docs.kernel.org/power/freezing-of-tasks.html" rel="noopener" target="_blank"><code>Documentation/power/freezing-of-tasks.rst</code></a>: 프리저가 태스크를 얼리는 방식과 <code>TASK_FREEZABLE</code>.</li>
 <li><a href="https://docs.kernel.org/admin-guide/sysctl/kernel.html" rel="noopener" target="_blank"><code>Documentation/admin-guide/sysctl/kernel.rst</code></a>: <code>hung_task_timeout_secs</code>를 비롯한 hung task 검사 설정.</li>
 <li><a href="https://man7.org/linux/man-pages/man2/wait.2.html" rel="noopener" target="_blank"><code>wait(2)</code></a>: <code>wait4</code>, <code>waitid</code>와 좀비, <code>SIGCHLD</code>를 무시할 때의 동작.</li>
-<li><a href="https://man7.org/linux/man-pages/man7/signal.7.html" rel="noopener" target="_blank"><code>signal(7)</code></a>: 시그널에 끊긴 시스템 콜이 다시 걸리는 규칙.</li>
-<li>LWN, <a href="https://lwn.net/Articles/288056/" rel="noopener" target="_blank">TASK_KILLABLE</a>: 죽일 수 있는 잠이 들어온 배경.</li>
+<li><a href="https://man7.org/linux/man-pages/man7/signal.7.html" rel="noopener" target="_blank"><code>signal(7)</code></a>: 시그널로 중단된 시스템 콜이 다시 실행되는 규칙.</li>
+<li>LWN, <a href="https://lwn.net/Articles/288056/" rel="noopener" target="_blank">TASK_KILLABLE</a>: 죽일 수 있는 잠이 도입된 배경.</li>
 </ul>
 </section>
 <footer class="ch-foot"><button class="read-btn" id="read-btn" type="button" aria-pressed="false">읽음으로 표시</button><nav class="pager" aria-label="이전·다음 장"><a class="prev" href="ch02.html"><small>← 2장</small><b>task_struct와 스레드</b></a><a class="next" href="ch04.html"><small>4장 →</small><b>스케줄러의 뼈대</b></a></nav></footer>

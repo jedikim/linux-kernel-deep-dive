@@ -122,26 +122,26 @@
 <div class="ch-kicker"><span class="ch-no">07</span><span class="part">2부 · 스케줄러</span></div>
 <h1>멀티코어 스케줄링</h1>
 <p class="ch-sub">어느 CPU에서 깨울 것인가, 언제 옮길 것인가</p>
-<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 50분</span></div>
+<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 60분</span></div>
 <div class="ch-files"><span class="chip-label">읽는 소스</span><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/topology.c" target="_blank" rel="noopener">kernel/sched/topology.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c" target="_blank" rel="noopener">kernel/sched/fair.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/pelt.c" target="_blank" rel="noopener">kernel/sched/pelt.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/cpufreq_schedutil.c" target="_blank" rel="noopener">kernel/sched/cpufreq_schedutil.c</a></div>
 </header><div class="lead">
-<p>CPU가 하나라면 스케줄러의 질문은 "다음에 누구를 돌릴까" 하나입니다. CPU가 여럿이면 질문이 하나 더 생깁니다. "이 태스크를 <strong>어디에서</strong> 돌릴까." 놀고 있는 CPU로 보내면 당장은 빨리 돌지만, 방금까지 쓰던 캐시를 버리게 됩니다. 캐시가 따뜻한 CPU에서 기다리게 하면 그 사이 다른 CPU가 놉니다. 코어마다 크기가 다르고 메모리가 노드마다 흩어진 하드웨어에서는 답이 더 복잡해집니다. 이 장은 그 판단이 내려지는 두 자리, 깨울 때와 균형을 맞출 때를 따라갑니다.</p>
+<p>CPU가 하나라면 스케줄러가 답할 질문은 "다음에 누구를 돌릴까" 하나입니다. CPU가 여럿이면 "이 태스크를 <strong>어디에서</strong> 돌릴까"라는 질문이 하나 더 생깁니다. 태스크를 놀고 있는 CPU로 보내면 태스크는 곧바로 실행되지만, 이전 CPU의 캐시에 들어 있던 데이터를 새 CPU에서 다시 읽어 와야 합니다. 반대로 태스크가 이전 CPU에서 차례를 기다리게 하면, 그동안 다른 CPU는 할 일 없이 놉니다. 이전 CPU처럼 태스크가 쓰던 데이터가 아직 캐시에 남아 있는 CPU를 캐시가 따뜻한 CPU라고 합니다. 코어마다 크기가 다르거나 메모리가 여러 노드에 분산된 하드웨어에서는 답을 정하기가 더 어렵습니다. 스케줄러는 태스크를 깨울 때 이 판단을 처음 내리고, CPU 사이의 부하 균형을 맞출 때 필요하면 그 판단을 고칩니다.</p>
 </div>
 <div class="goals"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-search"></use></svg>이 장에서 답하는 질문</div>
 <ul>
-<li>스케줄러는 CPU들의 배치(SMT, 캐시, 소켓, NUMA)를 어떤 자료구조로 알고 있는가?</li>
+<li>스케줄러는 CPU들의 하드웨어 구성(SMT, 캐시, 소켓, NUMA)을 어떤 자료구조로 알고 있는가?</li>
 <li>깨어난 태스크가 들어갈 CPU는 어떤 순서로 정해지는가?</li>
 <li>"부하"와 "이용률"은 어떻게 재는가?</li>
 <li>부하 분산은 언제 일어나고, 어떤 태스크는 옮기지 않는가?</li>
-<li>크기가 다른 코어, NUMA, 공유 캐시는 배치에 각각 어떻게 반영되는가?</li>
+<li>크기가 다른 코어, NUMA, 공유 캐시는 태스크 배치에 각각 어떻게 반영되는가?</li>
 </ul>
 </div>
 <section class="level2" id="two-decisions">
 <h2><span class="sec-n">7.1</span>두 번의 결정<a aria-label="이 절의 링크" class="anchor" href="#two-decisions">#</a></h2>
-<p>런큐는 CPU마다 하나입니다(<a href="ch04.html">4장</a>). 태스크는 한 번에 런큐 하나에만 들어 있고, 그 런큐의 CPU에서만 실행됩니다. 그래서 "어디에서 돌릴까"는 "어느 런큐에 넣을까"와 같은 말입니다. 이 결정은 두 번 내려집니다.</p>
+<p>런큐는 CPU마다 하나씩 있습니다(<a href="ch04.html">4장</a>). 태스크는 한 번에 한 런큐에만 들어 있고, 그 런큐를 가진 CPU에서만 실행됩니다. 따라서 "어디에서 돌릴까"라는 질문은 "어느 런큐에 넣을까"라는 질문과 같습니다. 스케줄러는 이 결정을 두 경우에 내립니다.</p>
 <ul>
-<li><strong>깨울 때.</strong> 잠들었던 태스크가 깨어나거나 새 태스크가 만들어질 때, 넣을 런큐를 고릅니다. 태스크가 아직 어느 큐에도 없으므로 옮기는 비용이 없습니다. 가장 싸고 가장 자주 일어나는 결정입니다.</li>
-<li><strong>균형을 맞출 때.</strong> 이미 런큐에 있는 태스크를 다른 런큐로 옮깁니다. 깨울 때의 결정은 그 순간의 정보로 내린 것이라 시간이 지나면 어긋납니다. 한 CPU에 태스크가 쌓이고 옆 CPU가 놀면 <strong>부하 분산</strong>(load balancing)이 바로잡습니다.</li>
+<li><strong>깨울 때.</strong> 잠들었던 태스크가 깨어나거나 새 태스크가 만들어질 때, 스케줄러가 태스크를 넣을 런큐를 고릅니다. 태스크가 아직 어느 큐에도 들어 있지 않으므로 다른 큐에서 빼 오는 비용이 없습니다. 이 결정은 비용이 가장 적고, 가장 자주 일어납니다.</li>
+<li><strong>균형을 맞출 때.</strong> 이미 런큐에 들어 있는 태스크를 다른 런큐로 옮깁니다. 깨울 때의 결정은 그 순간의 정보만 보고 내린 것이어서, 시간이 지나면 실제 부하와 맞지 않게 됩니다. 한 CPU의 런큐에서는 태스크 여럿이 차례를 기다리는데 다른 CPU는 놀고 있다면, <strong>부하 분산</strong>(load balancing)이 태스크를 옮겨 이 불균형을 바로잡습니다.</li>
 </ul>
 <figure class="fig" id="fig-two-decisions"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 300" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>태스크의 CPU가 정해지는 두 자리: 깨울 때 넣을 런큐를 고르고, 부하 분산은 바쁜 런큐의 태스크를 한가한 런큐로 끌어온다.</title>
@@ -185,12 +185,12 @@
 
   <text class="t-s t-ink" x="20" y="250">① 넣을 런큐를 고른다. 아직 어느 큐에도 없으므로 옮기는 비용이 없다. 가장 자주 일어난다</text>
   <text class="t-s t-ink" x="20" y="274">② 이미 들어 있는 태스크를 끌어온다. 놀던 CPU를 쓰는 대신 따뜻한 캐시를 버린다</text>
-</svg></div><figcaption><b>그림 7-1</b>태스크의 CPU가 정해지는 두 자리. 깨울 때는 넣을 런큐를 고르고, 부하 분산은 이미 들어 있는 태스크를 바쁜 런큐에서 한가한 런큐로 끌어옵니다.</figcaption></figure>
-<p>두 결정 모두 같은 긴장 위에 있습니다. 태스크를 <strong>퍼뜨리면</strong> 놀고 있는 CPU가 줄고, <strong>모아 두면</strong> 캐시와 메모리가 가까이 있습니다. 어느 쪽이 나은지는 CPU들이 서로 얼마나 가까운지에 달려 있습니다. 스케줄러가 그 거리를 아는 방법부터 봅니다.</p>
+</svg></div><figcaption><b>그림 7-1</b>태스크가 실행될 CPU가 정해지는 두 시점. 깨울 때는 태스크를 넣을 런큐를 고르고, 부하 분산은 이미 런큐에 들어 있는 태스크를 바쁜 런큐에서 한가한 런큐로 끌어옵니다.</figcaption></figure>
+<p>두 결정은 모두 서로 충돌하는 두 목표를 함께 따져야 합니다. 놀고 있는 CPU를 줄이려면 태스크를 여러 CPU에 <strong>퍼뜨려야</strong> 합니다. 반면 적은 수의 CPU에 <strong>모아 두어야</strong> 태스크들이 같은 캐시와 같은 노드의 메모리를 씁니다. 스케줄러는 CPU 사이의 거리, 곧 두 CPU가 어떤 캐시와 메모리를 함께 쓰는지를 보고 어느 쪽이 나은지 판단합니다. 이 거리를 표현하는 자료구조가 스케줄 도메인입니다.</p>
 </section>
 <section class="level2" id="domains">
 <h2><span class="sec-n">7.2</span>스케줄 도메인<a aria-label="이 절의 링크" class="anchor" href="#domains">#</a></h2>
-<p>CPU들은 평평하게 놓여 있지 않습니다. 한 코어의 두 하드웨어 스레드(SMT)는 연산 장치를 같이 쓰고, 한 칩의 코어들은 마지막 단계 캐시(LLC, 보통 L3)를 같이 쓰고, 소켓이 다르면 메모리까지 멀어집니다. 스케줄러는 이 구조를 <strong>스케줄 도메인</strong>(scheduling domain)의 계층으로 가지고 있습니다.</p>
+<p>CPU끼리 함께 쓰는 하드웨어는 CPU 쌍마다 다릅니다. 한 코어의 두 하드웨어 스레드(SMT)는 연산 장치를 같이 쓰고, 한 칩의 코어들은 마지막 단계 캐시(LLC, 보통 L3)를 같이 씁니다. 소켓이 다른 CPU끼리는 캐시를 함께 쓰지 않고, 상대 소켓에 연결된 메모리를 읽는 데 시간도 더 걸립니다. 스케줄러는 이 구조를 <strong>스케줄 도메인</strong>(scheduling domain)의 계층으로 표현합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/topology.c#L2089" rel="noopener" target="_blank">kernel/sched/topology.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/topology.c" data-line="2089" id="cb1"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><span class="dt">static</span> <span class="kw">struct</span> sched_domain_topology_level default_topology<span class="op">[]</span> <span class="op">=</span> <span class="op">{</span></span>
 <span id="cb1-2"><span class="pp">#ifdef CONFIG_SCHED_SMT</span></span>
 <span id="cb1-3">    SDTL_INIT<span class="op">(</span>tl_smt_mask<span class="op">,</span> cpu_smt_flags<span class="op">,</span> SMT<span class="op">),</span></span>
@@ -206,7 +206,7 @@
 <span id="cb1-13">    SDTL_INIT<span class="op">(</span>tl_pkg_mask<span class="op">,</span> NULL<span class="op">,</span> PKG<span class="op">),</span></span>
 <span id="cb1-14">    <span class="op">{</span> NULL<span class="op">,</span> <span class="op">},</span></span>
 <span id="cb1-15"><span class="op">};</span></span></code></pre></div></div>
-<p>아래에서 위로 SMT(같은 코어), CLS(L2 등을 같이 쓰는 클러스터), MC(같은 LLC), PKG(같은 패키지)입니다. NUMA 머신에서는 그 위에 노드 사이의 거리마다 NUMA 단계가 더 쌓입니다. 하드웨어에 없는 단계나 아래 단계와 범위가 같은 단계는 만들어지지 않습니다.</p>
+<p>위 <code>default_topology[]</code> 배열에는 범위가 좁은 단계부터 SMT(같은 코어), CLS(L2 등을 같이 쓰는 클러스터), MC(같은 LLC), PKG(같은 패키지) 순으로 들어 있습니다. NUMA 머신에서는 PKG 다음에 노드 사이의 거리마다 NUMA 단계가 하나씩 더 생깁니다. 하드웨어에 없는 단계와, 바로 앞 단계와 범위가 같은 단계는 만들지 않습니다.</p>
 <figure class="fig" id="fig-domain-hierarchy"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 350" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>2소켓, 소켓당 4코어, 코어당 2스레드 머신에서 CPU 0의 스케줄 도메인: SMT 도메인은 CPU 0과 8, MC 도메인은 소켓 0의 여덟 CPU, NUMA 도메인은 전체 열여섯 CPU를 덮고, 각 도메인은 아래 단계의 덩어리를 그룹으로 가진다.</title>
 
@@ -289,15 +289,15 @@
   <text class="t-xs" x="118" y="280">코어 하나에 CPU 둘</text>
 
   <text class="t-s mid" x="380" y="332">이 머신은 소켓 하나가 LLC 하나라 PKG 단계가 MC와 범위가 같다. 같은 범위의 단계는 만들어지지 않는다</text>
-</svg></div><figcaption><b>그림 7-2</b>2소켓, 소켓당 4코어, 코어당 2스레드인 머신에서 CPU 0이 보는 도메인 계층. 위로 갈수록 범위가 넓어지고, 각 도메인은 한 단계 아래의 덩어리들을 그룹으로 가집니다.</figcaption></figure>
-<p>자료구조는 둘입니다.</p>
+</svg></div><figcaption><b>그림 7-2</b>CPU 0을 기준으로 본 도메인 계층. 이 머신에는 소켓이 2개, 소켓마다 코어가 4개, 코어마다 스레드가 2개 있습니다. 그림의 위쪽 도메인일수록 범위가 넓고, 각 도메인의 그룹 하나는 한 단계 아래 도메인 하나의 범위와 같습니다.</figcaption></figure>
+<p>커널은 이 계층을 두 구조체로 표현합니다.</p>
 <ul>
-<li><strong><code>struct sched_domain</code></strong>: CPU마다, 단계마다 하나씩 있습니다. <code>rq-&gt;sd</code>가 가장 아래 도메인을 가리키고 <code>sd-&gt;parent</code>로 올라갑니다. 범위(<code>span</code>), 성질을 나타내는 플래그(<code>SD_SHARE_LLC</code>, <code>SD_NUMA</code> 등), 균형 주기 같은 매개변수를 가집니다.</li>
-<li><strong><code>struct sched_group</code></strong>: 한 도메인을 나눈 조각입니다. 그림의 MC 도메인은 코어 네 개가 그룹 네 개이고, NUMA 도메인은 소켓 둘이 그룹 둘입니다. 부하 분산은 <strong>같은 도메인 안의 그룹끼리</strong> 견줍니다.</li>
+<li><strong><code>struct sched_domain</code></strong>: CPU마다, 단계마다 하나씩 있습니다. <code>rq-&gt;sd</code>는 그 CPU의 가장 좁은 도메인을 가리키고, <code>sd-&gt;parent</code>를 따라가면 더 넓은 도메인이 나옵니다. 구조체에는 도메인에 속한 CPU들(<code>span</code>), 도메인의 성질을 나타내는 플래그(<code>SD_SHARE_LLC</code>, <code>SD_NUMA</code> 등), 균형 주기 같은 매개변수가 들어 있습니다.</li>
+<li><strong><code>struct sched_group</code></strong>: 한 도메인의 CPU들을 몇 묶음으로 구분했을 때 그 묶음 하나입니다. 그림에서 MC 도메인은 코어마다 그룹이 하나씩 있어 그룹이 네 개이고, NUMA 도메인은 소켓마다 하나씩 있어 그룹이 두 개입니다. 부하 분산은 <strong>같은 도메인에 속한 그룹끼리</strong> 부하를 비교합니다.</li>
 </ul>
-<p>자주 쓰는 도메인은 CPU별 포인터로 따로 꺼내 둡니다. <code>sd_llc</code>는 이 CPU가 LLC를 같이 쓰는 가장 넓은 도메인이고, 깨울 CPU를 찾는 범위가 됩니다.</p>
+<p>자주 쓰는 도메인은 계층을 따라 찾지 않아도 되도록 CPU별 포인터에 따로 저장해 둡니다. 그 가운데 <code>sd_llc</code>는 이 CPU와 LLC를 같이 쓰는 CPU들로 이루어진 가장 넓은 도메인을 가리킵니다. 태스크를 깨울 때 놀고 있는 CPU를 찾는 범위가 이 도메인입니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>토폴로지를 확인합니다.</p>
+<p>이 머신의 CPU 토폴로지를 확인합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ lscpu -e
 CPU NODE SOCKET CORE L1d:L1i:L2:L3 ONLINE
   0    0      0    0 0:0:0:0          yes
@@ -307,18 +307,18 @@ $ cat /sys/devices/system/cpu/cpu0/topology/core_cpus_list
 0,8
 $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 0-3,8-11</code></pre></div>
-<p><code>core_cpus_list</code>가 SMT 형제이고, <code>index3/shared_cpu_list</code>가 L3를 같이 쓰는 CPU, 곧 MC 도메인의 범위입니다. 커널이 실제로 만든 도메인은 debugfs에 있습니다. 디렉터리가 비어 있으면 먼저 <code>verbose</code>를 켭니다.</p>
+<p><code>core_cpus_list</code>는 CPU 0과 같은 코어에 있는 SMT 형제를 보여 주고, <code>index3/shared_cpu_list</code>는 L3를 같이 쓰는 CPU들, 곧 MC 도메인의 범위를 보여 줍니다. 커널이 실제로 만든 도메인은 debugfs의 <code>sched/domains/</code> 디렉터리에 나옵니다. 이 디렉터리가 비어 있으면 먼저 <code>verbose</code>를 켭니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># echo Y &gt; /sys/kernel/debug/sched/verbose
 # grep . /sys/kernel/debug/sched/domains/cpu0/domain*/name
 /sys/kernel/debug/sched/domains/cpu0/domain0/name:SMT
 /sys/kernel/debug/sched/domains/cpu0/domain1/name:MC
 /sys/kernel/debug/sched/domains/cpu0/domain2/name:NUMA</code></pre></div>
-<p>같은 디렉터리의 <code>flags</code>, <code>min_interval</code>, <code>imbalance_pct</code>가 이 장에서 나오는 매개변수입니다.</p>
+<p>같은 디렉터리의 <code>flags</code>, <code>min_interval</code>, <code>imbalance_pct</code> 파일에서 이 장에 나오는 매개변수의 값을 볼 수 있습니다.</p>
 </div>
 </section>
 <section class="level2" id="wakeup">
 <h2><span class="sec-n">7.3</span>깨울 CPU 고르기<a aria-label="이 절의 링크" class="anchor" href="#wakeup">#</a></h2>
-<p>태스크를 깨우는 <code>try_to_wake_up()</code>은 클래스의 <code>select_task_rq()</code> 콜백으로 CPU를 묻습니다. fair 클래스의 답은 이렇습니다.</p>
+<p>태스크를 깨우는 <code>try_to_wake_up()</code>은 태스크가 속한 스케줄링 클래스의 <code>select_task_rq()</code> 콜백을 불러, 태스크를 넣을 CPU를 정합니다. fair 클래스는 이 콜백을 다음 함수로 구현합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L9925" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="9925" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1">select_task_rq_fair<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">,</span> <span class="dt">int</span> prev_cpu<span class="op">,</span> <span class="dt">int</span> wake_flags<span class="op">)</span></span>
 <span id="cb4-2"><span class="op">{</span></span>
 <span id="cb4-3">    <span class="co">/* ... */</span></span>
@@ -358,12 +358,12 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <span id="cb4-37"></span>
 <span id="cb4-38">    <span class="cf">return</span> new_cpu<span class="op">;</span></span>
 <span id="cb4-39"><span class="op">}</span></span></code></pre></div></div>
-<p><code>prev_cpu</code>는 태스크가 마지막으로 돌았던 CPU이고, <code>cpu</code>는 지금 깨우는 코드가 돌고 있는 CPU입니다. 읽을 곳은 네 군데입니다.</p>
+<p><code>prev_cpu</code>는 태스크가 마지막으로 실행된 CPU이고, <code>cpu</code>는 깨우는 코드가 지금 실행되고 있는 CPU입니다.</p>
 <ul>
-<li><strong>에너지 경로.</strong> 크기가 다른 코어가 섞인 시스템에서 여유가 있을 때는 <code>find_energy_efficient_cpu()</code>가 먼저 답합니다. <a href="#capacity">뒤의 절</a>에서 봅니다.</li>
-<li><strong>후보를 둘로 줄입니다.</strong> <code>wake_affine()</code>은 <code>prev_cpu</code>와 <code>cpu</code> 가운데 하나를 고릅니다. 깨우는 쪽과 깨어나는 쪽은 데이터를 주고받는 사이일 가능성이 크므로, 깨우는 CPU 쪽으로 당겨 오는 것이 이득일 수 있습니다. 다만 서버 하나가 클라이언트 수십 개를 깨우는 식이면 한 CPU에 몰리므로, <code>wake_wide()</code>가 그런 관계를 가려내 당기지 않습니다.</li>
-<li><strong>빠른 길.</strong> 일반적인 깨우기는 <code>select_idle_sibling()</code>으로 끝납니다. 고른 후보 CPU의 <strong>LLC 안에서</strong> 놀고 있는 CPU를 찾습니다.</li>
-<li><strong>느린 길.</strong> <code>fork</code>와 <code>exec</code>에서는 도메인을 위에서부터 내려가며 가장 한가한 그룹과 CPU를 찾습니다. 새 태스크는 따뜻한 캐시가 없으므로 넓게 찾을 가치가 있습니다.</li>
+<li><strong>에너지 경로.</strong> 크기가 다른 코어가 섞인 시스템에서는 <code>select_task_rq_fair()</code>가 <code>find_energy_efficient_cpu()</code>를 가장 먼저 부르고, 이 함수가 CPU를 돌려주면 그 CPU를 그대로 씁니다. 시스템이 과이용 상태이면 이 단계를 건너뜁니다(<a href="#capacity">뒤의 절</a>).</li>
+<li><strong>후보를 둘로 줄입니다.</strong> <code>wake_affine()</code>은 <code>prev_cpu</code>와 <code>cpu</code> 가운데 하나를 고릅니다. 깨우는 태스크와 깨어나는 태스크는 데이터를 주고받는 사이일 가능성이 큽니다. 그렇다면 깨어나는 태스크도 깨우는 태스크와 같은 CPU(<code>cpu</code>)에서 실행하는 편이 이득일 수 있습니다. 그러나 서버 하나가 클라이언트 수십 개를 깨우는 경우에 이렇게 하면 클라이언트가 모두 서버의 CPU에서 차례를 기다리게 됩니다. <code>wake_wide()</code>는 이런 일대다 관계를 알아내고, 그때는 <code>wake_affine()</code>을 쓰지 않게 합니다.</li>
+<li><strong>빠른 길.</strong> 보통의 깨우기는 <code>select_idle_sibling()</code>에서 끝납니다. 이 함수는 고른 후보 CPU와 <strong>LLC를 같이 쓰는 CPU 가운데</strong> 놀고 있는 CPU를 찾습니다.</li>
+<li><strong>느린 길.</strong> <code>fork</code>와 <code>exec</code>에서는 가장 넓은 도메인부터 차례로 범위를 좁혀 가며 가장 한가한 그룹과 CPU를 찾습니다. 새로 만들어졌거나 새 프로그램을 실행하는 태스크는 캐시에 쓸 만한 데이터가 없으므로, 시간을 들여 넓은 범위를 찾아볼 만합니다.</li>
 </ul>
 <figure class="fig" id="fig-wakeup-flow"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 384" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>깨울 CPU를 고르는 흐름: select_task_rq_fair가 에너지 경로를 먼저 시도하고, wake_affine으로 후보를 prev_cpu와 깨우는 CPU 가운데 하나로 줄인 뒤, select_idle_sibling이 그 CPU의 LLC 안에서 놀고 있는 CPU를 싼 순서대로 찾는다.</title>
@@ -423,8 +423,8 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
   <text class="t-xs end" x="712" y="309">→ target의 런큐에서 기다린다</text>
 
   <text class="t-xs" x="416" y="350">LLC 밖은 찾지 않는다. 멀리 가면 캐시를 잃는다</text>
-</svg></div><figcaption><b>그림 7-3</b>깨울 CPU를 고르는 순서. 후보를 <code>prev_cpu</code>와 깨우는 CPU 둘로 줄인 뒤, 그 CPU가 속한 LLC 안에서만 놀고 있는 CPU를 찾습니다.</figcaption></figure>
-<p><code>select_idle_sibling()</code>의 순서는 싼 것부터입니다. 후보 CPU가 놀고 있으면 그것, <code>prev_cpu</code>가 같은 캐시 안에서 놀고 있으면 그것, 최근에 썼던 CPU(<code>recent_used_cpu</code>)가 놀고 있으면 그것입니다. 다 아니면 LLC 도메인을 훑습니다. 어디에도 없으면 원래 후보를 돌려주고, 태스크는 그 런큐에서 차례를 기다립니다.</p>
+</svg></div><figcaption><b>그림 7-3</b>태스크를 깨울 때 CPU를 고르는 순서. 후보 CPU는 <code>prev_cpu</code>와 깨우는 CPU 둘 중에서 정해지고, 놀고 있는 CPU를 찾는 범위는 그 후보와 LLC를 같이 쓰는 CPU들로 한정됩니다.</figcaption></figure>
+<p><code>select_idle_sibling()</code>은 확인하는 비용이 적은 CPU부터 봅니다. 후보 CPU가 놀고 있으면 후보 CPU를 고릅니다. 아니면 <code>prev_cpu</code>가 후보 CPU와 같은 LLC를 쓰면서 놀고 있는지 보고, 그다음에는 최근에 쓴 CPU(<code>recent_used_cpu</code>)를 같은 조건으로 봅니다. 셋 다 해당하지 않으면 LLC 도메인을 훑습니다. 그래도 놀고 있는 CPU가 없으면 원래 후보를 돌려주고, 태스크는 그 런큐에서 차례를 기다립니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L8914" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="8914" id="cb5"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb5-1"><span class="dt">static</span> <span class="dt">int</span> select_idle_cpu<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">,</span> <span class="kw">struct</span> sched_domain <span class="op">*</span>sd<span class="op">,</span> <span class="dt">bool</span> has_idle_core<span class="op">,</span> <span class="dt">int</span> target<span class="op">)</span></span>
 <span id="cb5-2"><span class="op">{</span></span>
 <span id="cb5-3">    <span class="co">/* ... */</span></span>
@@ -452,14 +452,14 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <span id="cb5-25">    <span class="op">}</span></span>
 <span id="cb5-26">    <span class="co">/* ... */</span></span>
 <span id="cb5-27"><span class="op">}</span></span></code></pre></div></div>
-<p>훑기는 <code>target</code>의 다음 CPU에서 시작해 한 바퀴 돕니다. SMT가 있고 통째로 빈 코어가 있다고 표시되어 있으면(<code>has_idle_core</code>) 형제까지 비어 있는 코어를 먼저 찾습니다. 형제가 바쁜 코어의 빈 스레드는 연산 장치를 나눠 써야 하기 때문입니다. 눈여겨볼 것은 <code>nr</code>입니다.</p>
+<p><code>select_idle_cpu()</code>는 <code>target</code> 다음 번호의 CPU부터 LLC 도메인의 CPU를 차례로 한 바퀴 훑습니다. SMT가 있는 시스템에서 <code>has_idle_core</code>는 하드웨어 스레드가 모두 놀고 있는 코어가 있다는 표시입니다. 형제가 바쁜 코어의 빈 스레드에서 실행되는 태스크는 연산 장치를 형제와 함께 써야 하므로, 이 표시가 있으면 <code>select_idle_cpu()</code>는 스레드가 모두 놀고 있는 코어를 먼저 찾습니다. 코드의 <code>nr</code>은 앞으로 더 훑을 수 있는 CPU의 수입니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>LLC를 훑는 일은 CPU 수에 비례하는 비용이 듭니다. 코어가 수십 개인 칩에서 깨울 때마다 전부 훑으면 탐색이 실행보다 비싸집니다. 그래서 <code>select_idle_cpu()</code>는 <strong>훑을 CPU 수에 상한</strong>을 둡니다. LLC의 이용률이 높을수록 상한(<code>nr_idle_scan</code>)이 줄고, 포화 상태면 위 코드의 <code>nr == 1</code>에 걸려 아예 훑지 않습니다. 놀고 있는 CPU가 있을 가망이 없기 때문입니다. 최선을 찾는 탐색에 예산을 두고, 예산을 그 탐색이 성공할 확률에 맞추는 방식입니다. 깨우기는 가장 뜨거운 경로이므로 "조금 덜 좋은 CPU를 빨리 고르는 것"이 "가장 좋은 CPU를 늦게 고르는 것"보다 낫습니다.</p>
+<p>LLC를 훑는 비용은 LLC에 속한 CPU 수에 비례합니다. 코어가 수십 개인 칩에서 깨울 때마다 모든 CPU를 훑으면, CPU를 찾는 데 드는 시간이 태스크를 실행하는 시간보다 길어집니다. 이 때문에 <code>select_idle_cpu()</code>는 <strong>훑을 CPU 수에 상한</strong>을 둡니다. 상한(<code>nr_idle_scan</code>)은 LLC의 이용률이 높을수록 작아집니다. 포화 상태인 LLC에서는 놀고 있는 CPU를 찾을 가능성이 낮으므로, 이때는 <code>nr</code>이 1이 되어(위 코드의 <code>nr == 1</code>) 아예 훑지 않습니다. 깨우기는 아주 자주 실행되는 경로이므로, 조금 덜 좋은 CPU를 빨리 고르는 편이 가장 좋은 CPU를 늦게 고르는 것보다 낫습니다.</p>
 </div>
 </section>
 <section class="level2" id="pelt">
 <h2><span class="sec-n">7.4</span>부하를 재는 법: PELT<a aria-label="이 절의 링크" class="anchor" href="#pelt">#</a></h2>
-<p>"바쁜 CPU", "작은 태스크"를 말하려면 재는 방법이 있어야 합니다. 런큐에 있는 태스크 수는 좋은 척도가 아닙니다. 1%만 쓰는 태스크 열 개와 100%를 쓰는 태스크 하나는 다릅니다. 스케줄러는 <strong>PELT</strong>(Per-Entity Load Tracking)로 태스크마다 최근의 행동을 추적합니다.</p>
+<p>"바쁜 CPU"나 "작은 태스크"라고 말하려면 부하를 재는 방법이 있어야 합니다. 런큐에 있는 태스크 수는 좋은 척도가 되지 못합니다. CPU를 1%만 쓰는 태스크 열 개는 합쳐도 CPU의 10%를 쓰지만, 100%를 쓰는 태스크 하나는 CPU를 혼자 다 씁니다. 스케줄러는 <strong>PELT</strong>(Per-Entity Load Tracking)로 태스크마다 최근에 CPU를 얼마나 썼는지 추적합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/pelt.c#L153" rel="noopener" target="_blank">kernel/sched/pelt.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/pelt.c" data-line="153" id="cb6"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb6-1"> <span class="op">*</span> We can represent the historical contribution to runnable average as the</span>
 <span id="cb6-2"> <span class="op">*</span> coefficients of a geometric series<span class="op">.</span>  To <span class="cf">do</span> this we sub<span class="op">-</span>divide our runnable</span>
 <span id="cb6-3"> <span class="op">*</span> history into segments of approximately <span class="dv">1</span><span class="er">ms</span> <span class="op">(</span><span class="dv">1024</span><span class="bu">u</span><span class="er">s</span><span class="op">);</span> label the segment that</span>
@@ -473,7 +473,7 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <span id="cb6-11"> <span class="op">*</span></span>
 <span id="cb6-12"> <span class="op">*</span> We choose y based on the with of a reasonably scheduling period<span class="op">,</span> fixing<span class="op">:</span></span>
 <span id="cb6-13"> <span class="op">*</span>   y<span class="op">^</span><span class="dv">32</span> <span class="op">=</span> <span class="dv">0</span><span class="er">.5</span></span></code></pre></div></div>
-<p>시간을 약 1ms 구간으로 자르고, 구간마다 태스크가 활동한 비율을 구해, 오래된 구간일수록 작은 가중치로 더합니다. 가중치는 32ms마다 절반이 됩니다. 과거 전체를 저장할 필요가 없습니다. 구간이 넘어갈 때 기존 합에 <code>y</code>를 곱하고 새 구간을 더하면 됩니다.</p>
+<p>PELT는 약 1ms 길이의 구간마다 태스크가 활동한 시간의 비율을 구합니다. 그리고 구간별 비율에 가중치를 곱해 모두 더하는데, 오래된 구간일수록 가중치가 작습니다. 가중치는 32ms마다 절반이 됩니다. 이 방식에서는 지난 구간의 값을 모두 저장해 둘 필요가 없습니다. 새 구간이 시작될 때 지금까지의 합에 <code>y</code>를 곱하고 새 구간의 값을 더하면 됩니다.</p>
 <figure class="fig" id="fig-pelt-decay"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 310" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>PELT의 util_avg: 태스크가 계속 실행되는 동안 1024를 향해 차오르고, 잠들면 32ms마다 절반으로 줄어든다. util_est는 잠들기 직전의 값을 기억한다.</title>
 
@@ -520,8 +520,8 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
   <text class="t-code mid" x="676" y="270">192ms</text>
 
   <text class="t-xs mid" x="400" y="296">1024는 가장 큰 CPU를 최고 주파수로 꽉 채운 양이다. 64ms를 자면 4분의 1만 남는다</text>
-</svg></div><figcaption><b>그림 7-4</b>계속 실행되던 태스크가 잠들면 <code>util_avg</code>는 32ms마다 절반으로 줄고, 다시 실행되면 같은 속도로 차오릅니다. <code>util_est</code>는 잠들기 직전의 값을 기억해 둡니다.</figcaption></figure>
-<p><code>struct sched_avg</code>에는 같은 방식으로 구한 신호가 셋 있습니다.</p>
+</svg></div><figcaption><b>그림 7-4</b>실행, 잠듦, 실행을 거치는 태스크의 <code>util_avg</code>. 잠든 동안 32ms마다 절반이 되던 값은 실행이 다시 시작되면 같은 반감기로 최댓값에 가까워집니다. <code>util_est</code>는 잠들기 직전의 값을 기억해 둡니다.</figcaption></figure>
+<p><code>struct sched_avg</code>에는 이 방식으로 구하는 신호 세 개가 들어 있습니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 33%"/>
@@ -538,36 +538,36 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <tbody>
 <tr class="odd">
 <td><code>util_avg</code></td>
-<td><strong>실행 중</strong>이었던 시간. 0–1024</td>
-<td>CPU가 얼마나 찼는지, 주파수 선택</td>
+<td>태스크가 <strong>실행 중</strong>이었던 시간의 비율. 0~1024 사이의 값</td>
+<td>CPU가 얼마나 바쁜지 판단, 주파수 선택</td>
 </tr>
 <tr class="even">
 <td><code>runnable_avg</code></td>
-<td>실행 중이거나 <strong>기다린</strong> 시간</td>
-<td>경쟁이 있는지</td>
+<td>태스크가 실행 중이거나 <strong>차례를 기다린</strong> 시간의 비율</td>
+<td>CPU를 두고 경쟁하는 태스크가 있는지 판단</td>
 </tr>
 <tr class="odd">
 <td><code>load_avg</code></td>
-<td>위에 가중치를 곱한 것</td>
-<td>부하 분산에서 그룹끼리 견줄 때</td>
+<td>실행 중이거나 차례를 기다린 시간의 비율에 태스크의 가중치를 곱한 값</td>
+<td>부하 분산에서 그룹끼리 비교할 때</td>
 </tr>
 </tbody>
 </table></div>
-<p>태스크의 값은 런큐(<code>cfs_rq-&gt;avg</code>)로 합산됩니다. 1024는 "가장 큰 CPU를 최고 주파수로 꽉 채운 양"입니다. 느린 코어나 낮은 주파수에서 돈 시간은 그만큼 줄여 셉니다. 4장에서 본 <code>rq-&gt;clock_pelt</code>가 그 환산을 맡습니다. 그래서 이용률은 CPU가 달라도 서로 견줄 수 있는 값이 됩니다.</p>
-<p>감쇠에는 부작용이 있습니다. 오래 잠든 태스크는 <code>util_avg</code>가 0에 가까워져, 깨어난 직후에는 작은 태스크로 보입니다. <strong><code>util_est</code></strong>는 잠들기 직전의 이용률을 따로 기억해 둔 값이고, 배치와 주파수 결정은 둘 가운데 큰 쪽을 씁니다.</p>
-<p>이 신호의 가장 직접적인 소비자가 CPU 주파수 조절기 <strong>schedutil</strong>입니다.</p>
+<p>태스크들의 값은 런큐(<code>cfs_rq-&gt;avg</code>)에서 합산됩니다. 가장 큰 CPU에서 태스크가 최고 주파수로 쉬지 않고 실행되면 이용률은 1024가 됩니다. 느린 코어나 낮은 주파수에서 실행한 시간은 그 성능 비율만큼 줄여서 셉니다. 이렇게 줄여서 센 시간을 나타내는 시계가 4장에서 본 <code>rq-&gt;clock_pelt</code>입니다. 덕분에 이용률은 어느 CPU에서 잰 값이든 서로 비교할 수 있습니다.</p>
+<p>감쇠에는 부작용이 있습니다. 오래 잠든 태스크는 <code>util_avg</code>가 0에 가까워져, 깨어난 직후에는 작은 태스크로 보입니다. <strong><code>util_est</code></strong>는 잠들기 직전의 이용률을 따로 기억해 둔 값이고, 배치와 주파수 결정에는 <code>util_avg</code>와 <code>util_est</code> 가운데 큰 값을 씁니다.</p>
+<p>이 신호를 가장 직접 쓰는 곳은 CPU 주파수 조절기 <strong>schedutil</strong>입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/cpufreq_schedutil.c#L189" rel="noopener" target="_blank">kernel/sched/cpufreq_schedutil.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/cpufreq_schedutil.c" data-line="189" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"> <span class="op">*</span> If the utilization is frequency<span class="op">-</span>invariant<span class="op">,</span> choose the new frequency to be</span>
 <span id="cb7-2"> <span class="op">*</span> proportional to it<span class="op">,</span> that is</span>
 <span id="cb7-3"> <span class="op">*</span></span>
 <span id="cb7-4"> <span class="op">*</span> next_freq <span class="op">=</span> C <span class="op">*</span> max_freq <span class="op">*</span> util <span class="op">/</span> max</span>
 <span id="cb7-5"> <span class="co">/* ... */</span></span>
 <span id="cb7-6"> <span class="op">*</span> Take C <span class="op">=</span> <span class="fl">1.25</span> <span class="cf">for</span> the frequency tipping point at <span class="op">(</span>util <span class="op">/</span> max<span class="op">)</span> <span class="op">=</span> <span class="dv">0</span><span class="er">.8.</span></span></code></pre></div></div>
-<p>이용률에 25%의 여유를 얹어 주파수를 고릅니다. 이용률이 용량의 80%에 닿으면 최고 주파수가 됩니다. 스케줄러가 이용률을 갱신할 때 조절기를 직접 부르므로, 따로 표본을 뜨는 조절기보다 빨리 반응합니다.</p>
+<p>schedutil은 이용률을 용량으로 나눈 비율을 25% 늘린 뒤, 그 값에 최고 주파수를 곱해 새 주파수를 정합니다. 따라서 이용률이 용량의 80%에 이르면 최고 주파수를 고릅니다. 스케줄러는 이용률을 갱신할 때 schedutil을 직접 부르므로, schedutil은 CPU 사용량을 주기적으로 따로 측정하는 조절기보다 빨리 반응합니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>PELT 신호는 한 곳에서 만들어 여러 결정이 같이 씁니다. 깨울 CPU, 부하 분산, 주파수, 뒤에 나올 에너지 계산이 모두 같은 <code>util_avg</code>를 봅니다. 결정마다 따로 재면 서로 어긋납니다. 스케줄러가 "이 CPU는 한가하다"며 태스크를 보냈는데 주파수 조절기는 "바쁘다"며 주파수를 올리는 식입니다. 측정을 하나로 모으면 그 측정이 틀릴 때 모두 같이 틀리지만, 고칠 곳도 하나입니다.</p>
+<p>PELT 신호는 한 곳에서 계산하고, 여러 결정이 같은 값을 씁니다. 깨울 CPU 선택, 부하 분산, 주파수 선택, 뒤에 나올 에너지 계산이 모두 같은 <code>util_avg</code>를 봅니다. 결정을 내리는 코드마다 부하를 따로 재면, 같은 CPU가 얼마나 바쁜지를 서로 다르게 판단할 수 있습니다. 예를 들어 스케줄러는 "이 CPU는 한가하다"고 보고 태스크를 보냈는데, 주파수 조절기는 같은 CPU를 "바쁘다"고 보고 주파수를 올리는 일이 생깁니다. 측정을 하나로 합치면 그 측정이 틀릴 때 모든 결정이 함께 틀리지만, 고칠 곳도 한 곳뿐입니다.</p>
 </div>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>옛 자료는 CPU의 부하를 "런큐 길이"나 그것을 틱마다 평균한 <code>cpu_load[]</code> 배열로 설명합니다. v7.3에서 부하 분산이 보는 값은 PELT의 <code>load_avg</code>, <code>util_avg</code>, <code>runnable_avg</code>입니다. <code>uptime</code>이 보여 주는 load average는 이것과 다른 값입니다. 실행 가능하거나 중단할 수 없는 대기 상태에 있는 태스크 수를 1분, 5분, 15분으로 평균한 것이고 스케줄링 판단에는 쓰이지 않습니다.</p>
+<p>옛 자료는 CPU의 부하를 "런큐 길이"나, 런큐 길이를 틱마다 평균한 <code>cpu_load[]</code> 배열로 설명합니다. v7.3의 부하 분산은 PELT의 <code>load_avg</code>, <code>util_avg</code>, <code>runnable_avg</code>를 봅니다. <code>uptime</code>이 보여 주는 load average는 이 값들과 다릅니다. <a href="https://man7.org/linux/man-pages/man5/proc_loadavg.5.html" rel="noopener" target="_blank">load average</a>는 실행 가능 상태이거나 중단할 수 없는 대기 상태에 있는 태스크 수를 1분, 5분, 15분 동안 평균한 값이고, 스케줄링 판단에는 쓰이지 않습니다.</p>
 </div>
 </section>
 <section class="level2" id="balance">
@@ -604,7 +604,7 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 </tr>
 </tbody>
 </table></div>
-<p>주기적인 경우, 틱은 때가 되었는지만 보고 softirq를 올립니다(<a href="ch11.html">11장</a>).</p>
+<p>주기적인 경우, 틱 처리 코드는 균형을 맞출 때가 되었는지만 확인하고, 때가 되었으면 softirq의 실행을 예약합니다(<a href="ch11.html">11장</a>).</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L15031" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="15031" id="cb8"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb8-1"><span class="dt">void</span> sched_balance_trigger<span class="op">(</span><span class="kw">struct</span> rq <span class="op">*</span>rq<span class="op">)</span></span>
 <span id="cb8-2"><span class="op">{</span></span>
 <span id="cb8-3">    <span class="co">/* ... */</span></span>
@@ -613,7 +613,7 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <span id="cb8-6"></span>
 <span id="cb8-7">    nohz_balancer_kick<span class="op">(</span>rq<span class="op">);</span></span>
 <span id="cb8-8"><span class="op">}</span></span></code></pre></div></div>
-<p>softirq 핸들러 <code>sched_balance_softirq()</code>는 <code>sched_balance_domains()</code>를 부르고, 이 함수가 자기 CPU의 도메인을 아래에서 위로 올라가며 주기가 찬 도메인마다 <code>sched_balance_rq()</code>를 부릅니다. 주기는 도메인이 넓을수록 깁니다. 가까운 CPU 사이는 자주, 먼 CPU 사이는 드물게 맞춥니다. 멀리 옮길수록 잃는 것이 많기 때문입니다.</p>
+<p>softirq 핸들러 <code>sched_balance_softirq()</code>는 <code>sched_balance_domains()</code>를 부릅니다. 이 함수는 자기 CPU의 도메인을 좁은 것부터 넓은 것 순으로 훑으며, 균형 주기가 지난 도메인마다 <code>sched_balance_rq()</code>를 부릅니다. 함께 쓰는 캐시가 적은 CPU로 태스크를 옮길수록 태스크가 새 CPU에서 다시 읽어 와야 하는 데이터가 많아지므로, 균형 주기는 도메인이 넓을수록 깁니다. 이렇게 하면 캐시를 함께 쓰는 CPU끼리는 자주, 소켓이 다른 CPU끼리는 드물게 균형을 맞추게 됩니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L13734" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="13734" id="cb9"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb9-1"><span class="dt">static</span> <span class="dt">int</span> sched_balance_rq<span class="op">(</span><span class="dt">int</span> this_cpu<span class="op">,</span> <span class="kw">struct</span> rq <span class="op">*</span>this_rq<span class="op">,</span></span>
 <span id="cb9-2">            <span class="kw">struct</span> sched_domain <span class="op">*</span>sd<span class="op">,</span> <span class="kw">enum</span> cpu_idle_type idle<span class="op">,</span></span>
 <span id="cb9-3">            <span class="dt">int</span> <span class="op">*</span>continue_balancing<span class="op">)</span></span>
@@ -645,12 +645,11 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <span id="cb9-29">        <span class="op">}</span></span>
 <span id="cb9-30">    <span class="co">/* ... */</span></span>
 <span id="cb9-31"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 네 군데입니다.</p>
 <ul>
-<li><strong>끌어오기만 합니다.</strong> 이 함수는 <code>this_cpu</code>로 태스크를 <strong>가져올</strong> 뿐, 남에게 밀어내지 않습니다. 각 CPU가 자기 쪽으로만 당기므로 두 CPU가 같은 태스크를 서로 밀어내는 일이 없습니다.</li>
-<li><strong><code>should_we_balance()</code>.</strong> 한 그룹에서 한 CPU만 그 그룹을 대표해 균형을 맞춥니다. 놀고 있는 CPU가 있으면 그 CPU가 맡습니다. 같은 일을 여럿이 하지 않게 합니다.</li>
-<li><strong>가장 바쁜 그룹, 그 안의 가장 바쁜 런큐.</strong> <code>sched_balance_find_src_group()</code>은 도메인의 그룹마다 통계를 모아 상태(<code>enum group_type</code>)를 매깁니다. 여유 있음(<code>group_has_spare</code>), 꽉 참(<code>group_fully_busy</code>), 들어맞지 않는 태스크가 있음(<code>group_misfit_task</code>), 과부하(<code>group_overloaded</code>) 등이고, 뒤쪽일수록 먼저 덜어 줘야 할 그룹입니다. 자기 그룹보다 충분히 바쁜 그룹이 있을 때만 그 그룹을 돌려줍니다. "충분히"의 문턱이 도메인의 <code>imbalance_pct</code>입니다. 차이가 작으면 옮기는 비용이 더 큽니다.</li>
-<li><strong>떼어서 붙입니다.</strong> <code>detach_tasks()</code>가 바쁜 런큐의 락을 쥐고 태스크를 떼어 내고, 락을 푼 뒤 <code>attach_tasks()</code>가 자기 런큐에 붙입니다. 두 런큐의 락을 동시에 쥐지 않습니다.</li>
+<li><strong>끌어오기만 합니다.</strong> <code>sched_balance_rq()</code>가 옮기는 태스크의 도착지는 언제나 이 함수를 실행하는 CPU(<code>this_cpu</code>)입니다. 모든 CPU가 이렇게 자기 런큐로 태스크를 가져오는 방식으로 균형을 맞추므로, 두 CPU가 같은 태스크를 서로 상대 CPU로 보내는 일이 생기지 않습니다.</li>
+<li><strong><code>should_we_balance()</code>.</strong> 한 그룹에서는 CPU 하나만 그룹을 대표해 균형을 맞춥니다. 그룹에 놀고 있는 CPU가 있으면 그 CPU가 대표를 맡습니다. 이렇게 하면 같은 그룹의 여러 CPU가 같은 균형 작업을 중복해서 하지 않습니다.</li>
+<li><strong>가장 바쁜 그룹과 그 그룹의 가장 바쁜 런큐.</strong> <code>sched_balance_find_src_group()</code>은 도메인의 그룹마다 통계를 모아 상태(<code>enum group_type</code>)를 매깁니다. 상태에는 여유 있음(<code>group_has_spare</code>), 꽉 참(<code>group_fully_busy</code>), 들어맞지 않는 태스크가 있음(<code>group_misfit_task</code>), 과부하(<code>group_overloaded</code>) 등이 있습니다. 뒤에 나열한 상태일수록 그 그룹에서 태스크를 끌어오는 우선순위가 높습니다. 부하 차이가 작을 때는 태스크를 옮기는 비용이 옮겨서 얻는 이득보다 큽니다. 그래서 이 함수는 자기 그룹보다 충분히 바쁜 그룹이 있을 때만 그 그룹을 돌려줍니다. 충분히 바쁜지 판단하는 기준값은 도메인마다 <code>imbalance_pct</code>에 들어 있습니다.</li>
+<li><strong>떼어서 붙입니다.</strong> <code>detach_tasks()</code>가 바쁜 런큐의 락을 잡은 채 그 런큐에서 태스크를 떼어 내고, 락을 푼 다음 <code>attach_tasks()</code>가 태스크를 자기 런큐에 넣습니다. 따라서 두 런큐의 락을 동시에 잡는 일이 없습니다.</li>
 </ul>
 <figure class="fig" id="fig-balance-pull"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 326" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>부하 분산의 세 단계: 한가한 CPU 0이 MC 도메인의 그룹들을 견주어 가장 바쁜 그룹을 찾고, 그 안의 가장 바쁜 런큐에서 실행 중이 아니고 친화성이 허락하며 캐시가 식은 태스크를 끌어온다.</title>
@@ -706,8 +705,8 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
   <text class="t-xs" x="36" y="268">균형을 맞추는 쪽은 언제나 받는 CPU다</text>
 
   <text class="t-xs mid" x="380" y="310">옮길 것이 없어 실패가 거듭되면 nr_balance_failed가 올라가고, 따뜻한 태스크도 옮기게 된다</text>
-</svg></div><figcaption><b>그림 7-5</b>한가한 CPU가 자기 도메인의 그룹들을 견주어 가장 바쁜 그룹, 그 안의 가장 바쁜 런큐를 찾고, 옮길 수 있는 태스크를 끌어옵니다.</figcaption></figure>
-<p>모든 태스크를 옮길 수 있는 것은 아닙니다.</p>
+</svg></div><figcaption><b>그림 7-5</b>한가한 CPU가 자기 도메인의 그룹들을 비교해 가장 바쁜 그룹과 그 그룹에서 가장 바쁜 런큐를 찾고, 옮길 수 있는 태스크를 끌어옵니다.</figcaption></figure>
+<p>끌어올 태스크를 고를 때는 <code>can_migrate_task()</code>가 옮겨도 되는 태스크인지 확인합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L11122" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="11122" id="cb10"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb10-1"><span class="dt">int</span> can_migrate_task<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">,</span> <span class="kw">struct</span> lb_env <span class="op">*</span>env<span class="op">)</span></span>
 <span id="cb10-2"><span class="op">{</span></span>
 <span id="cb10-3">    <span class="co">/* ... */</span></span>
@@ -730,11 +729,11 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 <span id="cb10-20">    schedstat_inc<span class="op">(</span>p<span class="op">-&gt;</span>stats<span class="op">.</span>nr_failed_migrations_hot<span class="op">);</span></span>
 <span id="cb10-21">    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb10-22"><span class="op">}</span></span></code></pre></div></div>
-<p>3번이 친화성, 5번이 캐시입니다. <code>task_hot()</code>은 태스크가 마지막으로 실행된 지 <code>sysctl_sched_migration_cost</code>(기본 0.5ms)가 지나지 않았으면 캐시가 따뜻하다고 봅니다. 그런 태스크는 건너뛰되, 균형 시도가 거듭 실패하면(<code>nr_balance_failed</code>) 따뜻해도 옮깁니다. 4번도 예외가 있습니다. 바쁜 런큐에 실행 중인 태스크 하나뿐이라 뗄 것이 없는데도 불균형이 이어지면, 그 CPU의 stop 클래스 태스크(4장)를 깨워 실행 중인 태스크를 강제로 밀어냅니다. <strong>액티브 밸런싱</strong>입니다.</p>
-<p>막 한가해지는 CPU의 균형(<code>sched_balance_newidle()</code>)은 가장 효과가 큽니다. 어차피 놀 CPU이므로 끌어오면 바로 이득입니다. 다만 곧 깨어날 태스크가 있다면 헛일이므로, 이 CPU가 평균적으로 한가했던 시간(<code>avg_idle</code>)이 균형 작업에 드는 시간보다 짧으면 시도하지 않습니다.</p>
-<p>이미 잠든 CPU는 틱이 멈춰 있어(<a href="ch08.html">8장</a>) 스스로 주기적 균형을 하지 못합니다. 바쁜 CPU의 틱이 이것을 알아채면(<code>nohz_balancer_kick()</code>) 잠든 CPU 하나를 깨워, 그 CPU가 잠든 CPU들 모두의 몫으로 균형을 맞추게 합니다.</p>
+<p>주석의 3번은 CPU 친화성 때문에 옮길 수 없는 경우이고, 5번은 캐시 때문에 옮기지 않는 경우입니다. <code>task_hot()</code>은 태스크가 마지막으로 실행된 뒤 <code>sysctl_sched_migration_cost</code>(<a href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L88" rel="noopener" target="_blank">기본 0.5ms</a>)가 지나지 않았으면 캐시가 따뜻하다고 봅니다. 그런 태스크는 건너뛰지만, 균형 시도가 거듭 실패해 <code>nr_balance_failed</code>가 커지면 캐시가 따뜻해도 옮깁니다. 4번에 해당하는 실행 중인 태스크도 끝내 옮겨지는 경우가 있습니다. 바쁜 런큐에 실행 중인 태스크 하나뿐이어서 떼어 낼 태스크가 없는데도 불균형이 계속되면, 커널은 그 CPU의 stop 클래스 태스크(4장)를 깨웁니다. stop 태스크는 실행 중이던 태스크를 선점해 다른 CPU로 옮깁니다. 이것을 <strong>액티브 밸런싱</strong>이라고 합니다.</p>
+<p>막 한가해지는 CPU가 하는 균형(<code>sched_balance_newidle()</code>)은 효과가 가장 큽니다. 그대로 두면 놀게 될 CPU이므로, 태스크를 하나라도 끌어오면 바로 이득입니다. 하지만 이 CPU에서 곧 깨어날 태스크가 있다면 균형 작업은 시간만 쓰고 끝납니다. 이 때문에 이 CPU가 평균적으로 한가했던 시간(<code>avg_idle</code>)이 균형 작업에 드는 시간보다 짧으면 시도하지 않습니다.</p>
+<p>이미 잠든 CPU는 틱이 멈춰 있으므로(<a href="ch08.html">8장</a>) 주기적 균형을 스스로 하지 못합니다. 대신 바쁜 CPU의 틱 처리 코드가 잠든 CPU들을 위해 균형을 맞출 때가 되었는지 확인합니다(<code>nohz_balancer_kick()</code>). 때가 되었으면 잠든 CPU 하나를 깨우고, 깨어난 CPU가 잠들어 있던 CPU 모두를 대신해 균형을 맞춥니다.</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>옛 자료의 함수 이름은 v7.3 소스에서 찾을 수 없습니다. <span class="v">v6.10</span>부터 부하 분산 함수들이 <code>sched_balance_</code> 접두사로 정리되었습니다.</p>
+<p>옛 자료에 나오는 부하 분산 함수 이름은 v7.3 소스에서 찾을 수 없습니다. <span class="v">v6.10</span>부터 부하 분산 함수들의 이름이 <a href="https://github.com/torvalds/linux/commit/4c3e509ea9f249458e8692f8298cceac73105948" rel="noopener" target="_blank"><code>sched_balance_</code> 접두사로 통일되었습니다</a>.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 50%"/>
@@ -769,15 +768,15 @@ $ cat /sys/devices/system/cpu/cpu0/cache/index3/shared_cpu_list
 </tr>
 </tbody>
 </table></div>
-<p>도메인 이름도 바뀌었습니다. 옛 자료의 <code>DIE</code> 도메인이 v7.3의 <code>PKG</code>입니다.</p>
+<p>도메인 이름도 바뀌었습니다. 옛 자료의 <code>DIE</code> 도메인은 <a href="https://github.com/torvalds/linux/commit/f577cd57bfaa889cf0718e30e92c08c7f78c9d85" rel="noopener" target="_blank">v6.7에서 이름이 <code>PKG</code>로 바뀌었고</a>, v7.3에서도 이 이름을 씁니다.</p>
 </div>
 </section>
 <section class="level2" id="affinity">
 <h2><span class="sec-n">7.6</span>친화성과 실시간 태스크<a aria-label="이 절의 링크" class="anchor" href="#affinity">#</a></h2>
-<p><strong>CPU 친화성</strong>(CPU affinity)은 태스크가 실행될 수 있는 CPU의 집합입니다. <code>task_struct</code>의 <code>cpus_ptr</code>가 가리키는 비트마스크이고, <code>sched_setaffinity()</code> 시스템 콜이나 <code>taskset</code> 명령으로 정합니다. 앞에서 본 두 결정 모두 이 마스크 안에서만 고릅니다. <code>select_task_rq_fair()</code>와 <code>can_migrate_task()</code>에 <code>p-&gt;cpus_ptr</code> 검사가 있었습니다. 커널 코드가 잠깐 CPU를 옮기지 못하게 하는 <code>migrate_disable()</code>(<a href="ch06.html">6장</a>)도 같은 장치를 씁니다. 그런 태스크가 CPU를 내줄 때 이 마스크를 현재 CPU 하나로 좁혀 둡니다.</p>
-<p>RT 클래스는 균형의 기준이 다릅니다. fair 클래스는 부하를 고르게 하려 하지만, RT 클래스의 목표는 <strong>시스템 전체에서 우선순위가 가장 높은 N개의 태스크가 N개의 CPU에서 도는 것</strong>입니다. 그래서 주기를 기다리지 않습니다. RT 태스크가 깨어났는데 자기 CPU에 더 높은 태스크가 돌고 있으면, 우선순위가 더 낮은 태스크를 돌리는 CPU를 찾아 그쪽으로 <strong>밀어냅니다</strong>(<code>push_rt_task()</code>). 반대로 CPU의 우선순위가 내려가면 다른 CPU에서 기다리는 RT 태스크를 <strong>끌어옵니다</strong>(<code>pull_rt_task()</code>). deadline 클래스도 같은 구조입니다.</p>
+<p><strong>CPU 친화성</strong>(CPU affinity)은 태스크가 실행될 수 있는 CPU의 집합입니다. 친화성은 <code>task_struct</code>의 <code>cpus_ptr</code>가 가리키는 비트마스크로 나타내고, <code>sched_setaffinity()</code> 시스템 콜이나 <code>taskset</code> 명령으로 정합니다. 스케줄러는 태스크를 깨울 때도, 부하를 분산할 때도 이 마스크에 든 CPU 가운데서만 태스크를 실행할 CPU를 고릅니다. 앞에서 본 코드에서도 깨울 CPU를 고르는 <code>select_task_rq_fair()</code>(<code>want_affine</code> 계산)와 끌어올 태스크를 고르는 <code>can_migrate_task()</code>(주석의 3번)가 모두 <code>p-&gt;cpus_ptr</code>를 검사합니다. 커널 코드가 잠깐 동안 태스크를 다른 CPU로 옮기지 못하게 하는 <code>migrate_disable()</code>(<a href="ch06.html">6장</a>)도 이 마스크를 씁니다. 그런 태스크가 실행을 멈추고 다른 태스크로 전환될 때, 커널은 그 태스크의 마스크를 현재 CPU 하나로 줄여 둡니다.</p>
+<p>RT 클래스는 균형을 맞추는 기준이 다릅니다. fair 클래스는 CPU들의 부하를 고르게 하려 하지만, RT 클래스는 <strong>시스템 전체에서 우선순위가 가장 높은 N개의 태스크가 N개의 CPU에서 실행되게</strong> 하려 합니다. 이 때문에 RT 클래스는 균형 주기를 기다리지 않습니다. RT 태스크가 깨어났을 때 자기 CPU에서는 그보다 우선순위가 높은 태스크가 실행 중일 수 있습니다. 그러면 스케줄러는 깨어난 태스크보다 우선순위가 낮은 태스크를 실행하고 있는 CPU를 찾아, 깨어난 태스크를 그 CPU로 <strong>보냅니다</strong>(<code>push_rt_task()</code>). 반대로 어떤 CPU에서 실행하는 태스크의 우선순위가 낮아지면, 그 CPU는 다른 CPU에서 기다리는 RT 태스크를 <strong>끌어옵니다</strong>(<code>pull_rt_task()</code>). deadline 클래스도 같은 방식으로 태스크를 보내고 끌어옵니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>태스크가 CPU를 옮겨 다니는 것을 봅니다.</p>
+<p>태스크가 CPU 사이를 옮겨 다니는 횟수를 세어 봅니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ taskset -cp $$
 pid 4127's current affinity list: 0-15
 $ perf stat -e migrations,context-switches -- make -j8
@@ -786,23 +785,23 @@ $ perf stat -e migrations,context-switches -- make -j8
             98,331      context-switches
 $ grep se.nr_migrations /proc/$$/sched
 se.nr_migrations                             :                   37</code></pre></div>
-<p><code>taskset -c 0-3 명령</code>으로 범위를 좁혀 실행하면 <code>migrations</code>가 줄어듭니다. 어느 CPU에서 누가 돌았는지는 <code>perf sched record</code>로 기록한 뒤 <code>perf sched map</code>으로 봅니다. 도메인별 균형 시도와 성공 횟수는 <code>/proc/schedstat</code>의 <code>domain</code> 줄에 쌓입니다.</p>
+<p><code>taskset -c 0-3 명령</code>으로 실행할 CPU를 네 개로 제한하면 <code>migrations</code>가 줄어듭니다. <code>perf sched record</code>로 기록한 뒤 <code>perf sched map</code>을 실행하면, 각 CPU에서 어느 태스크가 실행되었는지 표로 나옵니다. <code>/proc/schedstat</code>에는 도메인마다 <code>domain</code>으로 시작하는 줄이 있고, 그 줄에 균형 시도 횟수와 성공 횟수가 들어 있습니다.</p>
 </div>
 </section>
 <section class="level2" id="capacity">
 <h2><span class="sec-n">7.7</span>크기가 다른 CPU<a aria-label="이 절의 링크" class="anchor" href="#capacity">#</a></h2>
-<p>스마트폰과 최근의 노트북 칩은 빠른 코어와 느리지만 전력을 덜 쓰는 코어를 섞습니다. 스케줄러는 CPU마다 <strong>용량</strong>(capacity)을 가집니다. 가장 큰 코어가 1024이고 작은 코어는 그보다 작습니다. arm64에서는 <code>/sys/devices/system/cpu/cpuN/cpu_capacity</code>로 볼 수 있습니다. 앞 절에서 본 대로 이용률도 같은 눈금이므로 둘을 직접 견줄 수 있습니다.</p>
+<p>스마트폰과 최근 노트북의 칩에는 빠른 코어와, 느리지만 전력을 덜 쓰는 코어가 함께 들어 있습니다. 스케줄러는 CPU마다 <strong>용량</strong>(capacity)이라는 값을 둡니다. 가장 큰 코어의 용량이 1024이고, 작은 코어는 그보다 작은 값을 받습니다. arm64에서는 <code>/sys/devices/system/cpu/cpuN/cpu_capacity</code> 파일을 읽으면 이 값이 나옵니다. <a href="#pelt">PELT 절</a>에서 본 것처럼 이용률도 같은 눈금으로 재므로, 태스크의 이용률과 CPU의 용량을 직접 비교할 수 있습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L105" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="105" id="cb12"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb12-1"><span class="co">/*</span></span>
 <span id="cb12-2"><span class="co"> * The margin used when comparing utilization with CPU capacity.</span></span>
 <span id="cb12-3"><span class="co"> *</span></span>
 <span id="cb12-4"><span class="co"> * (default: ~20%)</span></span>
 <span id="cb12-5"><span class="co"> */</span></span>
 <span id="cb12-6"><span class="pp">#define fits_capacity</span><span class="op">(</span><span class="pp">cap</span><span class="op">,</span><span class="pp"> max</span><span class="op">)</span><span class="pp"> </span><span class="op">((</span><span class="pp">cap</span><span class="op">)</span><span class="pp"> </span><span class="op">*</span><span class="pp"> </span><span class="dv">1280</span><span class="pp"> </span><span class="op">&lt;</span><span class="pp"> </span><span class="op">(</span><span class="pp">max</span><span class="op">)</span><span class="pp"> </span><span class="op">*</span><span class="pp"> </span><span class="dv">1024</span><span class="op">)</span></span></code></pre></div></div>
-<p>태스크의 이용률이 CPU 용량의 80% 아래면 "들어맞는다"고 봅니다. 이 판정에서 세 가지가 나옵니다.</p>
+<p>스케줄러는 태스크의 이용률이 CPU 용량의 80%보다 작으면 태스크가 그 CPU에 "들어맞는다"고 봅니다. misfit 처리, EAS, uclamp가 모두 이 판정을 바탕으로 동작합니다.</p>
 <ul>
-<li><strong>misfit.</strong> 작은 코어에서 도는 태스크의 이용률이 그 코어에 들어맞지 않게 되면 런큐에 <code>misfit_task_load</code>가 표시되고, 부하 분산이 그 태스크를 큰 코어로 올립니다.</li>
-<li><strong>EAS</strong>(Energy Aware Scheduling). 시스템에 여유가 있는 동안은 깨울 때 <code>find_energy_efficient_cpu()</code>가 먼저 답합니다. 태스크가 들어맞는 CPU들을 후보로 놓고, <strong>에너지 모델</strong>(주파수별 전력 표)로 각 후보에 태스크를 놓았을 때 시스템이 쓸 에너지를 추정해 가장 적은 쪽을 고릅니다. 어느 CPU든 80%를 넘겨 과이용 상태가 되면(<code>rd-&gt;overutilized</code>) 이 경로를 끄고 보통의 분산으로 돌아갑니다. 꽉 찬 시스템에서는 처리량이 먼저입니다.</li>
-<li><strong>uclamp.</strong> 이용률은 과거의 관찰이라 틀릴 수 있습니다. <code>sched_setattr()</code>의 <code>sched_util_min</code>과 <code>sched_util_max</code>로 태스크의 이용률을 "적어도 이만큼", "많아야 이만큼"으로 보게 할 수 있습니다. 화면을 그리는 스레드는 아래를 받쳐 큰 코어와 높은 주파수를 얻고, 백그라운드 작업은 위를 눌러 작은 코어에 머뭅니다.</li>
+<li><strong>misfit.</strong> 작은 코어에서 실행되는 태스크의 이용률이 커져 그 코어에 들어맞지 않게 되면, 런큐의 <code>misfit_task_load</code>에 그 태스크의 부하가 기록되고 부하 분산이 그 태스크를 큰 코어로 옮깁니다.</li>
+<li><strong>EAS</strong>(Energy Aware Scheduling). 태스크를 깨울 때 <a href="#wakeup">에너지 경로</a>에서 부르는 <code>find_energy_efficient_cpu()</code>는 태스크가 들어맞는 CPU들을 후보로 삼습니다. 그리고 <strong>에너지 모델</strong>(주파수별 전력 표)로 각 후보에 태스크를 놓았을 때 시스템이 쓸 에너지를 추정해, 에너지가 가장 적게 드는 CPU를 고릅니다. 과이용 상태인 시스템에서는 에너지보다 처리량이 중요합니다. 따라서 어느 한 CPU라도 이용률이 용량의 80%를 넘어 과이용 상태가 되면(<code>rd-&gt;overutilized</code>) 스케줄러는 EAS 경로를 끄고 보통의 부하 분산으로 돌아갑니다.</li>
+<li><strong>uclamp.</strong> 이용률은 과거를 관찰한 값이므로 태스크가 앞으로 필요로 할 양과 다를 수 있습니다. <code>sched_setattr()</code>의 <code>sched_util_min</code>과 <code>sched_util_max</code>를 쓰면, 스케줄러가 태스크의 이용률을 "적어도 이만큼", "많아야 이만큼"으로 보게 할 수 있습니다. 예를 들어 화면을 그리는 스레드에 최솟값을 정해 두면, 그 스레드는 실제 이용률이 낮을 때에도 큰 코어와 높은 주파수를 받습니다. 백그라운드 작업에는 최댓값을 정해 두어 그 작업이 작은 코어에서 실행되게 할 수 있습니다.</li>
 </ul>
 <figure class="fig" id="fig-eas-placement"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 316" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>용량 400인 작은 코어 넷과 용량 1024인 큰 코어 넷. 이용률 100인 태스크는 작은 코어에 들어맞아 에너지가 덜 드는 작은 코어에 놓이고, 이용률 600인 태스크는 작은 코어에 들어맞지 않아 큰 코어로 간다.</title>
@@ -849,17 +848,17 @@ se.nr_migrations                             :                   37</code></pre>
 
   <text class="t-s t-ink mid" x="380" y="288">A는 어디에나 들어맞는다. 에너지 모델로 견주면 작은 코어가 싸다</text>
   <text class="t-s t-ink mid" x="380" y="308">B는 600 &gt; 400 × 0.8이라 작은 코어에 들어맞지 않는다. 큰 코어로 간다</text>
-</svg></div><figcaption><b>그림 7-6</b>작은 코어 넷과 큰 코어 넷인 시스템. 이용률이 작은 태스크는 작은 코어에 들어맞고 거기가 에너지가 덜 듭니다. 들어맞지 않는 태스크는 큰 코어로 갑니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 7-6</b>작은 코어 넷과 큰 코어 넷인 시스템. 이용률이 작은 태스크는 작은 코어에 들어맞고, 작은 코어에서 실행하는 편이 에너지가 덜 듭니다. 작은 코어에 들어맞지 않는 태스크는 큰 코어에 배치됩니다.</figcaption></figure>
 </section>
 <section class="level2" id="numa">
 <h2><span class="sec-n">7.8</span>NUMA 균형<a aria-label="이 절의 링크" class="anchor" href="#numa">#</a></h2>
-<p>소켓이 여럿인 서버에서는 메모리도 소켓마다 나뉘어 있습니다(NUMA 노드). 다른 노드의 메모리를 읽는 것은 자기 노드의 메모리보다 느립니다. 태스크와 그 태스크의 메모리가 다른 노드에 있으면 손해입니다. <strong>자동 NUMA 균형</strong>(automatic NUMA balancing)은 둘을 가까이 붙입니다.</p>
-<p>스케줄러는 태스크가 어느 노드의 메모리를 쓰는지 모릅니다. 그래서 물어봅니다.</p>
+<p>소켓이 여럿인 서버에서는 메모리도 소켓마다 따로 연결되어 있습니다(NUMA 노드). CPU가 다른 노드의 메모리를 읽으면 자기 노드의 메모리를 읽을 때보다 느립니다. 따라서 태스크가 실행되는 노드와 그 태스크의 메모리가 있는 노드가 다르면 메모리에 접근할 때마다 시간을 더 씁니다. <strong>자동 NUMA 균형</strong>(automatic NUMA balancing)은 태스크와 그 메모리를 같은 노드에 두려고 합니다.</p>
+<p>스케줄러는 태스크가 어느 노드의 메모리를 쓰는지 미리 알지 못합니다. 이 정보를 얻으려고 커널은 페이지 폴트를 일부러 일으킵니다.</p>
 <ol type="1">
-<li>틱이 주기적으로 <code>task_numa_work()</code>를 예약합니다. 이 함수는 태스크의 주소 공간 일부를 일부러 <strong>접근 불가</strong>로 바꿔 둡니다.</li>
-<li>태스크가 그 페이지를 건드리면 페이지 폴트가 납니다(NUMA 힌트 폴트). 실제 오류가 아니므로 커널은 권한을 되돌려 주고, <code>task_numa_fault()</code>가 "이 태스크가 어느 노드의 페이지를 건드렸다"를 기록합니다.</li>
-<li>기록이 쌓이면 <code>task_numa_placement()</code>가 폴트가 가장 많은 노드를 <strong>선호 노드</strong>(<code>numa_preferred_nid</code>)로 정합니다.</li>
-<li>태스크를 선호 노드의 CPU로 옮기려 하고(<code>task_numa_migrate()</code>), 폴트가 난 페이지가 다른 노드에 있으면 페이지를 태스크 쪽으로 옮깁니다.</li>
+<li>틱 처리 코드가 주기적으로 <code>task_numa_work()</code>의 실행을 예약합니다. 이 함수는 태스크 주소 공간의 일부를 일부러 <strong>접근 불가</strong>로 바꿔 둡니다.</li>
+<li>태스크가 그 페이지에 접근하면 페이지 폴트가 납니다(NUMA 힌트 폴트). 실제 오류가 아니므로 커널은 접근 권한을 되돌리고, <code>task_numa_fault()</code>가 이 태스크가 어느 노드의 페이지에 접근했는지 기록합니다.</li>
+<li>기록이 충분히 모이면 <code>task_numa_placement()</code>가 폴트가 가장 많이 난 노드를 <strong>선호 노드</strong>(<code>numa_preferred_nid</code>)로 정합니다.</li>
+<li>커널은 태스크를 선호 노드의 CPU로 옮기려 합니다(<code>task_numa_migrate()</code>). 또 폴트가 난 페이지가 태스크가 지금 실행되는 노드와 다른 노드에 있으면, 그 페이지를 태스크가 지금 실행되는 노드로 옮깁니다.</li>
 </ol>
 <figure class="fig" id="fig-numa-balance"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 310" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>태스크 T는 노드 0의 CPU에서 돌지만 T의 페이지 대부분은 노드 1의 메모리에 있다. NUMA 힌트 폴트로 이것을 알아낸 뒤 태스크를 노드 1로 옮기거나 페이지를 노드 0으로 옮긴다.</title>
@@ -922,13 +921,13 @@ se.nr_migrations                             :                   37</code></pre>
 
   <text class="t-s t-ink mid" x="380" y="262">힌트 폴트를 세면 노드 0에서 2번, 노드 1에서 8번이다. T의 선호 노드는 1이 된다</text>
   <text class="t-s mid" x="380" y="286">① T를 노드 1의 CPU로 옮기거나, ② 폴트가 난 페이지를 T가 도는 노드로 옮긴다</text>
-</svg></div><figcaption><b>그림 7-7</b>태스크가 노드 0에서 돌고 메모리 대부분은 노드 1에 있습니다. 힌트 폴트로 이것을 알아낸 뒤, 태스크를 메모리 쪽으로 옮기거나 페이지를 태스크 쪽으로 옮깁니다.</figcaption></figure>
-<p>부하 분산도 이 정보를 씁니다. <code>can_migrate_task()</code>는 태스크를 선호 노드에서 멀어지게 하는 이동을 캐시가 따뜻한 태스크처럼 꺼립니다. 페이지 폴트와 페이지 이동은 <a href="ch17.html">17장</a>과 <a href="ch18.html">18장</a>에서 다룹니다. <code>sysctl kernel.numa_balancing</code>으로 켜고 끄며, 노드별 메모리 분포는 <code>numastat -p PID</code>로 봅니다.</p>
+</svg></div><figcaption><b>그림 7-7</b>태스크는 노드 0에서 실행되고 메모리는 대부분 노드 1에 있습니다. 커널은 힌트 폴트로 이 사실을 알아낸 뒤, 태스크를 노드 1로 옮기거나 페이지를 노드 0으로 옮깁니다.</figcaption></figure>
+<p>부하 분산도 선호 노드 정보를 씁니다. <code>can_migrate_task()</code>는 태스크를 선호 노드에서 다른 노드로 옮기는 일을 캐시가 따뜻한 태스크를 옮기는 일처럼 다루어 피합니다. 페이지 폴트와 페이지 이동의 자세한 과정은 <a href="ch17.html">17장</a>과 <a href="ch18.html">18장</a>에서 다룹니다. 자동 NUMA 균형은 <code>sysctl kernel.numa_balancing</code>으로 켜고 끄며, 태스크의 노드별 메모리 분포는 <code>numastat -p PID</code>로 볼 수 있습니다.</p>
 </section>
 <section class="level2" id="cache-aware">
 <h2><span class="sec-n">7.9</span>캐시 인지 스케줄링<a aria-label="이 절의 링크" class="anchor" href="#cache-aware">#</a></h2>
-<p>지금까지의 분산은 <strong>부하</strong>를 고르게 하는 것이 목표였습니다. LLC가 여럿인 머신에서는 이것이 손해가 될 수 있습니다. 한 프로세스의 스레드들은 같은 데이터를 만집니다. 스레드들이 여러 LLC에 흩어지면, 한 스레드가 고친 캐시 라인을 다른 LLC의 스레드가 읽을 때마다 캐시 사이를 건너야 합니다. <span class="v">v7.2</span>에 들어온 <strong>캐시 인지 스케줄링</strong>(<code>CONFIG_SCHED_CACHE</code>)은 같은 프로세스의 스레드를 한 LLC에 모으려 합니다.</p>
-<p>방법은 NUMA 균형과 닮았습니다. 프로세스마다 "어느 CPU에서 얼마나 돌았나"를 감쇠 평균으로 쌓아 두고(<code>account_mm_sched()</code>), 주기적으로 그 합이 가장 큰 LLC를 그 프로세스의 <strong>선호 LLC</strong>로 정합니다. 그러고 나서 부하 분산이 태스크를 옮길지 판단할 때 이 선호를 끼워 넣습니다.</p>
+<p>지금까지 본 부하 분산은 CPU들의 <strong>부하</strong>를 고르게 맞추는 것이 목표였습니다. LLC가 여럿인 머신에서는 부하를 고르게 맞춘 배치가 성능을 떨어뜨릴 수 있습니다. 한 프로세스의 스레드들은 같은 데이터를 다룰 가능성이 큽니다. 그런 스레드들이 여러 LLC에 분산되어 실행된다고 합시다. 한 스레드가 고친 캐시 라인을 다른 LLC를 쓰는 스레드가 읽을 때마다, 읽는 스레드는 그 데이터를 고친 스레드의 LLC에서 다시 가져와야 합니다. <span class="v">v7.2</span>에 <a href="https://kernelnewbies.org/Linux_7.2" rel="noopener" target="_blank">추가된</a> <strong>캐시 인지 스케줄링</strong>(<code>CONFIG_SCHED_CACHE</code>)은 같은 프로세스의 스레드를 한 LLC에 모으려 합니다.</p>
+<p>동작 방식은 NUMA 균형과 비슷합니다. 커널은 프로세스마다 스레드들이 어느 CPU에서 얼마나 실행되었는지를 감쇠 평균으로 기록하고(<code>account_mm_sched()</code>), 주기적으로 이 값의 합이 가장 큰 LLC를 그 프로세스의 <strong>선호 LLC</strong>로 정합니다. 그 뒤 부하 분산은 태스크를 옮길지 판단할 때 이 선호 LLC를 함께 고려합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L10885" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="10885" id="cb13"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb13-1"><span class="dt">static</span> <span class="kw">enum</span> llc_mig can_migrate_llc<span class="op">(</span><span class="dt">int</span> src_cpu<span class="op">,</span> <span class="dt">int</span> dst_cpu<span class="op">,</span></span>
 <span id="cb13-2">                    <span class="dt">unsigned</span> <span class="dt">long</span> tsk_util<span class="op">,</span></span>
 <span id="cb13-3">                    <span class="dt">bool</span> to_pref<span class="op">)</span></span>
@@ -951,11 +950,11 @@ se.nr_migrations                             :                   37</code></pre>
 <span id="cb13-20">    <span class="op">}</span></span>
 <span id="cb13-21">    <span class="cf">return</span> mig_llc<span class="op">;</span></span>
 <span id="cb13-22"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 세 군데입니다.</p>
+<p><code>can_migrate_llc()</code>는 태스크를 옮긴 뒤의 두 LLC 이용률을 계산해, 이동을 허용할지(<code>mig_llc</code>), 막을지(<code>mig_forbid</code>), 보통의 부하 분산에 맡길지(<code>mig_unrestricted</code>) 정합니다.</p>
 <ul>
-<li><strong>양쪽이 다 바쁘면 손을 뗍니다</strong>(<code>mig_unrestricted</code>). 두 LLC의 이용률이 모두 문턱(기본 50%)을 넘으면 캐시보다 부하가 급합니다. 보통의 분산에 맡깁니다.</li>
-<li><strong>선호 LLC로 가는 이동</strong>은 허용하되, 그 LLC가 이미 문턱을 넘었고 출발지보다 20% 넘게 바쁘면 막습니다.</li>
-<li><strong>선호 LLC에서 나가는 이동</strong>은 막되, 선호 LLC가 문턱을 넘었고 도착지보다 20% 넘게 바쁘면 허용합니다.</li>
+<li><strong>두 LLC가 모두 바쁘면 관여하지 않습니다</strong>(<code>mig_unrestricted</code>). 두 LLC의 이용률이 모두 문턱(기본 50%)을 넘으면 캐시보다 부하를 맞추는 일이 급하므로, 판단을 보통의 부하 분산에 맡깁니다.</li>
+<li><strong>선호 LLC로 가는 이동</strong>은 허용합니다. 이 이동이 막히는 경우는, 옮긴 뒤 선호 LLC의 이용률이 문턱을 넘으면서 출발지 LLC의 이용률보다도 20% 넘게 높아질 때뿐입니다.</li>
+<li><strong>선호 LLC에서 나가는 이동</strong>은 막습니다. 이 이동은 태스크를 뺀 뒤에도 선호 LLC의 이용률이 문턱을 넘어 있고 도착지 LLC의 이용률보다 20% 넘게 높을 때에만 허용됩니다.</li>
 </ul>
 <figure class="fig" id="fig-cache-aware"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 296" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>LLC가 둘인 머신에서 프로세스 P의 스레드 넷과 프로세스 Q의 스레드 둘. 부하만 보면 두 LLC에 셋씩 나뉘지만, 캐시 인지 스케줄링은 P의 스레드 넷을 한 LLC에 모으고 불균형을 받아들인다.</title>
@@ -1034,42 +1033,42 @@ se.nr_migrations                             :                   37</code></pre>
   <path class="ln thin muted" d="M20 222 H740"/>
   <text class="t-s t-ink mid" x="380" y="250">선호 LLC의 이용률이 문턱(기본 50%)을 넘으면 다시 보통의 부하 분산에 맡긴다</text>
   <text class="t-xs mid" x="380" y="274">스레드가 LLC의 코어 수에 견주어 너무 많거나 쓰는 메모리가 LLC보다 크면 처음부터 모으지 않는다</text>
-</svg></div><figcaption><b>그림 7-8</b>부하만 보면 스레드를 두 LLC에 고르게 나누는 것이 균형입니다. 캐시 인지 스케줄링은 한 프로세스의 스레드를 선호 LLC에 모으고, 그 LLC가 넘치기 전까지 불균형을 받아들입니다.</figcaption></figure>
-<p>모으지 않는 경우도 정해져 있습니다. 스레드가 하나뿐인 프로세스, 활동 중인 스레드가 LLC의 코어 수에 견주어 너무 많은 프로세스, 쓰는 메모리가 LLC 크기를 넘는 프로세스입니다. 모아 봐야 캐시에 다 들어가지 않기 때문입니다. LLC가 하나뿐인 머신에서는 기능 자체가 꺼집니다. 조정값은 <code>/sys/kernel/debug/sched/llc_balancing/</code> 아래에 있습니다.</p>
+</svg></div><figcaption><b>그림 7-8</b>부하만 보면 스레드를 두 LLC에 같은 수로 배치해야 균형이 맞습니다. 캐시 인지 스케줄링은 한 프로세스의 스레드를 선호 LLC에 모으고, 그 LLC의 이용률이 문턱에 이르기 전까지는 두 LLC 사이의 불균형을 받아들입니다.</figcaption></figure>
+<p>캐시 인지 스케줄링이 스레드를 모으지 않는 프로세스도 있습니다. 스레드가 하나뿐인 프로세스는 함께 모을 스레드가 없습니다. 활동 중인 스레드가 LLC의 코어 수에 견주어 너무 많은 프로세스는, 한 LLC에 모으면 그 LLC의 코어가 모자랍니다. 쓰는 메모리가 LLC 크기보다 큰 프로세스는 한 LLC에 모아도 데이터가 캐시에 다 들어가지 않습니다. LLC가 하나뿐인 머신에서는 이 기능 자체가 꺼집니다. 조정값은 <code>/sys/kernel/debug/sched/llc_balancing/</code> 디렉터리에 있습니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>이 기능은 깨울 CPU를 고르는 뜨거운 경로를 건드리지 않고, 드물게 도는 부하 분산의 판단에만 끼어듭니다. 그리고 선호를 <strong>규칙이 아니라 한쪽으로 기운 저울</strong>로 넣었습니다. 20%와 50%라는 여유는 이력 현상을 만듭니다. 조금 기울었다고 옮기고 다시 돌아오는 왕복을 막는 것입니다. 서로 당기는 목표(부하의 균형, 캐시의 가까움)를 한 시스템에 넣을 때 커널이 반복해서 쓰는 방법입니다. 한쪽을 기본으로 두고, 다른 쪽은 문턱을 넘을 때만 이기게 합니다.</p>
+<p>캐시 인지 스케줄링은 부하 분산을 할 때 선호 LLC를 따집니다. 부하 분산은 태스크를 깨울 때마다 실행되는 CPU 선택 코드보다 드물게 실행되고, 그 CPU 선택 코드는 이 기능이 생긴 뒤에도 바뀌지 않았습니다. 또 선호 LLC를 반드시 따라야 하는 규칙으로 두지 않았습니다. 부하 분산은 <strong>선호 LLC로 가는 이동을 우선하되, 두 LLC의 이용률도 함께 따집니다</strong>. 20%와 50%라는 여유는 이력 현상(hysteresis)을 만듭니다. 이용률 차이가 조금 생겼다고 태스크를 옮겼다가 차이가 뒤집히자 다시 되돌리는 왕복 이동을 막는 장치입니다. 부하의 균형과 캐시 공유처럼 서로 충돌하는 두 목표를 한 시스템에서 함께 다룰 때, 커널은 이 방법을 반복해서 씁니다. 한 목표를 기본으로 따르고, 다른 목표는 차이가 문턱을 넘을 때만 우선하게 합니다.</p>
 </div>
 </section>
 <section class="level2" id="isolation">
 <h2><span class="sec-n">7.10</span>격리와 코어 스케줄링<a aria-label="이 절의 링크" class="anchor" href="#isolation">#</a></h2>
-<p>분산을 <strong>하지 말아야</strong> 할 때도 있습니다.</p>
-<p><strong>CPU 격리.</strong> 지연 시간에 민감한 워크로드는 CPU 몇 개를 통째로 차지하고 다른 것이 끼어들지 않기를 바랍니다. 부팅 인자 <code>isolcpus=</code>는 지정한 CPU를 스케줄 도메인에서 빼서 부하 분산의 대상이 되지 않게 하고, <code>nohz_full=</code>은 그 CPU에서 태스크 하나만 돌 때 틱까지 멈춥니다(<a href="ch08.html">8장</a>). 격리되지 않은 나머지를 <strong>하우스키핑 CPU</strong>라고 부르고, 묶이지 않은 커널 스레드와 타이머 같은 잡무가 그쪽으로 갑니다. 실행 중에 같은 일을 하려면 cgroup의 cpuset에서 <code>cpuset.cpus.partition</code>에 <code>isolated</code>를 씁니다(<a href="ch22.html">22장</a>).</p>
-<p><strong>코어 스케줄링.</strong> SMT 형제는 연산 장치와 캐시를 같이 쓰므로, 한쪽에서 도는 코드가 다른 쪽의 데이터를 부채널로 엿볼 수 있는 취약점이 여러 번 발견되었습니다. SMT를 끄면 안전하지만 처리량을 잃습니다. 코어 스케줄링은 태스크에 <strong>쿠키</strong>를 붙이고(<code>prctl(PR_SCHED_CORE, ...)</code>), 한 코어의 형제들이 같은 쿠키의 태스크만 동시에 돌리게 합니다. 맞는 짝이 없으면 형제 하나를 일부러 놀립니다. 이를 위해 형제들의 런큐가 락 하나를 같이 쓰고 다음 태스크를 함께 고릅니다. 4장에서 런큐 락을 <code>rq_lock()</code>으로 감싸 쓰던 이유입니다.</p>
+<p>부하 분산을 <strong>하지 말아야</strong> 하는 경우도 있습니다.</p>
+<p><strong>CPU 격리.</strong> 지연 시간에 민감한 워크로드는 CPU 몇 개를 혼자 쓰고, 그 CPU에서 다른 태스크가 실행되지 않기를 바랍니다. 부팅 인자 <code>isolcpus=</code>는 지정한 CPU를 스케줄 도메인에서 빼서 부하 분산 대상에서 제외하고, <code>nohz_full=</code>은 그 CPU에서 태스크가 하나만 실행될 때 틱까지 멈춥니다(<a href="ch08.html">8장</a>). 격리되지 않은 나머지 CPU를 <strong>하우스키핑 CPU</strong>라고 부르며, 특정 CPU에 묶이지 않은 커널 스레드와 타이머 같은 잡무는 하우스키핑 CPU에서 처리됩니다. 시스템 실행 중에 같은 효과를 얻으려면 cgroup cpuset의 <code>cpuset.cpus.partition</code> 파일에 <code>isolated</code>를 씁니다(<a href="ch22.html">22장</a>).</p>
+<p><strong>코어 스케줄링.</strong> SMT 형제는 연산 장치와 캐시를 같이 쓰므로, 한 스레드에서 실행되는 코드가 형제 스레드의 데이터를 부채널로 엿볼 수 있습니다. 이런 취약점이 여러 번 발견되었고, <a href="https://docs.kernel.org/admin-guide/hw-vuln/core-scheduling.html" rel="noopener" target="_blank">MDS와 L1TF</a>가 그 예입니다. SMT를 끄면 이런 공격을 완전히 막을 수 있지만 처리량이 줄어듭니다. 코어 스케줄링은 태스크에 <strong>쿠키</strong>를 붙이고(<code>prctl(PR_SCHED_CORE, ...)</code>), 한 코어의 형제 스레드들이 같은 쿠키를 가진 태스크만 동시에 실행하게 합니다. 형제 스레드에서 함께 실행할 수 있는 태스크가 없으면 그 형제 스레드를 일부러 놀립니다. 이를 위해 형제 스레드들의 런큐는 락 하나를 같이 쓰고, 다음에 실행할 태스크를 함께 고릅니다. 런큐 락을 잡는 코드가 4장에서 본 <code>rq_lock()</code>을 거치는 덕분에, 코어 스케줄링이 켜져 있으면 이 함수가 런큐 자신의 락 대신 형제 스레드들이 같이 쓰는 락을 잡을 수 있습니다.</p>
 <div class="history"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-branch"></use></svg>변천사</div>
 <dl>
 <dt>3.8 · 2013</dt>
 <dd>
-자동 NUMA 균형의 토대가 들어옵니다.
+<a href="https://kernelnewbies.org/Linux_3.8" rel="noopener" target="_blank">자동 NUMA 균형</a>의 토대가 되는 코드가 메인라인에 합쳐집니다.
 </dd>
 <dt>4.7 · 2016</dt>
 <dd>
-스케줄러의 이용률을 직접 쓰는 주파수 조절기 schedutil.
+스케줄러가 계산한 이용률을 직접 써서 주파수를 정하는 조절기 <a href="https://kernelnewbies.org/Linux_4.7" rel="noopener" target="_blank">schedutil</a>이 생깁니다.
 </dd>
 <dt>5.0 · 2019</dt>
 <dd>
-에너지 인지 스케줄링(EAS).
+<a href="https://kernelnewbies.org/Linux_5.0" rel="noopener" target="_blank">에너지 인지 스케줄링</a>(EAS)이 병합되어, 크기가 다른 코어가 섞인 시스템에서 에너지를 덜 쓰는 CPU를 고를 수 있게 됩니다.
 </dd>
 <dt>5.14 · 2021</dt>
 <dd>
-코어 스케줄링. SMT를 켠 채 신뢰하지 않는 태스크를 같은 코어에 올리지 않습니다.
+<a href="https://kernelnewbies.org/Linux_5.14" rel="noopener" target="_blank">코어 스케줄링</a>이 추가됩니다. SMT를 켠 채로, 서로 신뢰하지 않는 태스크가 한 코어에서 동시에 실행되지 않게 합니다.
 </dd>
 <dt>6.10 · 2024</dt>
 <dd>
-부하 분산 함수들이 <code>sched_balance_*</code>로 이름이 바뀝니다.
+부하 분산 함수들의 이름이 <code>sched_balance_*</code> 형식으로 바뀝니다.
 </dd>
 <dt>7.2 · 2026</dt>
 <dd>
-캐시 인지 스케줄링(<code>CONFIG_SCHED_CACHE</code>).
+캐시 인지 스케줄링(<code>CONFIG_SCHED_CACHE</code>)이 커널에 포함됩니다.
 </dd>
 </dl>
 </div>
@@ -1077,45 +1076,45 @@ se.nr_migrations                             :                   37</code></pre>
 <section class="level2" id="summary">
 <h2>정리<a aria-label="이 절의 링크" class="anchor" href="#summary">#</a></h2>
 <ul>
-<li>태스크의 CPU는 깨울 때 한 번 정해지고, 부하 분산이 나중에 바로잡습니다. 두 결정 모두 "퍼뜨릴 것인가, 모을 것인가"를 저울질합니다.</li>
-<li>스케줄 도메인은 CPU 사이의 거리를 SMT, MC, PKG, NUMA의 계층으로 나타냅니다. 가까운 단계일수록 자주 균형을 맞춥니다.</li>
-<li>깨울 때는 후보를 <code>prev_cpu</code>와 깨우는 CPU로 줄이고, 그 LLC 안에서 놀고 있는 CPU를 찾습니다. 탐색에는 상한이 있습니다.</li>
-<li>PELT는 태스크의 최근 활동을 32ms 반감기의 감쇠 합으로 추적합니다. <code>util_avg</code>는 배치와 주파수 선택에, <code>load_avg</code>는 분산에 쓰입니다.</li>
-<li>부하 분산은 끌어오기입니다. 가장 바쁜 그룹의 가장 바쁜 런큐에서, 친화성이 허락하고 캐시가 식은 태스크를 가져옵니다.</li>
-<li>코어 크기가 다르면 용량과 이용률을 견주어 들어맞는 CPU를 고르고, 여유가 있을 때는 에너지 모델로 고릅니다.</li>
-<li>NUMA 균형은 힌트 폴트로 태스크가 쓰는 메모리의 위치를 알아내 태스크와 페이지를 서로 가까이 옮깁니다.</li>
-<li>캐시 인지 스케줄링은 한 프로세스의 스레드를 한 LLC에 모으는 쪽으로 부하 분산을 기울입니다.</li>
+<li>태스크가 실행될 CPU는 깨울 때 한 번 정해지고, 그 결정이 실제 부하와 맞지 않게 되면 부하 분산이 바로잡습니다. 두 결정 모두 태스크를 퍼뜨릴지 모을지를 따져서 내립니다.</li>
+<li>스케줄 도메인은 CPU 사이의 거리를 SMT, MC, PKG, NUMA의 계층으로 나타냅니다. 범위가 좁은 도메인일수록 자주 균형을 맞춥니다.</li>
+<li>깨우기 경로는 탐색을 짧게 끝냅니다. 후보는 <code>prev_cpu</code>와 깨우는 CPU 둘뿐이고, 놀고 있는 CPU는 후보와 LLC를 같이 쓰는 CPU들에서만 찾으며, 훑는 CPU 수에도 상한을 둡니다.</li>
+<li>PELT는 태스크의 최근 활동을 32ms 반감기의 감쇠 합으로 추적합니다. 배치와 주파수 선택에는 <code>util_avg</code>를 쓰고, 부하 분산에서 그룹끼리 비교할 때는 <code>load_avg</code>를 씁니다.</li>
+<li>부하 분산에서는 한가한 CPU가 태스크를 끌어옵니다. 이 CPU는 가장 바쁜 그룹의 가장 바쁜 런큐에서, 친화성이 허락하고 캐시가 식은 태스크를 가져옵니다.</li>
+<li>코어 크기가 다르면 용량과 이용률을 비교해 태스크가 들어맞는 CPU를 고르고, 과이용 상태가 아닐 때는 에너지 모델로 고릅니다.</li>
+<li>자동 NUMA 균형은 힌트 폴트로 태스크의 메모리가 어느 노드에 있는지 알아내, 태스크와 페이지가 같은 노드에 있도록 둘 중 하나를 옮깁니다.</li>
+<li>캐시 인지 스케줄링은 프로세스마다 스레드가 가장 많이 실행된 LLC를 선호 LLC로 정하고, 두 LLC의 이용률이 허락하는 동안 부하 분산이 스레드를 그 LLC에 모으게 합니다.</li>
 </ul>
 </section>
 <section class="level2" id="quiz">
 <h2>확인 문제<a aria-label="이 절의 링크" class="anchor" href="#quiz">#</a></h2>
 <div class="quiz"><div class="q"><div class="q-body">
-<p>16코어 머신에서 <code>make -j4</code>를 돌리는데 컴파일러 프로세스들이 CPU를 자주 옮겨 다닙니다. <code>fork</code>로 만들어진 직후의 배치와, 디스크 I/O에서 깨어날 때의 배치는 <code>select_task_rq_fair()</code>의 어느 길로 갑니까?</p>
+<p>16코어 머신에서 <code>make -j4</code>를 돌리는데 컴파일러 프로세스들이 CPU를 자주 옮겨 다닙니다. <code>fork</code>로 만들어진 직후의 배치와, 디스크 I/O에서 깨어날 때의 배치는 <code>select_task_rq_fair()</code>의 어느 길을 거칩니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>fork</code>와 <code>exec</code>는 느린 길입니다. 도메인에 <code>SD_BALANCE_FORK</code>, <code>SD_BALANCE_EXEC</code>가 서 있어 <code>sd</code>가 잡히고, <code>sched_balance_find_dst_cpu()</code>가 넓은 범위에서 가장 한가한 CPU를 찾습니다. 새 태스크는 캐시가 식어 있으므로 멀리 가도 잃을 것이 없습니다. I/O에서 깨어나는 것은 빠른 길입니다. <code>wake_affine()</code>이 <code>prev_cpu</code>와 깨우는 CPU 가운데 하나를 고르고, <code>select_idle_sibling()</code>이 그 CPU의 LLC 안에서 놀고 있는 CPU를 찾습니다. 16코어가 LLC 하나를 같이 쓴다면 놀고 있는 CPU가 많으므로 깨어날 때마다 다른 CPU로 갈 수 있습니다.</p>
+<p><code>fork</code>와 <code>exec</code>의 배치는 느린 길을 거칩니다. 도메인에 <code>SD_BALANCE_FORK</code>, <code>SD_BALANCE_EXEC</code> 플래그가 설정되어 있어 도메인 루프에서 <code>sd</code>가 정해지고, <code>sched_balance_find_dst_cpu()</code>가 넓은 범위에서 가장 한가한 CPU를 찾습니다. 새 태스크에는 아직 캐시에 남아 있는 데이터가 없으므로, 어느 CPU에 배치되어도 다시 읽어 와야 할 데이터가 늘지 않습니다. I/O에서 깨어날 때는 빠른 길을 거칩니다. <code>wake_affine()</code>이 <code>prev_cpu</code>와 깨우는 CPU를 비교해 후보를 정하면, <code>select_idle_sibling()</code>은 후보와 LLC를 같이 쓰는 CPU들을 훑어 놀고 있는 CPU를 찾습니다. 16코어가 LLC 하나를 같이 쓴다면 16코어 모두가 탐색 대상이고, 그 가운데 놀고 있는 CPU가 많으므로 태스크는 깨어날 때마다 다른 CPU에 배치될 수 있습니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p>100ms 동안 CPU를 꽉 채워 쓰던 태스크가 64ms 동안 잠들었다 깨어났습니다. 깨어난 직후의 <code>util_avg</code>는 잠들기 전의 대략 몇 분의 일입니까? 스케줄러가 이 태스크를 작은 태스크로 오해하지 않게 하는 장치는 무엇입니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>PELT의 반감기가 32ms이므로 64ms 뒤에는 약 4분의 1입니다. 이 값만 보면 큰 태스크가 작아 보여, 작은 코어에 놓이거나 낮은 주파수를 받을 수 있습니다. <code>util_est</code>가 잠들기 직전의 이용률을 기억하고 있고, <code>task_util_est()</code>는 <code>util_avg</code>와 <code>util_est</code> 가운데 큰 값을 돌려주므로 배치와 주파수 결정은 잠들기 전의 크기를 봅니다.</p>
+<p>PELT의 반감기가 32ms이므로 64ms 뒤에는 약 4분의 1이 됩니다. 이 값만 보면 큰 태스크가 작은 태스크처럼 보여, 작은 코어에 배치되거나 낮은 주파수로 실행될 수 있습니다. 이를 막는 장치가 <code>util_est</code>입니다. 태스크가 잠들 때의 이용률이 <code>util_est</code>에 남아 있고, <code>task_util_est()</code>가 <code>util_avg</code>와 <code>util_est</code>를 비교해 큰 값을 돌려주므로, 배치와 주파수 결정에는 잠들기 전의 이용률이 쓰입니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p><code>sched_balance_rq()</code>가 가장 바쁜 런큐를 찾았는데 태스크를 하나도 옮기지 못하는 경우를 <code>can_migrate_task()</code>의 조건으로 세 가지 들어 보세요. 그 뒤에 무슨 일이 일어납니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
 <ol type="1">
-<li>태스크들의 <code>cpus_ptr</code>에 이 CPU가 없는 경우(친화성). (2) 런큐의 태스크가 지금 실행 중인 것 하나뿐인 경우. (3) 남은 태스크가 모두 방금 실행되어 캐시가 따뜻한 경우. 실패하면 도메인의 <code>nr_balance_failed</code>가 올라갑니다. 이 값이 <code>cache_nice_tries</code>를 넘으면 다음 시도에서는 따뜻한 태스크도 옮기고, 그래도 안 되면 바쁜 CPU의 stop 태스크를 깨워 실행 중인 태스크를 밀어내는 액티브 밸런싱을 합니다. 친화성 때문이라면 같은 그룹의 다른 CPU로 대신 옮기는 길을 찾습니다.</li>
+<li>태스크들의 <code>cpus_ptr</code>에 태스크를 끌어오려는 CPU가 들어 있지 않은 경우(친화성). (2) 런큐에 지금 실행 중인 태스크 하나만 있는 경우. (3) 남은 태스크가 모두 방금 실행되어 캐시가 따뜻한 경우. 태스크를 옮기지 못하면 도메인의 <code>nr_balance_failed</code>가 늘어납니다. 이 값이 <code>cache_nice_tries</code>를 넘으면 다음 시도에서는 캐시가 따뜻한 태스크도 옮깁니다. 그래도 옮기지 못하면 바쁜 CPU의 stop 태스크를 깨워, 실행 중인 태스크를 선점해 옮기는 액티브 밸런싱을 합니다. 친화성 때문에 옮기지 못했다면, 같은 그룹에서 그 태스크를 받을 수 있는 다른 CPU를 찾아 그 CPU로 대신 옮기려 합니다.</li>
 </ol>
 </div></details></div><div class="q"><div class="q-body">
 <p>EAS는 왜 시스템이 과이용 상태가 되면 꺼집니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>EAS는 "태스크를 어디에 놓아도 필요한 만큼의 CPU 시간을 받는다"는 가정 위에서 에너지만 비교합니다. 그리고 PELT의 이용률이 태스크의 실제 요구를 나타낸다고 믿습니다. CPU가 꽉 차면 태스크는 원하는 만큼 돌지 못하므로 이용률이 요구보다 작게 측정되고, 그 숫자로 한 에너지 추정은 틀립니다. 그때는 에너지를 아끼는 것보다 놀고 있는 용량을 찾아 처리량을 지키는 것이 먼저이므로, 보통의 부하 분산과 <code>select_idle_sibling()</code> 경로로 돌아갑니다.</p>
+<p>EAS는 태스크를 어느 CPU에 놓아도 태스크가 필요한 만큼 CPU 시간을 받는다고 가정하고, 에너지만 비교합니다. 또 PELT의 이용률이 태스크가 실제로 요구하는 CPU 시간을 나타낸다고 봅니다. CPU가 꽉 차면 태스크는 원하는 만큼 실행되지 못하므로 이용률이 실제 요구보다 작게 측정되고, 그 값으로 한 에너지 추정은 틀립니다. 이때는 에너지를 아끼는 것보다 남는 용량이 있는 CPU를 찾아 처리량을 지키는 것이 먼저이므로, 스케줄러는 보통의 부하 분산과 <code>select_idle_sibling()</code> 경로로 돌아갑니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>스레드 4개가 같은 해시 테이블을 읽고 쓰는 프로세스가 LLC 둘(각 16 CPU)인 머신에서 돕니다. 다른 부하는 없습니다. 캐시 인지 스케줄링이 꺼져 있을 때와 켜져 있을 때 스레드의 배치는 어떻게 다릅니까?</p>
+<p>LLC가 2개이고 LLC마다 CPU가 16개인 머신에서, 한 프로세스의 스레드 4개가 같은 해시 테이블을 읽고 씁니다. 다른 부하는 없습니다. 캐시 인지 스케줄링이 꺼져 있을 때와 켜져 있을 때 스레드의 배치는 어떻게 다릅니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>꺼져 있으면 부하 분산이 두 LLC의 부하를 고르게 하려 하므로 스레드가 2개씩 나뉘는 쪽으로 갑니다. 한 LLC의 스레드가 고친 캐시 라인을 다른 LLC의 스레드가 읽을 때마다 캐시 미스가 납니다. 켜져 있으면 프로세스가 가장 많이 돈 LLC가 선호 LLC가 되고, <code>can_migrate_llc()</code>가 그쪽으로 가는 이동은 허용하고 나가는 이동은 막습니다. 스레드 4개의 이용률은 16 CPU인 LLC의 문턱(50%)에 못 미치므로 한 LLC에 모입니다. 다른 LLC는 비지만, 이 프로세스에는 그 편이 빠릅니다.</p>
+<p>꺼져 있으면 부하 분산이 두 LLC의 부하를 고르게 맞추려 하므로, 스레드는 LLC마다 2개씩 배치되기 쉽습니다. 그러면 한 LLC의 스레드가 고친 캐시 라인을 다른 LLC의 스레드가 읽을 때마다 캐시 미스가 납니다. 켜져 있으면 프로세스가 가장 오래 실행된 LLC가 선호 LLC가 됩니다. 스레드 4개의 이용률을 합쳐도 16 CPU인 LLC의 문턱(50%)에 못 미치므로, <code>can_migrate_llc()</code>가 선호 LLC로 가는 이동을 막거나 선호 LLC에서 나가는 이동을 허용하는 일은 생기지 않습니다. 따라서 다른 LLC에서 실행되던 스레드도 부하 분산을 거치며 선호 LLC로 옮겨져, 네 스레드가 한 LLC에 모입니다. 다른 LLC는 비지만, 이 프로세스는 이렇게 배치될 때 더 빨리 실행됩니다.</p>
 </div></details></div></div>
 
 
@@ -1135,7 +1134,7 @@ se.nr_migrations                             :                   37</code></pre>
 </dd>
 <dt>LLC<small>last level cache</small></dt>
 <dd>
-CPU들이 같이 쓰는 가장 바깥 단계의 캐시. 보통 L3.
+여러 CPU가 같이 쓰는 마지막 단계의 캐시. 보통 L3.
 </dd>
 <dt>PELT<small>per-entity load tracking</small></dt>
 <dd>
@@ -1143,7 +1142,7 @@ CPU들이 같이 쓰는 가장 바깥 단계의 캐시. 보통 L3.
 </dd>
 <dt>이용률<small>utilization</small></dt>
 <dd>
-태스크가 실제로 실행된 시간의 비율. 0–1024로 나타내고 CPU 용량과 같은 눈금이다.
+태스크가 실제로 실행된 시간의 비율. 0~1024로 나타내며 CPU 용량과 같은 눈금을 쓴다.
 </dd>
 <dt>util_est</dt>
 <dd>
@@ -1155,7 +1154,7 @@ CPU들이 같이 쓰는 가장 바깥 단계의 캐시. 보통 L3.
 </dd>
 <dt>용량<small>capacity</small></dt>
 <dd>
-CPU의 상대적 처리 능력. 가장 큰 코어가 1024.
+가장 큰 코어의 값을 1024로 정해 나타낸 CPU의 상대적 처리 능력.
 </dd>
 <dt>EAS<small>energy aware scheduling</small></dt>
 <dd>
@@ -1167,7 +1166,7 @@ CPU의 상대적 처리 능력. 가장 큰 코어가 1024.
 </dd>
 <dt>캐시 인지 스케줄링<small>cache aware scheduling</small></dt>
 <dd>
-같은 프로세스의 스레드를 한 LLC에 모으도록 부하 분산을 기울이는 기능.
+같은 프로세스의 스레드를 한 LLC에 모으도록 부하 분산의 판단을 조정하는 기능.
 </dd>
 <dt>코어 스케줄링<small>core scheduling</small></dt>
 <dd>
@@ -1179,9 +1178,10 @@ SMT 형제가 같은 쿠키의 태스크만 동시에 실행하게 하는 기능
 <h2>더 읽을거리<a aria-label="이 절의 링크" class="anchor" href="#more">#</a></h2>
 <ul>
 <li><a href="https://docs.kernel.org/scheduler/sched-domains.html" rel="noopener" target="_blank"><code>Documentation/scheduler/sched-domains.rst</code></a>: 도메인과 그룹, 균형을 맞추는 순서.</li>
-<li><a href="https://docs.kernel.org/scheduler/sched-capacity.html" rel="noopener" target="_blank"><code>Documentation/scheduler/sched-capacity.rst</code></a>: CPU 용량, 이용률, 주파수·용량 불변성.</li>
+<li><a href="https://docs.kernel.org/scheduler/sched-capacity.html" rel="noopener" target="_blank"><code>Documentation/scheduler/sched-capacity.rst</code></a>: CPU 용량, 이용률, 주파수 불변성과 용량 불변성.</li>
 <li><a href="https://docs.kernel.org/scheduler/sched-energy.html" rel="noopener" target="_blank"><code>Documentation/scheduler/sched-energy.rst</code></a>: 에너지 모델과 EAS의 판단 과정을 예제로 설명합니다.</li>
 <li><a href="https://docs.kernel.org/scheduler/schedutil.html" rel="noopener" target="_blank"><code>Documentation/scheduler/schedutil.rst</code></a>: PELT 신호와 schedutil의 관계.</li>
+<li><a href="https://lwn.net/Articles/531853/" rel="noopener" target="_blank">Per-entity load tracking</a>: PELT가 3.8에 들어올 때의 LWN 기사. 부하를 1ms 구간의 감쇠 합으로 재는 방식과 그 이유를 설명합니다.</li>
 <li><a href="https://docs.kernel.org/admin-guide/hw-vuln/core-scheduling.html" rel="noopener" target="_blank"><code>Documentation/admin-guide/hw-vuln/core-scheduling.rst</code></a>: 코어 스케줄링의 사용법과 한계.</li>
 <li><a href="https://docs.kernel.org/scheduler/sched-stats.html" rel="noopener" target="_blank"><code>Documentation/scheduler/sched-stats.rst</code></a>: <code>/proc/schedstat</code>의 필드.</li>
 </ul>
