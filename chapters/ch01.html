@@ -122,10 +122,10 @@
 <div class="ch-kicker"><span class="ch-no">01</span><span class="part">1부 · 태스크</span></div>
 <h1>fork: 한 번 부르고 두 번 돌아온다</h1>
 <p class="ch-sub">fork·vfork·clone이 kernel_clone()으로 모이는 길</p>
-<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 55분</span></div>
+<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 65분</span></div>
 <div class="ch-files"><span class="chip-label">읽는 소스</span><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/fork.c" target="_blank" rel="noopener">kernel/fork.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/kernel/process.c" target="_blank" rel="noopener">arch/x86/kernel/process.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/entry/entry_64.S" target="_blank" rel="noopener">arch/x86/entry/entry_64.S</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c" target="_blank" rel="noopener">kernel/sched/fair.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/mm/memory.c" target="_blank" rel="noopener">mm/memory.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/uapi/linux/sched.h" target="_blank" rel="noopener">include/uapi/linux/sched.h</a></div>
 </header><div class="lead">
-<p>C 함수는 한 번 부르면 한 번 돌아옵니다. <code>fork()</code>는 그렇지 않아 보입니다. 한 번 불렀는데 부모 프로세스에서 한 번, 새로 생긴 자식 프로세스에서 한 번 돌아오고, 반환값도 서로 다릅니다. 커널 안에 두 번 반환하는 함수가 있는 것은 아닙니다. 커널은 부모를 본뜬 태스크를 하나 만들고, 그 태스크가 방금 같은 시스템 콜에서 돌아오는 것처럼 보이도록 스택과 레지스터를 꾸며 둡니다. 이 장은 그 꾸밈이 v7.3 소스의 어느 줄에 있는지, 태스크 하나를 만들 때 무엇을 복사하고 무엇을 공유하는지 따라갑니다.</p>
+<p>C 함수는 한 번 부르면 한 번 돌아옵니다. <code>fork()</code>는 그렇지 않아 보입니다. 한 번 불렀는데 부모 프로세스에서 한 번, 새로 생긴 자식 프로세스에서 한 번 돌아오고, 반환값도 서로 다릅니다. 하지만 커널 안에 두 번 반환하는 함수는 없습니다. 커널은 부모를 본뜬 태스크를 하나 만든 뒤, 이 태스크도 부모와 함께 시스템 콜에서 돌아오는 것처럼 보이도록 스택과 레지스터를 꾸며 둡니다. 이 장은 v7.3 소스에서 자식의 스택을 꾸미는 코드를 찾고, 태스크 하나를 만들 때 무엇을 복사하고 무엇을 공유하는지 따라갑니다.</p>
 </div>
 <div class="goals"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-search"></use></svg>이 장에서 답하는 질문</div>
 <ul>
@@ -139,7 +139,7 @@
 </div>
 <section class="level2" id="returns-twice">
 <h2><span class="sec-n">1.1</span>한 번 부르고 두 번 돌아온다<a aria-label="이 절의 링크" class="anchor" href="#returns-twice">#</a></h2>
-<p><code>fork()</code>는 자신을 부른 프로세스를 복제하는 시스템 콜입니다. 복제가 끝나면 프로세스가 둘이 되고, 둘 다 <code>fork()</code> 바로 다음 줄에서 실행을 잇습니다. 둘을 구별하는 것은 반환값뿐입니다.</p>
+<p><code>fork()</code>는 자신을 부른 프로세스를 복제하는 시스템 콜입니다. 복제가 끝나면 프로세스가 둘이 되고, 둘 다 <code>fork()</code> 바로 다음 줄에서 실행을 잇습니다. 프로그램은 반환값만 보고 자신이 부모인지 자식인지 구별합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-file">fork.c</span><span class="code-ver">C</span></div><div class="sourceCode" id="cb1" name="fork.c"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><span class="pp">#include </span><span class="im">&lt;stdio.h&gt;</span></span>
 <span id="cb1-2"><span class="pp">#include </span><span class="im">&lt;sys/wait.h&gt;</span></span>
 <span id="cb1-3"><span class="pp">#include </span><span class="im">&lt;unistd.h&gt;</span></span>
@@ -156,7 +156,7 @@
 <span id="cb1-14">    wait<span class="op">(</span>NULL<span class="op">);</span></span>
 <span id="cb1-15">    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb1-16"><span class="op">}</span></span></code></pre></div></div>
-<p>부모에서는 <code>pid</code>에 자식의 PID가, 자식에서는 0이 들어 있습니다. 실패하면 자식은 생기지 않고 부모만 -1을 받습니다.</p>
+<p>부모 프로세스의 <code>pid</code>에는 자식의 PID가 들어 있고, 자식 프로세스의 <code>pid</code>에는 0이 들어 있습니다. <code>fork()</code>가 실패하면 자식은 생기지 않고 부모만 -1을 받습니다.</p>
 <figure class="fig" id="fig-fork-timeline"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 276" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>fork() 시간선: 부모가 시스템 콜 한 번으로 커널에 들어가고, 부모와 자식이 각각 한 번씩 유저 모드로 돌아온다. 부모는 자식의 PID를, 자식은 0을 받는다.</title>
 
@@ -198,18 +198,17 @@
   <text class="t-s tc-blue t-b" x="300" y="229">부모에서는 pid == 101</text>
   <text class="t-s tc-green t-b" x="520" y="229">자식에서는 pid == 0</text>
   <text class="t-s" x="126" y="249">두 태스크 모두 syscall 명령어 바로 다음에서 실행을 잇는다. 다른 것은 반환값 레지스터뿐이다.</text>
-</svg></div><figcaption><b>그림 1-1</b>커널에 들어가는 것은 부모 하나입니다. 나오는 것은 둘입니다. 자식은 시스템 콜에 들어간 적이 없지만, 들어갔다 나오는 것처럼 꾸며진 채로 첫 실행을 시작합니다.</figcaption></figure>
-<p>"두 번 돌아온다"를 풀어 보면 세 가지 일입니다.</p>
+</svg></div><figcaption><b>그림 1-1</b>시스템 콜로 커널에 진입하는 태스크는 부모 하나지만, 커널에서 유저 모드로 돌아오는 태스크는 부모와 자식 둘입니다. 자식은 시스템 콜을 부른 적이 없고, 커널이 시스템 콜에서 돌아오는 중인 것처럼 꾸며 둔 상태에서 첫 실행을 시작합니다.</figcaption></figure>
 <ol type="1">
-<li>부모는 보통의 시스템 콜처럼 커널에 들어갔다가 나옵니다. 반환값은 새 태스크의 PID입니다.</li>
-<li>그 사이에 커널은 부모를 본떠 새 <strong>태스크</strong>(task)를 만듭니다. 태스크는 커널이 스케줄하는 단위이고, 프로세스든 스레드든 커널 안에서는 <code>struct task_struct</code> 하나로 표현됩니다. 구조체의 내용은 <a href="ch02.html">2장</a>에서 봅니다.</li>
-<li>자식은 시스템 콜에 들어간 적이 없습니다. 커널은 자식의 커널 스택에 "시스템 콜을 마치고 유저 모드로 돌아가는 중"인 모습을 만들어 두고, 반환값 자리에 0을 써 둡니다. 스케줄러가 자식을 처음 고르면 자식은 그 모습을 따라 유저 모드로 나갑니다.</li>
+<li>부모는 다른 시스템 콜을 부를 때처럼 커널에 들어갔다가 유저 모드로 돌아옵니다. 이때 부모는 새 태스크의 PID를 반환값으로 받습니다.</li>
+<li>그 사이에 커널은 부모를 본떠 새 <strong>태스크</strong>(task)를 만듭니다. 태스크는 커널이 스케줄하는 단위이고, 프로세스든 스레드든 커널 안에서는 각각 <code>struct task_struct</code> 하나로 표현됩니다(<a href="ch02.html">2장</a>).</li>
+<li>자식은 시스템 콜을 부른 적이 없습니다. 커널은 자식의 커널 스택을 "시스템 콜을 마치고 유저 모드로 돌아가는 중"인 태스크의 스택처럼 꾸미고, 시스템 콜의 반환값으로 돌려줄 레지스터 값을 0으로 적어 둡니다. 스케줄러가 자식을 처음 실행하면, 자식은 이렇게 꾸며 둔 스택의 내용대로 유저 모드로 돌아갑니다.</li>
 </ol>
-<p>3번이 이 장의 중심입니다. 먼저 태스크가 만들어지는 길부터 따라갑니다.</p>
+<p>자식의 스택을 꾸미는 3번은 <a href="#first-run">자식의 첫 실행 절</a>에서 자세히 보고, 먼저 태스크를 만드는 코드 경로부터 따라갑니다.</p>
 </section>
 <section class="level2" id="kernel-clone">
 <h2><span class="sec-n">1.2</span>네 개의 시스템 콜, 하나의 함수<a aria-label="이 절의 링크" class="anchor" href="#kernel-clone">#</a></h2>
-<p>리눅스에는 태스크를 만드는 시스템 콜이 넷 있습니다. <code>fork</code>, <code>vfork</code>, <code>clone</code>, <code>clone3</code>입니다. 넷은 인자를 받는 방식만 다르고, 하는 일은 같습니다. 인자를 <code>struct kernel_clone_args</code>에 채워 <code>kernel_clone()</code>을 부릅니다.</p>
+<p>리눅스에는 태스크를 만드는 시스템 콜이 <code>fork</code>, <code>vfork</code>, <code>clone</code>, <code>clone3</code> 네 개 있습니다. 네 시스템 콜은 인자를 받는 방식이 서로 다르지만, 모두 <code>struct kernel_clone_args</code>를 채운 뒤 <code>kernel_clone()</code>을 부릅니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/fork.c#L2862" rel="noopener" target="_blank">kernel/fork.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/fork.c" data-line="2862" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1">SYSCALL_DEFINE0<span class="op">(</span>fork<span class="op">)</span></span>
 <span id="cb2-2"><span class="op">{</span></span>
 <span id="cb2-3"><span class="pp">#ifdef CONFIG_MMU</span></span>
@@ -233,7 +232,7 @@
 <span id="cb2-21"></span>
 <span id="cb2-22">    <span class="cf">return</span> kernel_clone<span class="op">(&amp;</span>args<span class="op">);</span></span>
 <span id="cb2-23"><span class="op">}</span></span></code></pre></div></div>
-<p><code>fork</code>는 플래그가 하나도 없습니다. 아무것도 공유하지 않고 전부 복사하라는 뜻입니다. 정한 것은 <code>exit_signal</code> 하나로, 자식이 끝나면 부모에게 <code>SIGCHLD</code>를 보내라는 뜻입니다. <code>vfork</code>는 여기에 플래그 둘을 더합니다. <code>CLONE_VM</code>은 주소 공간을 복사하지 말고 같이 쓰라는 뜻이고, <code>CLONE_VFORK</code>는 자식이 그 주소 공간에서 손을 뗄 때까지 부모를 재우라는 뜻입니다.</p>
+<p>플래그를 넘기지 않는 <code>fork</code>에서는 커널이 자원을 하나도 공유하지 않고 전부 복사합니다. <code>fork</code>는 <code>exit_signal</code> 필드 하나만 <code>SIGCHLD</code>로 채워, 자식이 끝나면 부모가 이 시그널을 받게 합니다. <code>vfork</code>는 여기에 플래그 둘을 더합니다. <code>CLONE_VM</code>은 주소 공간을 복사하지 않고 자식과 부모가 같은 주소 공간을 쓰게 하는 플래그입니다. <code>CLONE_VFORK</code>가 있으면 커널은 부모를 재워 두었다가, 자식이 그 주소 공간을 더는 쓰지 않게 되면 깨웁니다.</p>
 <figure class="fig" id="fig-clone-family"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 412" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>fork, vfork, clone, clone3 시스템 콜과 커널 내부의 kernel_thread, user_mode_thread가 모두 kernel_clone_args를 채워 kernel_clone()으로 모인다. kernel_clone()은 copy_process(), wake_up_new_task()를 차례로 부른다.</title>
 
@@ -303,20 +302,20 @@
   <text class="t-code" x="470" y="340">return nr;  /* pid_vnr(pid) */</text>
 
   <text class="t-s mid" x="380" y="398">io_uring 워커를 만드는 create_io_thread()와 fork_idle()은 copy_process()를 직접 부른다</text>
-</svg></div><figcaption><b>그림 1-2</b>태스크를 만드는 길은 모두 <code>kernel_clone()</code>으로 모입니다. 커널 스레드도 같은 길을 씁니다. 차이는 <code>kernel_clone_args</code>에 무엇을 적어 넘기느냐뿐입니다.</figcaption></figure>
-<p><code>clone</code>은 플래그를 호출하는 쪽이 정합니다. 32비트 플래그 인자의 아래 8비트(<code>CSIGNAL</code>)는 <code>exit_signal</code>로, 나머지는 <code>flags</code>로 갈라 담습니다. <code>clone3</code>는 인자를 레지스터가 아니라 구조체로 받습니다. 뒤의 <a href="#clone3">clone3 절</a>에서 다룹니다.</p>
-<p>그림 아래쪽의 <code>kernel_thread()</code>는 커널이 자기 일을 시킬 스레드를 만들 때 씁니다. 유저 프로세스와 커널 스레드가 같은 함수로 만들어집니다(<a href="ch02.html">2장</a>).</p>
+</svg></div><figcaption><b>그림 1-2</b>태스크를 만드는 시스템 콜 네 개와 커널 스레드를 만드는 <code>kernel_thread()</code>가 모두 같은 <code>kernel_clone()</code>을 부릅니다. 호출하는 쪽은 <code>kernel_clone_args</code>를 채우는 내용으로만 서로 구별되며, 그림의 각 상자에 그 내용을 적었습니다.</figcaption></figure>
+<p><code>clone</code>을 쓰면 호출하는 프로그램이 플래그를 직접 정합니다. 커널은 32비트 플래그 인자의 아래 8비트(<code>CSIGNAL</code>)를 <code>exit_signal</code>에 넣고, 나머지 비트를 <code>flags</code>에 넣습니다. <code>clone3</code>는 인자를 레지스터 대신 구조체로 받습니다(뒤의 <a href="#clone3">clone3 절</a>).</p>
+<p>그림 아래쪽의 <code>kernel_thread()</code>는 커널이 자기 일을 맡길 스레드를 만들 때 부르는 함수입니다. 이 함수도 <code>kernel_clone()</code>을 부르므로, 유저 프로세스와 커널 스레드는 같은 함수로 만들어집니다(<a href="ch02.html">2장</a>).</p>
 <div class="callout note"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-book"></use></svg>참고 · C 라이브러리의 fork()는 fork 시스템 콜을 부르지 않는다</div>
-<p>glibc의 <code>fork()</code> 함수는 <code>clone</code>을 부릅니다. 넘기는 플래그는 <code>CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID | SIGCHLD</code>입니다. 자식의 스레드 ID를 자식 쪽 메모리에 적어 두려는 플래그 둘이 더해졌을 뿐, 공유하는 자원이 없다는 점은 <code>fork</code>와 같습니다. arm64 같은 아키텍처의 64비트 시스템 콜 표(<code>scripts/syscall.tbl</code>)에는 <code>fork</code>와 <code>vfork</code>가 아예 없고 <code>clone</code>과 <code>clone3</code>만 있습니다.</p>
+<p><a href="https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/unix/sysv/linux/arch-fork.h;hb=glibc-2.42#l37" rel="noopener" target="_blank">glibc의 <code>fork()</code> 함수</a>는 <code>CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID | SIGCHLD</code> 플래그로 <code>clone</code> 시스템 콜을 부릅니다. 앞의 두 플래그는 자식의 스레드 ID를 자식 쪽 메모리에 적어 두는 데만 쓰입니다. 이 호출로 생긴 자식도 <code>fork</code> 시스템 콜로 만든 자식처럼 부모와 자원을 하나도 공유하지 않습니다. arm64 같은 아키텍처의 64비트 시스템 콜 표(<code>scripts/syscall.tbl</code>)에는 <code>fork</code>와 <code>vfork</code>가 아예 없고 <code>clone</code>과 <code>clone3</code>만 있습니다.</p>
 </div>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>프로그램이 실제로 어떤 시스템 콜로 태스크를 만드는지는 <code>strace</code>로 봅니다. <code>-f</code>는 새로 생긴 자식까지 따라가라는 옵션입니다.</p>
+<p><code>strace</code>로 <code>./fork</code>를 실행하면, 이 프로그램이 태스크를 만들 때 실제로 부르는 시스템 콜이 출력됩니다. <code>-f</code> 옵션은 <code>strace</code>가 새로 생긴 자식 프로세스까지 추적하게 합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ strace -f -e trace=fork,vfork,clone,clone3 ./fork
 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, child_tidptr=0x7f...) = 41172
 ...</code></pre></div>
-<p><code>flags</code>에 <code>CLONE_VM</code>이 없으니 주소 공간을 따로 갖는 프로세스가 생긴 것입니다. 같은 명령을 스레드를 만드는 프로그램에 걸면 <code>CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|...</code>가 붙은 <code>clone3</code>가 보입니다.</p>
+<p><code>flags</code>에 <code>CLONE_VM</code>이 없으므로, 이 호출은 주소 공간을 따로 갖는 프로세스를 만들었습니다. 스레드를 만드는 프로그램을 같은 명령으로 추적하면 <code>CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|...</code>가 붙은 <code>clone3</code>가 보입니다.</p>
 </div>
-<p><code>kernel_clone()</code>의 뼈대는 이렇습니다.</p>
+<p>아래 인용에서는 <code>kernel_clone()</code>의 주요 흐름과 관계없는 줄을 <code>/* ... */</code>로 생략했습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/fork.c#L2727" rel="noopener" target="_blank">kernel/fork.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/fork.c" data-line="2727" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1">pid_t kernel_clone<span class="op">(</span><span class="kw">struct</span> kernel_clone_args <span class="op">*</span>args<span class="op">)</span></span>
 <span id="cb4-2"><span class="op">{</span></span>
 <span id="cb4-3">    u64 clone_flags <span class="op">=</span> args<span class="op">-&gt;</span>flags<span class="op">;</span></span>
@@ -350,19 +349,18 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <span id="cb4-31">    put_pid<span class="op">(</span>pid<span class="op">);</span></span>
 <span id="cb4-32">    <span class="cf">return</span> nr<span class="op">;</span></span>
 <span id="cb4-33"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 세 군데입니다.</p>
 <ul>
-<li>일은 둘로 나뉩니다. <code>copy_process()</code>가 태스크를 <strong>만들고</strong>, <code>wake_up_new_task()</code>가 <strong>깨웁니다</strong>. 만드는 동안 새 태스크는 실행될 수 없는 상태로 남아 있습니다.</li>
-<li>마지막 줄의 <code>return nr</code>이 부모가 받는 반환값입니다. <code>pid_vnr()</code>은 부모가 속한 PID 네임스페이스에서 본 번호를 돌려줍니다(<a href="ch22.html">22장</a>).</li>
-<li>자식이 받을 0은 이 함수에 없습니다. 자식은 이 함수에서 돌아오지 않기 때문입니다.</li>
+<li><code>copy_process()</code>가 태스크를 <strong>만들고</strong>, <code>wake_up_new_task()</code>가 그 태스크를 <strong>깨웁니다</strong>. 새 태스크는 만들어지는 동안 실행될 수 없는 상태로 있다가, <code>wake_up_new_task()</code>가 깨운 뒤에야 실행될 수 있습니다.</li>
+<li>마지막 줄의 <code>return nr</code>이 부모에게 자식의 PID 번호를 돌려줍니다. <code>nr</code>은 <code>pid_vnr()</code>이 계산한 값으로, 부모가 속한 PID 네임스페이스에서 쓰는 번호입니다(<a href="ch22.html">22장</a>).</li>
+<li>자식이 받을 0은 이 함수 어디에도 없습니다. 자식은 <code>kernel_clone()</code>을 부르지도, 이 함수에서 돌아오지도 않습니다.</li>
 </ul>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>많은 책과 블로그가 이 함수를 <code>do_fork()</code>라고 부릅니다. 이 이름은 <code>_do_fork()</code>를 거쳐 v5.10에서 <code>kernel_clone()</code>으로 바뀌었습니다. 인자도 달라졌습니다. 예전에는 <code>clone_flags</code>, <code>stack_start</code>, <code>stack_size</code>, <code>parent_tidptr</code> 같은 값을 하나씩 넘겼지만, 지금은 <code>struct kernel_clone_args</code> 포인터 하나만 넘깁니다.</p>
+<p>많은 책과 블로그가 이 함수를 <code>do_fork()</code>라고 부릅니다. 이 이름은 <code>_do_fork()</code>를 거쳐 <a href="https://github.com/torvalds/linux/commit/cad6967ac10843a70842cd39c7b53412901dd21f" rel="noopener" target="_blank">v5.10에서 <code>kernel_clone()</code>으로 바뀌었습니다</a>. 인자도 달라졌습니다. 예전에는 <code>clone_flags</code>, <code>stack_start</code>, <code>stack_size</code>, <code>parent_tidptr</code> 같은 값을 하나씩 넘겼지만, 지금은 <code>struct kernel_clone_args</code> 포인터 하나만 넘깁니다.</p>
 </div>
 </section>
 <section class="level2" id="copy-process">
 <h2><span class="sec-n">1.3</span>copy_process(): 태스크를 조립하는 순서<a aria-label="이 절의 링크" class="anchor" href="#copy-process">#</a></h2>
-<p><code>copy_process()</code>는 600줄이 넘는 함수지만 하는 일은 한 문장입니다. 부모의 <code>task_struct</code>를 통째로 복사한 다음, 그대로 두면 안 되는 부분을 하나씩 고칩니다.</p>
+<p><code>copy_process()</code>는 600줄이 넘는 함수지만, 하는 일을 요약하면 간단합니다. 부모의 <code>task_struct</code>를 통째로 복사한 다음, 자식에게 그대로 물려주면 안 되는 부분을 하나씩 고칩니다.</p>
 <figure class="fig" id="fig-copy-process-stages"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 566" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>copy_process()의 단계: 플래그 검사, dup_task_struct, 자격 증명과 한도 검사, sched_fork, 플래그에 따라 공유하거나 복사하는 자원들, 네임스페이스, copy_thread, PID 할당, cgroup 확인, 마지막으로 tasklist_lock을 쥐고 태스크 목록에 연결한다. 실패하면 역순으로 되돌린다.</title>
 
@@ -440,12 +438,12 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 
   <text class="t-s tc-red" x="20" y="540">↑ 어디서든 실패하면 goto로 내려가 그때까지 한 일을 역순으로 되돌린다</text>
   <text class="t-s tc-green end" x="740" y="540">연결을 시작하면 더는 실패하지 않는다</text>
-</svg></div><figcaption><b>그림 1-3</b><code>copy_process()</code>의 큰 단계. 보라색 묶음은 플래그에 따라 공유하거나 복사하는 자원입니다. 새 태스크는 맨 마지막 단계에 가서야 다른 태스크의 눈에 보입니다.</figcaption></figure>
-<p><strong>플래그 검사.</strong> 함수는 말이 안 되는 플래그 조합부터 거릅니다. <code>CLONE_THREAD</code>(같은 스레드 그룹에 넣기)는 <code>CLONE_SIGHAND</code>(시그널 핸들러 공유)를 요구하고, <code>CLONE_SIGHAND</code>는 <code>CLONE_VM</code>을 요구합니다. 주소 공간이 다른데 핸들러 표를 같이 쓰면 핸들러 주소가 한쪽에서는 엉뚱한 곳을 가리키기 때문입니다.</p>
-<p><strong><code>dup_task_struct()</code>.</strong> <code>task_struct</code>와 커널 스택을 새로 할당하고 부모의 <code>task_struct</code>를 그대로 복사합니다. 이 시점의 자식은 포인터까지 부모와 똑같은 복사본입니다. <code>mm</code>, <code>files</code>, <code>fs</code> 같은 포인터가 부모의 구조체를 그대로 가리킵니다.</p>
-<p><strong>자격 증명과 한도.</strong> <code>copy_creds()</code>가 자격 증명을 마련하고, 태스크 수 한도를 넘는지 봅니다. <a href="#limits">한도 절</a>에서 다시 봅니다.</p>
-<p><strong><code>sched_fork()</code>.</strong> 자식의 상태를 <code>TASK_NEW</code>로 둡니다. 이 상태의 태스크는 런큐에 오를 수 없고 시그널로도 깨울 수 없습니다. 조립이 끝나기 전에 누가 실행해 버리는 일을 막는 장치입니다. 우선순위와 스케줄링 클래스도 여기서 정해집니다(<a href="ch04.html">4장</a>).</p>
-<p><strong>자원.</strong> 이제 부모를 가리키고 있는 포인터들을 하나씩 처리합니다.</p>
+</svg></div><figcaption><b>그림 1-3</b><code>copy_process()</code>의 주요 단계. 보라색 묶음은 플래그에 따라 공유하거나 복사하는 자원입니다. 다른 태스크는 맨 마지막 단계가 끝나야 새 태스크를 PID나 태스크 목록으로 찾을 수 있습니다.</figcaption></figure>
+<p><strong>플래그 검사.</strong> <code>copy_process()</code>는 먼저 함께 쓸 수 없는 플래그 조합을 거부합니다. <code>CLONE_THREAD</code>(같은 스레드 그룹에 넣기)는 <code>CLONE_SIGHAND</code>(시그널 핸들러 공유)를 요구하고, <code>CLONE_SIGHAND</code>는 <code>CLONE_VM</code>을 요구합니다. 두 태스크의 주소 공간이 다른데 시그널 핸들러 표를 같이 쓰면, 표에 적힌 핸들러 주소가 한쪽 주소 공간에서는 엉뚱한 곳을 가리키기 때문입니다.</p>
+<p><strong><code>dup_task_struct()</code>.</strong> 이 함수는 <code>task_struct</code>와 커널 스택을 새로 할당하고, 부모의 <code>task_struct</code>를 그대로 복사합니다. 이 시점의 자식은 포인터 값까지 부모와 똑같은 복사본이어서, <code>mm</code>, <code>files</code>, <code>fs</code> 같은 포인터가 아직 부모의 구조체를 가리킵니다.</p>
+<p><strong>자격 증명과 한도.</strong> <code>copy_creds()</code>가 자식의 자격 증명을 마련하면, 바로 이어서 <code>copy_process()</code>가 태스크 수 한도를 검사합니다(<a href="#limits">한도 절</a>).</p>
+<p><strong><code>sched_fork()</code>.</strong> 이 함수는 자식의 상태를 <code>TASK_NEW</code>로 둡니다. 조립이 끝나기 전에 다른 코드가 이 태스크를 실행하지 못하도록, 이 상태의 태스크는 런큐에 넣을 수 없고 시그널로도 깨울 수 없게 되어 있습니다. 자식의 우선순위와 스케줄링 클래스도 <code>sched_fork()</code>가 정합니다(<a href="ch04.html">4장</a>).</p>
+<p><strong>자원.</strong> 다음 단계에서는 아직 부모의 구조체를 가리키고 있는 포인터를 자원별로 하나씩 처리합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/fork.c#L2304" rel="noopener" target="_blank">kernel/fork.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/fork.c" data-line="2304" id="cb5"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb5-1">    retval <span class="op">=</span> copy_semundo<span class="op">(</span>clone_flags<span class="op">,</span> p<span class="op">);</span></span>
 <span id="cb5-2">    <span class="cf">if</span> <span class="op">(</span>retval<span class="op">)</span></span>
 <span id="cb5-3">        <span class="cf">goto</span> bad_fork_cleanup_security<span class="op">;</span></span>
@@ -475,18 +473,18 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <span id="cb5-27">    retval <span class="op">=</span> copy_thread<span class="op">(</span>p<span class="op">,</span> args<span class="op">);</span></span>
 <span id="cb5-28">    <span class="cf">if</span> <span class="op">(</span>retval<span class="op">)</span></span>
 <span id="cb5-29">        <span class="cf">goto</span> bad_fork_cleanup_io<span class="op">;</span></span></code></pre></div></div>
-<p><code>copy_*()</code> 함수들은 생김새가 같습니다. 해당 플래그가 서 있으면 부모 구조체의 참조 카운트만 올리고 끝냅니다. 없으면 새 구조체를 할당해 내용을 복사하고 자식의 포인터를 그쪽으로 돌립니다. 예를 들어 <code>copy_files()</code>는 <code>CLONE_FILES</code>가 있으면 <code>atomic_inc(&amp;oldf-&gt;count)</code> 한 줄이고, 없으면 <code>dup_fd()</code>로 파일 디스크립터 표를 복제합니다. 프로세스와 스레드의 차이는 이 함수들이 어느 가지를 타느냐로 정해집니다. 플래그와 구조체의 대응은 <a href="ch02.html">2장</a>에 표로 정리했습니다.</p>
-<p><code>copy_namespaces()</code>만은 방향이 반대입니다. 기본이 공유이고, <code>CLONE_NEWPID</code> 같은 <code>CLONE_NEW*</code> 플래그가 있을 때 새로 만듭니다.</p>
-<p><strong><code>copy_thread()</code>.</strong> 자식이 처음 실행될 때 쓸 레지스터와 스택을 꾸밉니다. 아키텍처마다 따로 구현합니다. <a href="#first-run">다음 절</a>의 주제입니다.</p>
-<p><strong>PID.</strong> <code>alloc_pid()</code>가 번호를 받습니다. <code>CLONE_PIDFD</code>가 있으면 그 PID를 가리키는 파일 디스크립터도 여기서 준비합니다.</p>
-<p><strong>cgroup.</strong> <code>cgroup_can_fork()</code>가 cgroup 한도를 확인합니다. 이어 <code>sched_cgroup_fork()</code>가 자식을 지금 CPU의 런큐에 일단 배정합니다.</p>
-<p><strong>연결.</strong> 여기까지 온 자식은 완성되었지만 아직 어디에도 연결되어 있지 않습니다. PID로 찾을 수도 없고 부모의 자식 목록에도 없습니다. 마지막 단계에서 <code>tasklist_lock</code>을 쓰기로 잡고 한꺼번에 연결합니다. 부모의 <code>children</code> 리스트와 전체 태스크 리스트에 넣고, <code>attach_pid()</code>로 PID에서 태스크를 찾을 수 있게 합니다. 락을 쥔 뒤 마지막 확인 두 가지(PID 네임스페이스가 닫히는 중인지, 부모에게 치명적 시그널이 와 있는지)를 통과하면 소스에 <code>/* No more failure paths after this point. */</code>라는 주석이 나옵니다. 그 아래에는 실패로 끝나는 길이 없습니다. 남에게 보이기 시작한 태스크를 거둬들이기는 훨씬 어렵기 때문에, 실패할 수 있는 일을 모두 앞에 몰아 둔 것입니다.</p>
+<p><code>copy_*()</code> 함수들은 모두 같은 방식으로 동작합니다. 해당 플래그가 켜져 있으면 부모 구조체의 참조 카운트만 올리고 끝냅니다. 플래그가 없으면 새 구조체를 할당해 부모 구조체의 내용을 복사하고, 자식의 포인터가 새 구조체를 가리키게 합니다. 예를 들어 <code>copy_files()</code>는 <code>CLONE_FILES</code>가 있으면 <code>atomic_inc(&amp;oldf-&gt;count)</code>만 실행하고, 없으면 <code>dup_fd()</code>로 파일 디스크립터 표를 복제합니다. 이 함수들이 어느 분기를 실행하느냐에 따라 새 태스크는 프로세스가 되기도 하고 스레드가 되기도 합니다. 플래그와 구조체의 대응은 <a href="ch02.html">2장</a>에 표로 정리했습니다.</p>
+<p><code>copy_namespaces()</code>만은 반대로 동작합니다. 플래그가 없으면 부모의 네임스페이스를 공유하고, <code>CLONE_NEWPID</code> 같은 <code>CLONE_NEW*</code> 플래그가 있을 때만 네임스페이스를 새로 만듭니다.</p>
+<p><strong><code>copy_thread()</code>.</strong> 자식이 처음 실행될 때 쓸 레지스터와 스택을 꾸밉니다. 아키텍처마다 구현이 따로 있으며, 자세한 내용은 <a href="#first-run">다음 절</a>에서 봅니다.</p>
+<p><strong>PID.</strong> <code>alloc_pid()</code>가 자식에게 줄 PID 번호를 할당합니다. <code>CLONE_PIDFD</code>가 있으면 그 PID를 가리키는 파일 디스크립터도 여기서 준비합니다.</p>
+<p><strong>cgroup.</strong> <code>cgroup_can_fork()</code>가 cgroup 한도를 확인합니다. 이어서 <code>sched_cgroup_fork()</code>가 자식을 일단 지금 CPU의 런큐에 배정합니다.</p>
+<p><strong>연결.</strong> 이 단계에서 자식은 완성되었지만 아직 어떤 자료구조에도 연결되어 있지 않습니다. 다른 태스크는 이 자식을 PID로 찾을 수 없고, 부모의 자식 목록에도 자식이 없습니다. 마지막 단계에서 <code>copy_process()</code>는 <code>tasklist_lock</code>을 쓰기 모드로 잡고, PID 네임스페이스가 종료되는 중인지와 부모에게 치명적 시그널이 와 있는지를 확인합니다. 둘 다 통과하면 소스에 <code>/* No more failure paths after this point. */</code>라는 주석이 나오고, 이 주석 아래의 코드에는 실패로 끝나는 경로가 없습니다. 그다음에 락을 잡은 채로 자식을 부모의 <code>children</code> 리스트와 전체 태스크 리스트에 넣고, <code>attach_pid()</code>를 불러 다른 태스크가 PID로 자식을 찾을 수 있게 합니다. 이렇게 다른 태스크에게 보이게 된 자식은 생성을 취소하기가 훨씬 어렵기 때문에, <code>copy_process()</code>는 연결을 맨 마지막 단계로 미룹니다.</p>
 <div class="callout key"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-bolt"></use></svg>핵심</div>
-<p><code>copy_process()</code>의 순서는 <strong>실패할 수 있는 일을 먼저, 남에게 보이는 일을 맨 나중에</strong>입니다. 태스크는 완성된 뒤에야 시스템에 나타나고, 나타난 뒤에는 생성이 취소되지 않습니다.</p>
+<p><code>copy_process()</code>는 <strong>실패로 끝날 수 있는 할당과 검사를 모두 마친 다음에야</strong> 태스크를 다른 태스크에게 보이게 합니다. 이 순서 덕분에 시스템에 나타난 태스크는 언제나 완성되어 있고, 한번 나타난 태스크는 생성이 취소되지 않습니다.</p>
 </div>
 <section class="level3" id="실패하면-거꾸로-되돌린다">
 <h3>실패하면 거꾸로 되돌린다</h3>
-<p>위 인용에서 <code>goto</code>의 목적지를 보면 규칙이 있습니다. 어떤 단계가 실패하면 <strong>바로 앞 단계의 정리 라벨</strong>로 갑니다. 라벨들은 함수 끝에 조립의 역순으로 늘어서 있습니다.</p>
+<p>앞에서 인용한 코드의 <code>goto</code> 목적지에는 규칙이 있습니다. 어떤 단계가 실패하면 <strong>바로 앞 단계의 정리 라벨</strong>로 건너뜁니다. 정리 라벨들은 함수 끝에 조립 순서의 역순으로 적혀 있습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/fork.c#L2613" rel="noopener" target="_blank">kernel/fork.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/fork.c" data-line="2613" id="cb6"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb6-1">bad_fork_cleanup_namespaces<span class="op">:</span></span>
 <span id="cb6-2">    exit_nsproxy_namespaces<span class="op">(</span>p<span class="op">);</span></span>
 <span id="cb6-3">bad_fork_cleanup_mm<span class="op">:</span></span>
@@ -506,15 +504,15 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <span id="cb6-17">    exit_files<span class="op">(</span>p<span class="op">);</span> <span class="co">/* blocking */</span></span>
 <span id="cb6-18">bad_fork_cleanup_semundo<span class="op">:</span></span>
 <span id="cb6-19">    exit_sem<span class="op">(</span>p<span class="op">);</span></span></code></pre></div></div>
-<p><code>copy_mm()</code>이 실패하면 <code>bad_fork_cleanup_signal</code>로 뛰고, 거기서부터 아래로 흘러내리며 시그널, 핸들러 표, 파일시스템 정보, 파일 표를 차례로 풉니다. <code>mm</code>은 만들지 못했으니 풀지 않습니다.</p>
+<p><code>copy_mm()</code>이 실패하면 <code>bad_fork_cleanup_signal</code>로 건너뛰고, 그 아래 라벨들의 정리 코드를 차례로 실행하며 시그널, 시그널 핸들러 표, 파일시스템 정보, 파일 표를 해제합니다. <code>mm</code>은 만들지 못했으므로 해제하지 않습니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>자원을 여러 개 차례로 얻는 함수에서 중간 실패를 다루는 방법으로, 커널은 <code>goto</code>와 역순 라벨을 표준처럼 씁니다. 얻는 순서와 푸는 순서가 거울처럼 마주 보기 때문에, 새 단계를 끼워 넣을 때 고칠 곳이 분명합니다. C에는 예외도 소멸자도 없으므로 이 규율이 없으면 실패 경로마다 정리 코드를 복사해 넣게 되고, 하나를 빠뜨리는 순간 누수가 생깁니다. 라벨 이름은 "어디서 실패했나"가 아니라 "무엇을 정리하나"(<code>bad_fork_cleanup_mm</code>)로 짓습니다. 커널은 여기에 범위 기반 정리(<code>guard()</code>, <code>__free()</code>)를 더해 가고 있습니다. 두 방식의 비교는 <a href="ch25.html">25장</a>에 있습니다.</p>
+<p>자원을 여러 개 차례로 얻는 함수에서 중간 실패를 처리할 때, 커널은 <code>goto</code>와 역순 라벨을 표준 관례로 씁니다. 자원을 푸는 순서가 얻는 순서의 정확한 역순이어서, 새 단계를 끼워 넣을 때 정리 코드를 어디에 더해야 하는지 분명합니다. C에는 C++의 예외(exception) 처리나 소멸자 같은 자동 정리 장치가 없습니다. 그러니 <code>goto</code> 규율이 없으면 실패 경로마다 정리 코드를 복사해 넣어야 하고, 한 곳이라도 빠뜨리면 누수가 생깁니다. 라벨 이름은 "어디서 실패했나" 대신 "무엇을 정리하나"(<code>bad_fork_cleanup_mm</code>)를 드러내도록 짓습니다. 함수 끝의 정리 코드로 <code>goto</code>하는 방식과 이 작명 규칙은 <a href="https://docs.kernel.org/process/coding-style.html#centralized-exiting-of-functions" rel="noopener" target="_blank">커널 코딩 스타일 문서</a>에도 적혀 있습니다. 커널은 여기에 범위 기반 정리(<code>guard()</code>, <code>__free()</code>)를 더해 가고 있으며, 두 방식의 비교는 <a href="ch25.html">25장</a>에 있습니다.</p>
 </div>
 </section>
 </section>
 <section class="level2" id="first-run">
 <h2><span class="sec-n">1.4</span>자식의 첫 실행<a aria-label="이 절의 링크" class="anchor" href="#first-run">#</a></h2>
-<p><code>fork()</code>가 자식에게 0을 돌려주는 코드는 <code>copy_thread()</code>에 있습니다. x86-64의 구현에서 관련된 줄만 추리면 이렇습니다.</p>
+<p><code>fork()</code>가 자식에게 0을 돌려주는 코드는 <code>copy_thread()</code>에 있습니다. x86-64에서는 이 함수의 다음 줄들이 자식의 스택과 레지스터를 꾸밉니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/kernel/process.c#L170" rel="noopener" target="_blank">arch/x86/kernel/process.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/kernel/process.c" data-line="170" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><span class="dt">int</span> copy_thread<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">,</span> <span class="dt">const</span> <span class="kw">struct</span> kernel_clone_args <span class="op">*</span>args<span class="op">)</span></span>
 <span id="cb7-2"><span class="op">{</span></span>
 <span id="cb7-3">    u64 clone_flags <span class="op">=</span> args<span class="op">-&gt;</span>flags<span class="op">;</span></span>
@@ -535,9 +533,9 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <span id="cb7-18">        childregs<span class="op">-&gt;</span>sp <span class="op">=</span> sp<span class="op">;</span></span>
 <span id="cb7-19">    <span class="co">/* ... */</span></span>
 <span id="cb7-20"><span class="op">}</span></span></code></pre></div></div>
-<p>이 코드를 읽으려면 구조체 두 개를 알아야 합니다.</p>
-<p><code>struct pt_regs</code>는 유저 모드에서 커널로 들어올 때 유저 쪽 레지스터를 저장해 두는 틀입니다. 커널 스택의 맨 꼭대기에 놓입니다. 유저 모드로 나갈 때 커널은 이 틀에 담긴 값을 CPU 레지스터에 도로 싣습니다. 시스템 콜의 반환값도 이 틀의 <code>ax</code> 칸에 적어 두었다가 그때 함께 실립니다(<a href="ch19.html">19장</a>).</p>
-<p><code>struct inactive_task_frame</code>은 실행 중이 아닌 태스크의 스택 포인터가 가리키는 자리에 놓이는 틀입니다. 컨텍스트 스위치는 떠나는 태스크의 레지스터 몇 개를 스택에 밀어 넣고 스택 포인터를 <code>thread.sp</code>에 저장한 다음, 들어오는 태스크의 <code>thread.sp</code>를 스택 포인터로 삼아 그 레지스터들을 도로 꺼냅니다. 맨 마지막에 꺼내는 것이 <code>ret_addr</code>, 곧 "어디로 돌아가 실행을 이을 것인가"입니다(<a href="ch04.html">4장</a>).</p>
+<p>이 코드가 값을 적는 곳은 주로 자식의 커널 스택에 놓인 구조체 두 개입니다.</p>
+<p><code>struct pt_regs</code>는 유저 모드에서 커널로 들어올 때 유저 쪽 레지스터 값을 저장해 두는 구조체입니다. 이 구조체는 커널 스택의 맨 꼭대기에 놓입니다. 유저 모드로 돌아갈 때 커널은 <code>pt_regs</code>에 저장된 값을 CPU 레지스터에 복원합니다. 커널은 시스템 콜의 반환값도 <code>pt_regs</code>의 <code>ax</code> 필드에 적어 둡니다. 이 값은 유저 모드로 돌아갈 때 <code>rax</code> 레지스터에 복원됩니다(<a href="ch19.html">19장</a>).</p>
+<p><code>struct inactive_task_frame</code>은 실행 중이 아닌 태스크의 스택 포인터가 가리키는 주소에 놓이는 구조체입니다. 컨텍스트 스위치 코드는 실행을 멈추는 태스크의 레지스터 몇 개를 스택에 넣고 스택 포인터를 <code>thread.sp</code>에 저장합니다. 그런 다음 새로 실행할 태스크의 <code>thread.sp</code>를 스택 포인터에 넣고, 그 태스크가 넣어 두었던 레지스터들을 스택에서 꺼내 복원합니다. 맨 마지막에 꺼내는 <code>ret_addr</code>에는 태스크가 실행을 이어 갈 주소가 들어 있습니다(<a href="ch04.html">4장</a>).</p>
 <figure class="fig" id="fig-child-stack"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 392" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>copy_thread()가 꾸민 자식의 커널 스택(x86-64): 맨 위에 ax를 0으로 고친 pt_regs, 그 아래에 ret_addr가 ret_from_fork_asm인 inactive_task_frame이 놓인다. 자식은 처음 스케줄될 때 이 틀을 따라 ret_from_fork_asm, ret_from_fork를 거쳐 유저 모드로 나간다.</title>
 
@@ -594,16 +592,15 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
   <text class="t-s" x="394" y="322">rax = 0인 채로 syscall 다음 명령어에서 실행을 잇는다</text>
 
   <text class="t-s" x="380" y="363">두 구조체를 묶은 것이 struct fork_frame이다.</text>
-</svg></div><figcaption><b>그림 1-4</b><code>copy_thread()</code>가 꾸민 자식의 커널 스택과, 그 스택을 따라가는 자식의 첫 실행. 자식은 한 번도 실행된 적이 없지만, 스케줄러가 보기에는 "전에 스위치되어 나갔던 태스크"와 똑같이 생겼습니다.</figcaption></figure>
-<p>이제 인용한 코드가 읽힙니다.</p>
+</svg></div><figcaption><b>그림 1-4</b><code>copy_thread()</code>가 꾸민 자식의 커널 스택과, 그 스택의 내용대로 진행되는 자식의 첫 실행. 자식은 한 번도 실행된 적이 없지만, 스케줄러는 자식을 "전에 스위치되어 나갔던 태스크"와 구별하지 못합니다.</figcaption></figure>
 <ul>
-<li><code>*childregs = *current_pt_regs()</code>: 부모의 <code>pt_regs</code>를 자식의 스택 꼭대기에 통째로 복사합니다. 부모가 <code>syscall</code> 명령어를 실행한 순간의 유저 레지스터입니다. 명령어 포인터, 유저 스택 포인터, 플래그가 다 들어 있습니다. 그래서 자식은 부모와 <strong>같은 유저 주소</strong>에서 실행을 잇습니다.</li>
-<li><code>childregs-&gt;ax = 0</code>: 복사본의 반환값 칸만 0으로 고칩니다. <strong>이 한 줄이 자식의 <code>fork()</code> 반환값입니다.</strong></li>
-<li><code>frame-&gt;ret_addr = ret_from_fork_asm</code>: 자식이 처음 스위치되어 들어올 때 뛸 주소를 정합니다.</li>
-<li><code>p-&gt;thread.sp = fork_frame</code>: 스케줄러가 스택 포인터로 삼을 곳을 이 틀의 시작으로 맞춥니다.</li>
+<li><code>*childregs = *current_pt_regs()</code>: 부모의 <code>pt_regs</code>를 자식의 스택 꼭대기에 통째로 복사합니다. 부모의 <code>pt_regs</code>에는 부모가 <code>syscall</code> 명령어를 실행한 순간의 유저 레지스터 값, 곧 명령어 포인터, 유저 스택 포인터, 플래그가 모두 들어 있습니다. 따라서 자식은 부모와 <strong>같은 유저 주소</strong>에서 실행을 잇습니다.</li>
+<li><code>childregs-&gt;ax = 0</code>: 복사본에서 반환값이 들어갈 <code>ax</code> 필드만 0으로 고칩니다. <strong>자식의 <code>fork()</code> 반환값 0은 이 대입문에서 나옵니다.</strong></li>
+<li><code>frame-&gt;ret_addr = ret_from_fork_asm</code>: 자식이 처음 스위치되어 실행될 때 점프할 주소를 정합니다.</li>
+<li><code>p-&gt;thread.sp = fork_frame</code>: 스케줄러가 자식으로 스위치할 때 스택 포인터에 넣을 값을 <code>fork_frame</code>의 시작 주소로 정합니다.</li>
 </ul>
-<p>부모 쪽은 따로 손댈 것이 없습니다. 시스템 콜 진입 코드가 모든 시스템 콜에 대해 <code>regs-&gt;ax = x64_sys_call(regs, nr)</code>로 반환값을 적기 때문입니다(<code>arch/x86/entry/syscall_64.c</code>). 부모의 <code>ax</code>는 평소의 경로가, 자식의 <code>ax</code>는 <code>copy_thread()</code>가 채웁니다.</p>
-<p>스케줄러가 자식을 처음 고르면 <code>ret_addr</code>에 적어 둔 곳에서 실행이 시작됩니다.</p>
+<p>부모의 반환값을 적기 위해 <code>copy_thread()</code>가 따로 할 일은 없습니다. 시스템 콜 진입 코드가 모든 시스템 콜에 대해 <code>regs-&gt;ax = x64_sys_call(regs, nr)</code>로 반환값을 적기 때문입니다(<code>arch/x86/entry/syscall_64.c</code>). 부모의 <code>ax</code>는 다른 시스템 콜과 똑같은 경로로 채워지고, 자식의 <code>ax</code>만 <code>copy_thread()</code>가 따로 채웁니다.</p>
+<p>스케줄러가 자식을 처음 실행 대상으로 고르면, 자식은 <code>ret_addr</code>에 적어 둔 주소인 <code>ret_from_fork_asm</code>에서 실행을 시작합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/entry/entry_64.S#L228" rel="noopener" target="_blank">arch/x86/entry/entry_64.S</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/entry/entry_64.S" data-line="228" id="cb8"><pre class="sourceCode asm"><code class="sourceCode fasm"><span id="cb8-1">SYM_CODE_START<span class="op">(</span>ret_from_fork_asm<span class="op">)</span></span>
 <span id="cb8-2">    /* ... */</span>
 <span id="cb8-3">    <span class="bu">movq</span>    <span class="op">%</span><span class="kw">rax</span><span class="op">,</span> <span class="op">%</span><span class="kw">rdi</span>      <span class="op">/*</span> prev <span class="op">*/</span></span>
@@ -620,7 +617,7 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <span id="cb8-14">    <span class="cf">jmp</span> swapgs_restore_regs_and_return_to_usermode</span>
 <span id="cb8-15">#endif</span>
 <span id="cb8-16">SYM_CODE_END<span class="op">(</span>ret_from_fork_asm<span class="op">)</span></span></code></pre></div></div>
-<p>이 시점에 스택 포인터는 <code>inactive_task_frame</code>을 다 꺼내고 <code>pt_regs</code>의 시작을 가리킵니다. 그래서 <code>%rsp</code>를 그대로 <code>regs</code> 인자로 넘깁니다. 어셈블리가 하는 일은 인자 넷을 맞춰 C 함수를 부르는 것뿐입니다.</p>
+<p>이 시점에는 <code>inactive_task_frame</code>의 값을 모두 꺼낸 뒤이므로 스택 포인터가 <code>pt_regs</code>의 시작을 가리킵니다. 따라서 <code>ret_from_fork_asm</code>은 <code>%rsp</code>를 그대로 <code>regs</code> 인자로 넘깁니다. <code>call</code> 앞의 <code>movq</code> 네 줄은 C 함수에 넘길 인자 네 개를 정해진 레지스터에 옮겨 넣습니다. 실제 일은 그다음에 부르는 <code>ret_from_fork()</code>가 합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/kernel/process.c#L151" rel="noopener" target="_blank">arch/x86/kernel/process.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="arch/x86/kernel/process.c" data-line="151" id="cb9"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb9-1">__visible <span class="dt">void</span> ret_from_fork<span class="op">(</span><span class="kw">struct</span> task_struct <span class="op">*</span>prev<span class="op">,</span> <span class="kw">struct</span> pt_regs <span class="op">*</span>regs<span class="op">,</span></span>
 <span id="cb9-2">                     <span class="dt">int</span> <span class="op">(*</span>fn<span class="op">)(</span><span class="dt">void</span> <span class="op">*),</span> <span class="dt">void</span> <span class="op">*</span>fn_arg<span class="op">)</span></span>
 <span id="cb9-3"><span class="op">{</span></span>
@@ -639,32 +636,32 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <span id="cb9-16"></span>
 <span id="cb9-17">    syscall_exit_to_user_mode<span class="op">(</span>regs<span class="op">);</span></span>
 <span id="cb9-18"><span class="op">}</span></span></code></pre></div></div>
-<p><code>schedule_tail()</code>은 컨텍스트 스위치의 뒷정리입니다. 보통의 태스크는 <code>schedule()</code> 안에서 스위치되어 나갔다가 같은 함수 안으로 돌아와 뒷정리를 직접 합니다. 처음 실행되는 자식은 <code>schedule()</code>을 부른 적이 없으니 그 뒷부분을 여기서 따로 불러 줍니다. 런큐 락을 풀고 선점을 다시 켜는 일이 들어 있습니다.</p>
-<p><code>syscall_exit_to_user_mode()</code>는 모든 시스템 콜이 끝날 때 지나는 출구입니다. 자식은 입구를 지난 적이 없는데 출구로만 나갑니다. 그 뒤 어셈블리 코드가 <code>pt_regs</code>를 레지스터에 싣고 유저 모드로 넘어갑니다. <code>rax</code>에는 0이 실립니다.</p>
-<p><code>ret_from_fork()</code>의 <code>fn</code>은 커널 스레드를 위한 가지입니다. 유저 프로세스에서는 <code>copy_thread()</code>가 <code>frame-&gt;bx = 0</code>으로 두었으므로 NULL입니다. 커널 스레드가 이 길을 어떻게 쓰는지는 <a href="ch02.html">2장</a>에서 봅니다.</p>
+<p><code>schedule_tail()</code>은 컨텍스트 스위치의 뒷정리를 맡는 함수입니다. 보통의 태스크는 <code>schedule()</code> 안에서 스위치되어 나갔다가, 다시 실행될 때 같은 함수 안에서 실행을 이어 가며 뒷정리를 직접 합니다. 처음 실행되는 자식에게는 실행을 이어 갈 <code>schedule()</code> 호출이 없습니다. 이 때문에 <code>ret_from_fork()</code>가 <code>schedule_tail()</code>을 따로 불러 뒷정리를 합니다. 뒷정리에는 런큐 락을 풀고 선점을 다시 켜는 일이 들어 있습니다.</p>
+<p><code>syscall_exit_to_user_mode()</code>는 모든 시스템 콜이 유저 모드로 돌아가기 직전에 부르는 함수입니다. 자식은 시스템 콜 진입 코드를 거친 적이 없는데도 이 함수를 실행합니다. 그 뒤 어셈블리 코드가 <code>pt_regs</code>의 값을 레지스터에 복원하고 유저 모드로 전환합니다. 이때 <code>rax</code>에는 0이 들어갑니다.</p>
+<p><code>ret_from_fork()</code>에서 <code>fn</code>을 검사하는 분기는 커널 스레드를 위한 코드입니다. 유저 프로세스에서는 <code>copy_thread()</code>가 <code>frame-&gt;bx = 0</code>으로 두었으므로 <code>fn</code>이 NULL이고, 이 분기는 실행되지 않습니다. 커널 스레드라면 <code>fn</code>에 그 스레드가 실행할 함수가 들어 있고, 이 분기에서 그 함수를 부릅니다(<a href="ch02.html">2장</a>).</p>
 </section>
 <section class="level2" id="who-first">
 <h2><span class="sec-n">1.5</span>부모와 자식, 누가 먼저 도는가<a aria-label="이 절의 링크" class="anchor" href="#who-first">#</a></h2>
-<p><code>copy_process()</code>가 돌려준 자식은 <code>TASK_NEW</code> 상태입니다. <code>wake_up_new_task()</code>(<code>kernel/sched/core.c</code>)가 이것을 실행 가능한 태스크로 바꿉니다. 하는 일은 넷입니다. 상태를 <code>TASK_RUNNING</code>으로 바꾸고, <code>select_task_rq()</code>에 <code>WF_FORK</code> 플래그를 주어 자식이 돌 CPU를 고르고(<a href="ch07.html">7장</a>), <code>activate_task()</code>로 그 CPU의 런큐에 넣고, <code>wakeup_preempt()</code>로 지금 도는 태스크를 밀어내야 할지 묻습니다.</p>
-<p>마지막 질문에 fair 클래스는 이렇게 답합니다.</p>
+<p><code>copy_process()</code>가 돌려준 자식은 아직 <code>TASK_NEW</code> 상태입니다. <code>wake_up_new_task()</code>(<code>kernel/sched/core.c</code>)가 이 자식을 실행 가능한 태스크로 바꿉니다. 먼저 자식의 상태를 <code>TASK_RUNNING</code>으로 바꾸고, <code>select_task_rq()</code>에 <code>WF_FORK</code> 플래그를 주어 자식이 실행될 CPU를 고릅니다(<a href="ch07.html">7장</a>). 이어서 <code>activate_task()</code>로 그 CPU의 런큐에 자식을 넣습니다. 마지막으로 <code>wakeup_preempt()</code>를 불러, 그 CPU에서 지금 실행 중인 태스크를 선점하고 자식을 먼저 실행해야 하는지 판단합니다.</p>
+<p>fair 클래스는 <code>WF_FORK</code> 깨우기에 대해 다음과 같이 판단합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L10217" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="10217" id="cb10"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb10-1">    <span class="co">/*</span></span>
 <span id="cb10-2"><span class="co">     * Ignore wakee preemption on WF_FORK as it is less likely that</span></span>
 <span id="cb10-3"><span class="co">     * there is shared data as exec often follow fork.</span></span>
 <span id="cb10-4"><span class="co">     */</span></span>
 <span id="cb10-5">    <span class="cf">if</span> <span class="op">(</span>wake_flags <span class="op">&amp;</span> WF_FORK<span class="op">)</span></span>
 <span id="cb10-6">        <span class="cf">goto</span> update<span class="op">;</span></span></code></pre></div></div>
-<p>방금 <code>fork</code>로 생긴 태스크는 깨어났다는 이유로 현재 태스크를 선점하지 않습니다. 보통의 깨우기에서는 깨운 쪽과 깨어난 쪽이 같은 데이터를 다루는 일이 많아 깨어난 쪽을 빨리 돌리는 것이 이롭지만, <code>fork</code> 뒤에는 대개 <code>exec</code>가 따라와 그런 이점이 없다는 것이 주석의 설명입니다.</p>
-<p>그렇다고 "부모가 먼저"라는 보장이 생기는 것은 아닙니다. 자식이 다른 CPU의 런큐에 놓이면 부모가 <code>kernel_clone()</code>에서 빠져나오기도 전에 자식이 유저 코드를 실행할 수 있습니다.</p>
+<p>방금 <code>fork</code>로 생긴 태스크는 깨어났다는 이유만으로 현재 태스크를 선점하지 않습니다. 주석은 그 이유로, <code>fork</code> 뒤에는 대개 <code>exec</code>가 따라와 부모와 자식이 같은 데이터를 다룰 가능성이 낮다는 점을 듭니다. 보통의 깨우기에서는 깨운 쪽과 깨어난 쪽이 같은 데이터를 다루는 일이 많아 깨어난 쪽을 빨리 실행하는 편이 유리하지만, <code>fork</code> 직후에는 그런 이점을 기대하기 어렵습니다.</p>
+<p><code>select_task_rq()</code>가 자식에게 다른 CPU를 골라 주는 경우도 있습니다. 그러면 부모가 CPU 0에서 아직 <code>kernel_clone()</code>을 마치지 못했는데, CPU 1의 자식은 벌써 유저 코드를 실행하고 있기도 합니다. 따라서 선점하지 않는다는 이 규칙이 있어도 부모가 먼저 실행된다는 보장은 없습니다.</p>
 <div class="callout warn"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-warn"></use></svg>주의</div>
-<p><code>fork()</code> 뒤에 부모와 자식 중 누가 먼저 실행되는지는 정해져 있지 않습니다. 순서에 기대는 코드는 경쟁 조건입니다. 순서가 필요하면 파이프나 시그널 같은 명시적인 동기화를 써야 합니다.</p>
+<p>커널은 <code>fork()</code> 뒤에 부모와 자식의 실행 순서를 보장하지 않습니다. 그 순서에 기대는 코드에는 경쟁 조건이 생깁니다. 순서가 필요하면 파이프나 시그널 같은 명시적인 동기화를 써야 합니다.</p>
 </div>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>예전 자료에는 "리눅스는 자식을 먼저 실행한다. 부모가 먼저 돌며 쓰기 시 복사를 일으키는 낭비를 피하려는 것이다"라는 설명이 자주 나옵니다. 이 동작을 고르는 <code>kernel.sched_child_runs_first</code>라는 sysctl도 있었습니다. v7.3의 스케줄러에는 그런 규칙도, 그 sysctl도 없습니다. <code>WF_FORK</code> 깨우기는 선점을 일으키지 않을 뿐이고, 순서는 자식이 어느 CPU에 놓이느냐와 그때의 런큐 사정에 달려 있습니다.</p>
+<p>예전 자료에는 "리눅스는 자식을 먼저 실행한다. 부모가 먼저 돌며 쓰기 시 복사를 일으키는 낭비를 피하려는 것이다"라는 설명이 자주 나옵니다. 이 동작을 켜고 끄는 <code>kernel.sched_child_runs_first</code>라는 sysctl도 있었습니다. v7.3의 스케줄러에는 그런 규칙이 없고, 그 sysctl은 <a href="https://github.com/torvalds/linux/commit/17e7170645e34c519443ba63895264bbdee7beee" rel="noopener" target="_blank">v6.7에서 지워졌습니다</a>. 지금의 <code>WF_FORK</code> 깨우기는 선점을 일으키지 않을 뿐이며, 실행 순서는 자식이 어느 CPU에 배정되는지와 그때 런큐의 상황에 따라 달라집니다.</p>
 </div>
 </section>
 <section class="level2" id="cow">
 <h2><span class="sec-n">1.6</span>쓰기 시 복사<a aria-label="이 절의 링크" class="anchor" href="#cow">#</a></h2>
-<p><code>fork</code>는 주소 공간을 복사합니다. 그런데 수 기가바이트를 쓰는 프로세스의 <code>fork</code>도 그만한 메모리를 복사하는 데 걸릴 시간보다 훨씬 빨리 끝납니다. 메모리의 내용은 복사하지 않기 때문입니다.</p>
+<p><code>fork</code>는 주소 공간을 복사합니다. 그런데 수 기가바이트를 쓰는 프로세스의 <code>fork</code>도 그만한 메모리를 복사하는 데 걸릴 시간보다 훨씬 빨리 끝납니다. <code>fork</code>는 메모리의 내용을 복사하지 않기 때문입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/fork.c#L1568" rel="noopener" target="_blank">kernel/fork.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/fork.c" data-line="1568" id="cb11"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb11-1"><span class="dt">static</span> <span class="dt">int</span> copy_mm<span class="op">(</span>u64 clone_flags<span class="op">,</span> <span class="kw">struct</span> task_struct <span class="op">*</span>tsk<span class="op">)</span></span>
 <span id="cb11-2"><span class="op">{</span></span>
 <span id="cb11-3">    <span class="kw">struct</span> mm_struct <span class="op">*</span>mm<span class="op">,</span> <span class="op">*</span>oldmm<span class="op">;</span></span>
@@ -688,8 +685,8 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <span id="cb11-21">    sched_cache_fork<span class="op">(</span>tsk<span class="op">);</span></span>
 <span id="cb11-22">    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb11-23"><span class="op">}</span></span></code></pre></div></div>
-<p><code>copy_*()</code>의 생김새 그대로입니다. <code>CLONE_VM</code>이 있으면 <code>mmget()</code>으로 참조 카운트만 올리고 부모의 <code>mm_struct</code>를 같이 씁니다. 스레드를 만들 때와 <code>vfork</code>가 이 가지입니다. 없으면 <code>dup_mm()</code>이 새 <code>mm_struct</code>를 만듭니다.</p>
-<p><code>dup_mm()</code>이 부르는 <code>dup_mmap()</code>(<code>mm/mmap.c</code>)은 부모의 <strong>VMA</strong>(가상 메모리 영역, 주소 공간의 한 구간을 나타내는 구조체)를 하나씩 돌며 자식 것을 만들고, 구간마다 <code>copy_page_range()</code>로 페이지 테이블을 복사합니다. 복사하는 것은 "어느 가상 주소가 어느 물리 페이지에 대응하는가"를 적은 표이지 페이지의 내용이 아닙니다. 표의 항목(PTE) 하나를 복사할 때 이런 일을 합니다.</p>
+<p><code>copy_mm()</code>도 앞에서 본 <code>copy_*()</code> 함수들과 같은 방식으로 동작합니다. <code>CLONE_VM</code>이 있으면 <code>mmget()</code>으로 참조 카운트만 올리고 부모의 <code>mm_struct</code>를 같이 씁니다. 스레드를 만들 때와 <code>vfork</code>가 이 경우입니다. <code>CLONE_VM</code>이 없으면 <code>dup_mm()</code>이 새 <code>mm_struct</code>를 만듭니다.</p>
+<p><code>dup_mm()</code>은 <code>dup_mmap()</code>(<code>mm/mmap.c</code>)을 부릅니다. <strong>VMA</strong>(가상 메모리 영역)는 주소 공간의 한 구간을 나타내는 구조체입니다. <code>dup_mmap()</code>은 부모의 VMA를 하나씩 순회하며 자식의 VMA를 만들고, 구간마다 <code>copy_page_range()</code>로 페이지 테이블을 복사합니다. 페이지 테이블은 "어느 가상 주소가 어느 물리 페이지에 대응하는가"를 적은 표입니다. 표를 복사하고 나면 자식의 가상 주소도 부모와 같은 물리 페이지에 대응합니다. 페이지의 내용은 이 단계에서 복사되지 않습니다. 다음은 표의 항목(PTE) 하나를 복사하는 코드입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/mm/memory.c#L1189" rel="noopener" target="_blank">mm/memory.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="mm/memory.c" data-line="1189" id="cb12"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb12-1">    <span class="co">/* If it's a COW mapping, write protect it both processes. */</span></span>
 <span id="cb12-2">    <span class="cf">if</span> <span class="op">(</span>vma_is_cow_mapping<span class="op">(</span>src_vma<span class="op">)</span> <span class="op">&amp;&amp;</span> writable<span class="op">)</span> <span class="op">{</span></span>
 <span id="cb12-3">        wrprotect_ptes<span class="op">(</span>src_mm<span class="op">,</span> addr<span class="op">,</span> src_pte<span class="op">,</span> nr<span class="op">);</span></span>
@@ -702,7 +699,7 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <span id="cb12-10">    pte <span class="op">=</span> pte_mkold<span class="op">(</span>pte<span class="op">);</span></span>
 <span id="cb12-11"></span>
 <span id="cb12-12">    set_ptes<span class="op">(</span>dst_vma<span class="op">-&gt;</span>vm_mm<span class="op">,</span> addr<span class="op">,</span> dst_pte<span class="op">,</span> pte<span class="op">,</span> nr<span class="op">);</span></span></code></pre></div></div>
-<p>쓸 수 있던 사적(private) 매핑의 항목은 <strong>부모 쪽과 자식 쪽을 모두</strong> 읽기 전용으로 바꿉니다. <code>wrprotect_ptes()</code>가 부모의 항목을, <code>pte_wrprotect()</code>가 자식에게 줄 항목을 고칩니다. 이제 두 프로세스가 같은 물리 페이지를 읽기 전용으로 함께 가리킵니다.</p>
+<p>쓰기가 가능했던 사적(private) 매핑의 항목이라면, 커널은 <strong>부모 쪽과 자식 쪽 항목을 모두</strong> 읽기 전용으로 바꿉니다. <code>wrprotect_ptes()</code>는 부모의 페이지 테이블에 있는 항목을 고칩니다. 자식에게는 <code>pte_wrprotect()</code>로 쓰기 권한을 지운 값을 만들고, <code>set_ptes()</code>가 그 값을 자식의 페이지 테이블에 적습니다. 이제 두 프로세스의 항목이 같은 물리 페이지를 읽기 전용으로 가리킵니다.</p>
 <figure class="fig" id="fig-cow"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 290" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>쓰기 시 복사: fork() 직후에는 부모와 자식의 페이지 테이블 항목이 같은 물리 페이지를 읽기 전용으로 가리킨다. 자식이 페이지 B에 쓰면 폴트가 나고, 새 페이지 B′에 복사한 뒤 자식의 항목만 그쪽을 가리키게 된다.</title>
 
@@ -769,17 +766,17 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
   <text class="t-xs" x="404" y="230">부모의 B는 부모가 쓸 때까지 읽기 전용으로 남는다</text>
 
   <text class="t-s mid" x="380" y="272">복사는 쓰는 쪽이 페이지 폴트를 낼 때, 쓴 페이지 하나에 대해서만 일어난다</text>
-</svg></div><figcaption><b>그림 1-5</b><code>fork</code> 직후에는 물리 페이지가 하나도 늘지 않습니다. 어느 한쪽이 쓰려는 순간에 그 페이지만 복사됩니다.</figcaption></figure>
-<p>그 뒤 어느 쪽이든 그 페이지에 쓰려 하면 CPU가 페이지 폴트를 냅니다. 폴트 핸들러는 VMA를 보고 "원래는 쓸 수 있는 구간"임을 확인한 뒤, 새 페이지를 할당해 내용을 복사하고 폴트를 낸 쪽의 항목만 새 페이지를 가리키게 합니다. 이것이 <strong>쓰기 시 복사</strong>(copy-on-write, COW)입니다. 남은 쪽이 나중에 쓰려 할 때는 그 페이지를 혼자 쓰고 있음을 확인하고 복사 없이 쓰기 권한만 되살립니다. 폴트 처리의 전체 흐름은 <a href="ch17.html">17장</a>에서 다룹니다.</p>
+</svg></div><figcaption><b>그림 1-5</b><code>fork</code> 직후에는 데이터를 담은 물리 페이지가 하나도 늘지 않습니다. 부모나 자식이 어떤 페이지에 쓰려고 하면, 그때 커널이 그 페이지 하나만 복사합니다.</figcaption></figure>
+<p>그 뒤에는 부모가 그 페이지에 쓰려 해도, 자식이 쓰려 해도 CPU가 페이지 폴트를 일으킵니다. 폴트 핸들러(<a href="ch17.html">17장</a>)는 VMA를 보고 그 주소가 원래 쓰기가 허용된 구간에 속하는지 확인합니다. 그런 다음 새 페이지를 할당해 기존 페이지의 내용을 복사하고, 폴트를 낸 쪽의 항목만 새 페이지를 가리키게 합니다. 이 기법을 <strong>쓰기 시 복사</strong>(copy-on-write, COW)라고 합니다. 나중에 다른 쪽이 같은 페이지에 쓰려 하면, 폴트 핸들러는 그 프로세스가 페이지를 혼자 쓰고 있음을 확인하고 복사 없이 쓰기 권한만 되살립니다.</p>
 <div class="callout myth"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-cross"></use></svg>흔한 오해</div>
-<p>"<code>fork</code>는 프로세스의 메모리를 전부 복사하므로 큰 프로세스에서는 쓰면 안 된다." 복사하는 것은 메모리가 아니라 페이지 테이블입니다. 다만 공짜는 아닙니다. 페이지 테이블의 크기는 매핑된 메모리에 비례하므로 큰 프로세스일수록 <code>fork</code>가 오래 걸리고, <code>dup_mmap()</code>은 그동안 부모의 <code>mmap_lock</code>을 쓰기로 쥡니다. <code>fork</code> 뒤에 부모가 메모리를 많이 고치면 페이지마다 폴트와 복사가 일어납니다. 스냅숏을 뜨려고 <code>fork</code>하는 프로그램이 치르는 비용이 이것입니다.</p>
+<p>"<code>fork</code>는 프로세스의 메모리를 전부 복사하므로 큰 프로세스에서는 쓰면 안 된다." <code>fork</code>는 메모리의 내용을 그대로 둔 채 페이지 테이블을 복사합니다. 그래도 비용은 있습니다. 페이지 테이블의 크기는 매핑된 메모리에 비례하므로 큰 프로세스일수록 <code>fork</code>가 오래 걸리고, <code>dup_mmap()</code>은 그동안 부모의 <code>mmap_lock</code>을 쓰기 모드로 잡고 있습니다. <code>fork</code> 뒤에 부모가 메모리를 많이 고치면 고친 페이지마다 폴트와 복사가 일어납니다. 스냅숏을 만들려고 <code>fork</code>하는 프로그램은 이 비용을 치릅니다.</p>
 </div>
-<p><code>copy_page_range()</code>는 복사를 건너뛰기도 합니다. 파일을 매핑한 구간 가운데 사적인 수정본이 없는 것은 페이지 테이블을 복사하지 않습니다(<code>vma_needs_copy()</code>). 자식이 그 주소를 건드릴 때 폴트를 통해 페이지 캐시에서 다시 채울 수 있기 때문입니다.</p>
+<p><code>copy_page_range()</code>는 페이지 테이블 복사를 아예 건너뛰기도 합니다. 파일을 매핑한 구간 가운데 사적인 수정본이 없는 구간은 페이지 테이블을 복사하지 않습니다(<code>vma_needs_copy()</code>). 자식이 나중에 그 주소에 접근하면 폴트가 나고, 폴트 핸들러가 페이지 캐시를 보고 항목을 다시 채울 수 있기 때문입니다.</p>
 </section>
 <section class="level2" id="vfork-exec">
 <h2><span class="sec-n">1.7</span>vfork와 exec<a aria-label="이 절의 링크" class="anchor" href="#vfork-exec">#</a></h2>
-<p><code>fork</code> 다음에는 대개 <code>exec</code>가 옵니다. 이 경우 자식은 방금 복사한 주소 공간을 거의 쓰지 않고 버립니다. 페이지 테이블 복사가 낭비입니다.</p>
-<p><code>vfork</code>는 이 낭비를 없앱니다. 주소 공간을 복사하지 않고 부모 것을 빌려 씁니다. 대신 둘이 같은 메모리와 같은 스택에서 동시에 돌면 서로를 망가뜨리므로, 자식이 주소 공간에서 손을 뗄 때까지 부모를 재웁니다.</p>
+<p><code>fork</code> 다음에는 대개 <code>exec</code>가 옵니다. 이 경우 자식은 방금 복사한 주소 공간을 거의 쓰지 않고 버리므로, 페이지 테이블을 복사한 시간이 낭비됩니다.</p>
+<p><code>vfork</code>는 이 낭비를 없애려고, 주소 공간을 복사하지 않고 자식이 부모의 주소 공간을 빌려 쓰게 합니다. 그 대신 자식이 이 주소 공간을 쓰는 동안 부모는 잠들어 있어야 합니다. 같은 메모리와 같은 스택을 쓰는 두 태스크가 동시에 실행되면 서로의 데이터를 망가뜨립니다.</p>
 <figure class="fig" id="fig-fork-vs-vfork"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 322" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>fork와 vfork의 시간선 비교: fork는 주소 공간을 복사한 뒤 부모와 자식이 함께 실행된다. vfork는 복사하지 않고, 자식이 execve나 exit로 부모의 mm에서 손을 뗄 때까지 부모가 잠들어 기다린다.</title>
 
@@ -825,36 +822,36 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
   <path class="ln thin blue dash" d="M420 190 V276"/>
   <text class="t-s tc-red" x="186" y="296">부모는 wait_for_vfork_done()에서 잠든다</text>
   <text class="t-s tc-blue end" x="740" y="296">mm_release()가 complete()로 깨운다</text>
-</svg></div><figcaption><b>그림 1-6</b><code>fork</code>는 복사 비용을 치르고 부모와 자식이 함께 돕니다. <code>vfork</code>는 복사하지 않는 대신 부모가 멈춥니다.</figcaption></figure>
-<p>부모가 잠드는 곳은 앞에서 본 <code>kernel_clone()</code>의 끝부분입니다. <code>CLONE_VFORK</code>가 있으면 스택에 <code>struct completion</code>을 하나 만들어 자식의 <code>vfork_done</code>에 걸어 두고, 자식을 깨운 뒤 <code>wait_for_vfork_done()</code>에서 그 completion을 기다립니다. <strong>completion</strong>은 "어떤 일이 끝났다"는 신호 하나를 기다리는 커널의 동기화 도구입니다(<a href="ch03.html">3장</a>).</p>
-<p>깨우는 쪽은 <code>mm_release()</code>입니다. 태스크가 <code>mm</code>에서 손을 뗄 때 불리는 함수입니다.</p>
+</svg></div><figcaption><b>그림 1-6</b><code>fork</code>를 쓰면 페이지 테이블을 복사하는 비용이 들지만, 부모와 자식이 동시에 실행될 수 있습니다. <code>vfork</code>를 쓰면 복사 비용이 없는 대신, 자식이 <code>exec</code>를 하거나 종료할 때까지 부모가 멈춥니다.</figcaption></figure>
+<p>부모는 앞에서 본 <code>kernel_clone()</code>의 끝부분에서 잠듭니다. <code>CLONE_VFORK</code>가 있으면 <code>kernel_clone()</code>은 자기 스택에 <code>struct completion</code>을 하나 만들고, 그 주소를 자식의 <code>vfork_done</code> 필드에 적어 둡니다. 그런 다음 자식을 깨우고, <code>wait_for_vfork_done()</code>에서 그 completion이 완료되기를 기다립니다. <strong>completion</strong>은 "어떤 일이 끝났다"는 신호 하나를 기다리는 커널의 동기화 도구입니다(<a href="ch03.html">3장</a>).</p>
+<p>자식에서 <code>mm_release()</code>가 불리면 부모가 깨어납니다. <code>mm_release()</code>는 태스크가 지금까지 쓰던 <code>mm</code>을 더는 쓰지 않게 될 때 불리며, 끝부분에서 다음 코드를 실행합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/fork.c#L1503" rel="noopener" target="_blank">kernel/fork.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/fork.c" data-line="1503" id="cb13"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb13-1">    <span class="co">/*</span></span>
 <span id="cb13-2"><span class="co">     * All done, finally we can wake up parent and return this mm to him.</span></span>
 <span id="cb13-3"><span class="co">     * Also kthread_stop() uses this completion for synchronization.</span></span>
 <span id="cb13-4"><span class="co">     */</span></span>
 <span id="cb13-5">    <span class="cf">if</span> <span class="op">(</span>tsk<span class="op">-&gt;</span>vfork_done<span class="op">)</span></span>
 <span id="cb13-6">        complete_vfork_done<span class="op">(</span>tsk<span class="op">);</span></span></code></pre></div></div>
-<p><code>mm_release()</code>가 불리는 길은 둘입니다. 자식이 <code>execve()</code>에 성공해 새 주소 공간으로 갈아탈 때와 자식이 종료할 때입니다. 어느 쪽이든 자식은 더는 부모의 메모리를 건드리지 않으므로 부모를 깨워도 안전합니다.</p>
+<p><code>mm_release()</code>는 <code>vfork</code>로 생긴 자식이 <code>execve()</code>에 성공해 새 주소 공간으로 바꿀 때 불리고, 자식이 종료할 때도 불립니다. 어느 경우든 자식은 더는 부모의 메모리에 접근하지 않으므로 부모를 깨워도 안전합니다.</p>
 <div class="callout warn"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-warn"></use></svg>주의</div>
-<p><code>vfork()</code>로 생긴 자식은 부모의 스택 위에서 돕니다. 자식이 <code>vfork()</code>를 부른 함수에서 <code>return</code>하거나 지역 변수를 고치면 부모의 스택이 깨집니다. 자식이 해도 되는 일은 사실상 <code>execve()</code>와 <code>_exit()</code>뿐입니다. 그래서 유저 프로그램은 보통 <code>posix_spawn()</code>을 씁니다. glibc의 <code>posix_spawn()</code>은 <code>CLONE_VM | CLONE_VFORK</code>로 <code>clone</code>을 부르되 자식에게 따로 마련한 스택을 줍니다. 복사 비용이 없다는 이점은 얻고 스택을 함께 쓰는 위험은 피합니다.</p>
+<p><code>vfork()</code>로 생긴 자식은 부모의 스택을 그대로 쓰며 실행됩니다. <code>vfork()</code>를 부른 함수에서 자식이 <code>return</code>하거나 지역 변수를 고치면 부모의 스택이 망가집니다. 이 때문에 자식은 <code>execve()</code>와 <code>_exit()</code> 정도만 안전하게 부를 수 있고, 유저 프로그램은 보통 <code>vfork()</code> 대신 <code>posix_spawn()</code>을 씁니다. <a href="https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/unix/sysv/linux/spawni.c;hb=glibc-2.42#l401" rel="noopener" target="_blank">glibc의 <code>posix_spawn()</code></a>은 <code>CLONE_VM | CLONE_VFORK</code> 플래그로 <code>clone3</code>를 부르고(<code>clone3</code>를 쓸 수 없으면 <code>clone</code>), 자식에게는 따로 마련한 스택을 줍니다. 덕분에 복사 비용이 없다는 이점은 살리면서 스택을 함께 쓰는 위험은 피합니다.</p>
 </div>
 <section class="level3" id="exec-태스크는-그대로-주소-공간만-바꾼다">
 <h3>exec: 태스크는 그대로, 주소 공간만 바꾼다</h3>
-<p><code>execve()</code>는 새 태스크를 만들지 않습니다. 지금 태스크의 <code>task_struct</code>와 PID는 그대로 두고 그 안에서 실행할 프로그램을 바꿉니다. ELF 로더 같은 실행 파일 형식 핸들러가 <code>begin_new_exec()</code>(<code>fs/exec.c</code>)를 부르면 다음 일이 차례로 일어납니다.</p>
+<p><code>execve()</code>는 새 태스크를 만들지 않습니다. 실행 중인 태스크의 <code>task_struct</code>와 PID는 그대로 두고, 그 태스크가 실행하는 프로그램만 바꿉니다. ELF 로더처럼 실행 파일 형식을 처리하는 코드가 <code>begin_new_exec()</code>(<code>fs/exec.c</code>)를 부르면 다음 일이 차례로 일어납니다.</p>
 <ul>
 <li>스레드 그룹의 다른 스레드를 모두 끝냅니다(<code>de_thread()</code>). <code>exec</code> 뒤에는 스레드가 하나만 남습니다.</li>
-<li>파일 디스크립터 표를 남과 공유하고 있었다면 떼어 내고, <code>O_CLOEXEC</code>가 붙은 디스크립터를 닫습니다.</li>
-<li><code>exec_mmap()</code>이 <code>tsk-&gt;mm</code>을 미리 만들어 둔 새 <code>mm_struct</code>로 바꿉니다. 이 안에서 앞의 <code>mm_release()</code>가 불립니다.</li>
-<li>등록해 둔 시그널 핸들러를 기본 동작으로 되돌립니다. 예전 프로그램의 핸들러 주소는 새 주소 공간에서 뜻이 없기 때문입니다.</li>
+<li>파일 디스크립터 표를 다른 태스크와 공유하고 있었다면 사본을 만들어 공유를 끊고, <code>O_CLOEXEC</code>가 붙은 디스크립터를 닫습니다.</li>
+<li><code>exec_mmap()</code>이 <code>tsk-&gt;mm</code>을 미리 만들어 둔 새 <code>mm_struct</code>로 바꿉니다. 이 과정에서 앞에서 본 <code>mm_release()</code>가 불리고, <code>vfork</code>로 기다리던 부모가 깨어납니다.</li>
+<li>등록해 둔 시그널 핸들러를 기본 동작으로 되돌립니다. 예전 프로그램의 핸들러 주소는 새 주소 공간에서 아무 의미가 없습니다.</li>
 </ul>
-<p>마지막에 핸들러는 <code>pt_regs</code>의 명령어 포인터와 스택 포인터를 새 프로그램의 진입점과 새 스택으로 고칩니다. <code>fork</code>에서 본 것과 같은 요령입니다. 유저 모드로 돌아가는 길에 실릴 레지스터를 바꿔 놓으면, 돌아간 곳은 새 프로그램의 첫 명령어입니다.</p>
-<p><code>begin_new_exec()</code>의 주석은 이 함수를 "돌아올 수 없는 지점"이라고 부릅니다. 이 뒤에 실패하면 돌아갈 예전 프로그램이 없으므로 태스크를 죽이는 수밖에 없습니다. 그래서 파일을 열고 권한을 확인하는, 실패할 만한 일은 모두 이 지점 앞에서 끝냅니다. <code>copy_process()</code>와 같은 순서입니다.</p>
-<p>태스크가 끝나는 길인 <code>exit</code>는 상태 전이와 함께 <a href="ch03.html">3장</a>에서 다룹니다.</p>
+<p>마지막으로 ELF 로더 같은 실행 파일 형식 코드가 <code>pt_regs</code>의 명령어 포인터와 스택 포인터를 새 프로그램의 진입점과 새 스택 주소로 고칩니다. <code>fork</code>에서 본 것과 같은 방법입니다. 유저 모드로 돌아갈 때 복원될 레지스터 값을 미리 바꿔 두었으므로, 시스템 콜에서 돌아온 태스크는 새 프로그램의 첫 명령어부터 실행합니다.</p>
+<p><code>begin_new_exec()</code> 위의 주석은 이 함수를 부르는 시점을 "돌아올 수 없는 지점"(point of no return)이라고 부릅니다. 이 함수가 시작된 뒤에는 무엇이 실패하든 <code>execve()</code>가 예전 프로그램으로 돌아가지 않고, 커널이 태스크를 죽입니다. 이런 일을 피하려고 <code>execve()</code>는 파일을 열거나 권한을 확인하다가 실패할 수 있는 작업을 모두 <code>begin_new_exec()</code>를 부르기 전에 마칩니다. 되돌리기 어려운 단계를 맨 뒤로 미루는 점은 <code>copy_process()</code>와 같습니다.</p>
+<p><code>exit</code>로 태스크가 끝나는 과정은 태스크의 상태 전이를 설명하는 <a href="ch03.html">3장</a>에 있습니다.</p>
 </section>
 </section>
 <section class="level2" id="clone3">
 <h2><span class="sec-n">1.8</span>clone3와 늘어나는 플래그<a aria-label="이 절의 링크" class="anchor" href="#clone3">#</a></h2>
-<p><code>clone</code>의 플래그 인자는 32비트이고, 그중 8비트는 종료 시그널 번호입니다. 남은 24비트는 다 찼습니다. 인자 수도 레지스터로 넘길 수 있는 한계에 가깝습니다. 그래서 인자를 구조체로 받는 <code>clone3</code>가 만들어졌습니다.</p>
+<p><code>clone</code>의 플래그 인자는 32비트이고, 그중 8비트는 종료 시그널 번호에 씁니다. 나머지 24비트는 모두 기존 플래그가 차지해서 새 플래그에 쓸 비트가 남지 않았습니다. 인자 개수도 레지스터로 넘길 수 있는 한계에 가깝습니다. 이런 이유로 인자를 구조체로 받는 <code>clone3</code>가 추가되었습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/uapi/linux/sched.h#L102" rel="noopener" target="_blank">include/uapi/linux/sched.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/uapi/linux/sched.h" data-line="102" id="cb14"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb14-1"><span class="kw">struct</span> clone_args <span class="op">{</span></span>
 <span id="cb14-2">    __aligned_u64 flags<span class="op">;</span></span>
 <span id="cb14-3">    __aligned_u64 pidfd<span class="op">;</span></span>
@@ -873,7 +870,7 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <span id="cb14-16"><span class="pp">#define CLONE_ARGS_SIZE_VER0 </span><span class="dv">64</span><span class="pp"> </span><span class="co">/* sizeof first published struct */</span></span>
 <span id="cb14-17"><span class="pp">#define CLONE_ARGS_SIZE_VER1 </span><span class="dv">80</span><span class="pp"> </span><span class="co">/* sizeof second published struct */</span></span>
 <span id="cb14-18"><span class="pp">#define CLONE_ARGS_SIZE_VER2 </span><span class="dv">88</span><span class="pp"> </span><span class="co">/* sizeof third published struct */</span></span></code></pre></div></div>
-<p>호출은 <code>clone3(&amp;args, sizeof(args))</code>입니다. 두 번째 인자가 핵심입니다. 유저 프로그램은 자기가 컴파일될 때 알던 구조체의 크기를 함께 넘기고, 커널은 그 크기를 보고 어느 판의 구조체인지 압니다.</p>
+<p><code>clone3</code>는 <code>clone3(&amp;args, sizeof(args))</code>처럼 부릅니다. 유저 프로그램은 두 번째 인자로, 자기가 컴파일될 때 알던 구조체의 크기를 넘깁니다. 커널은 그 크기를 보고 어느 버전의 구조체인지 판단합니다.</p>
 <figure class="fig" id="fig-clone-args"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 344" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>struct clone_args의 배치와 크기 버전: 처음 여덟 필드 64바이트가 VER0, set_tid와 set_tid_size를 더한 80바이트가 VER1, cgroup을 더한 88바이트가 VER2이다. 커널은 넘겨받은 크기가 자기가 아는 크기와 다를 때 0으로 채우거나 0인지 검사해 호환성을 지킨다.</title>
 
@@ -939,62 +936,62 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 
   <text class="t-s" x="450" y="315">새 필드는 맨 뒤에만 붙인다.</text>
   <text class="t-s" x="450" y="333">0은 예전과 같은 동작을 뜻해야 한다.</text>
-</svg></div><figcaption><b>그림 1-7</b><code>struct clone_args</code>는 두 번 뒤로 자랐습니다. 크기가 곧 버전입니다. 오른쪽은 <code>copy_struct_from_user()</code>가 크기 차이를 다루는 규칙입니다.</figcaption></figure>
-<p><code>flags</code>가 64비트가 되면서 <code>clone</code>에는 없는 플래그와 필드가 생겼습니다.</p>
+</svg></div><figcaption><b>그림 1-7</b><code>struct clone_args</code>의 크기는 지금까지 두 번 늘었고, 두 번 모두 새 필드가 구조체의 맨 뒤에 추가되었습니다. 구조체의 크기가 버전 번호 역할을 합니다. 그림 오른쪽은 <code>copy_struct_from_user()</code>가 크기 차이를 처리하는 규칙입니다.</figcaption></figure>
+<p><code>flags</code>가 64비트로 늘어나면서 <code>clone</code>에는 없는 플래그와 필드가 추가되었습니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 50%"/>
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
-<th>플래그·필드</th>
+<tr class="header">
+<th>플래그와 필드</th>
 <th>하는 일</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>CLONE_PIDFD</code></td>
-<td>자식을 가리키는 파일 디스크립터(pidfd)를 돌려줍니다. PID는 재사용되지만 pidfd는 그 태스크만 가리킵니다. <code>clone</code>에서도 쓸 수 있습니다.</td>
+<td>자식을 가리키는 파일 디스크립터(pidfd)를 돌려줍니다. PID 번호는 재사용될 수 있지만, pidfd는 처음 가리킨 태스크만 가리킵니다. <code>clone</code>에서도 쓸 수 있습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>set_tid</code></td>
-<td>자식의 PID를 지정합니다. 체크포인트에서 프로세스를 되살릴 때 씁니다. 권한이 필요합니다.</td>
+<td>자식의 PID를 지정합니다. 체크포인트로 저장해 둔 프로세스를 복원할 때 씁니다. 권한이 필요합니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>CLONE_CLEAR_SIGHAND</code></td>
 <td>자식의 시그널 핸들러를 기본값으로 되돌립니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLONE_INTO_CGROUP</code></td>
-<td>자식을 <code>cgroup</code> 필드가 가리키는 cgroup에 처음부터 넣습니다. 만든 뒤 옮길 필요가 없습니다.</td>
+<td>자식을 처음부터 <code>cgroup</code> 필드가 가리키는 cgroup에 넣습니다. 자식을 만든 뒤 cgroup을 옮길 필요가 없습니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>CLONE_AUTOREAP</code></td>
-<td>자식이 끝나면 좀비로 남지 않고 스스로 거둬집니다. 부모가 <code>wait</code>를 부를 필요가 없습니다.</td>
+<td>자식이 끝나면 좀비 상태로 남지 않고 곧바로 정리됩니다. 부모가 <code>wait</code>를 부를 필요가 없습니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLONE_NNP</code></td>
-<td>자식에게 <code>no_new_privs</code>를 겁니다. <code>exec</code>로 권한이 늘어나지 않게 됩니다.</td>
+<td>자식에게 <code>no_new_privs</code>를 설정합니다. 자식은 <code>exec</code>로 권한을 늘릴 수 없게 됩니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>CLONE_PIDFD_AUTOKILL</code></td>
 <td>돌려받은 pidfd가 닫히면 자식에게 <code>SIGKILL</code>을 보냅니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>CLONE_EMPTY_MNTNS</code></td>
 <td>루트 마운트 하나만 있는 새 마운트 네임스페이스에서 자식을 시작합니다.</td>
 </tr>
 </tbody>
 </table></div>
-<p>아래 넷은 v7.1에서 들어왔습니다. <code>copy_process()</code>의 첫머리에는 이 플래그들의 조합 규칙이 줄지어 있습니다. 예를 들어 <code>CLONE_PIDFD_AUTOKILL</code>은 <code>CLONE_PIDFD</code>와 <code>CLONE_AUTOREAP</code>를 함께 요구하고, <code>CLONE_NNP</code>가 없으면 <code>CAP_SYS_ADMIN</code>이 있어야 합니다. pidfd를 닫는 것만으로 자기보다 권한이 높아진 프로세스를 죽일 수 있으면 안 되기 때문입니다.</p>
+<p>표의 아래쪽 네 플래그는 v7.1에서 추가되었습니다. <code>copy_process()</code>의 첫머리에는 이 플래그들을 어떻게 조합할 수 있는지 검사하는 코드가 이어집니다. 예를 들어 <code>CLONE_PIDFD_AUTOKILL</code>은 <code>CLONE_PIDFD</code>와 <code>CLONE_AUTOREAP</code>를 함께 요구하고, <code>CLONE_NNP</code>가 없으면 <code>CAP_SYS_ADMIN</code>이 있어야 합니다. <a href="https://github.com/torvalds/linux/blob/v7.3/kernel/fork.c#L2112-L2117" rel="noopener" target="_blank">소스의 주석</a>에 따르면 <code>CLONE_NNP</code> 없이 만든 자식은 생성된 뒤 권한이 높아질 수 있습니다. 이 경우 커널은 <code>CAP_SYS_ADMIN</code>을 요구해, 부모가 pidfd를 닫는 것만으로 자기보다 권한이 높아진 프로세스를 죽이지 못하게 합니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>시스템 콜은 한번 내놓으면 고칠 수 없습니다. 유저 프로그램이 의존하기 때문입니다. <code>clone</code>은 인자가 모자랄 때마다 쓰지 않는 비트를 찾아 뜻을 덧씌웠고, 아키텍처마다 인자 순서가 달라지는 일까지 생겼습니다(<code>CONFIG_CLONE_BACKWARDS</code>가 세 가지입니다). <code>clone3</code>는 늘어날 것을 전제로 설계했습니다. 규칙은 세 가지입니다. 인자는 구조체로 받고 크기를 함께 받는다. 새 필드는 맨 뒤에만 붙인다. 값 0은 "그 필드가 없던 때와 같은 동작"을 뜻한다. 이 규칙을 지키면 옛 프로그램은 새 커널에서, 새 프로그램은 새 기능을 쓰지 않는 한 옛 커널에서 그대로 돕니다. <code>copy_struct_from_user()</code>가 이 규칙을 함수 하나로 구현합니다. 버전 번호를 따로 두지 않고 크기를 버전으로 쓴다는 점이 요령입니다. 시스템 콜 설계는 <a href="ch19.html">19장</a>에서 다시 다룹니다.</p>
+<p>커널이 한번 공개한 시스템 콜은 나중에 동작을 바꿀 수 없습니다. 바꾸면 그 시스템 콜에 이미 의존하고 있는 유저 프로그램이 오동작합니다. <code>clone</code>은 인자가 모자랄 때마다 쓰지 않던 비트를 찾아 새 용도로 썼고, 아키텍처마다 인자 순서가 달라지는 일까지 생겼습니다(<code>CONFIG_CLONE_BACKWARDS</code>가 세 가지입니다). <code>clone3</code>는 처음부터 인자가 늘어날 것을 전제로 설계되었고, 다음 규칙을 따릅니다. 인자는 구조체로 받고, 구조체의 크기를 함께 받습니다. 새 필드는 구조체의 맨 뒤에만 덧붙입니다. 어떤 필드의 값이 0이면 커널은 그 필드가 없던 때와 똑같이 동작합니다. <a href="https://docs.kernel.org/process/adding-syscalls.html#designing-the-api-planning-for-extension" rel="noopener" target="_blank">확장 가능한 시스템 콜에 관한 커널 문서</a>는 인자가 많은 새 시스템 콜을 이 방식으로 설계하는 방법을 설명합니다. 이 규칙을 지키면 옛 프로그램은 새 커널에서 그대로 돌고, 새 프로그램도 새 기능을 쓰지 않는 한 옛 커널에서 그대로 돕니다. 커널 쪽에서는 <code>copy_struct_from_user()</code> 함수 하나가 이 규칙을 구현합니다. 버전 번호를 따로 두지 않고 구조체의 크기를 버전으로 쓰는 것이 이 설계의 요령입니다. 시스템 콜 설계 전반은 <a href="ch19.html">19장</a>의 주제입니다.</p>
 </div>
 </section>
 <section class="level2" id="limits">
 <h2><span class="sec-n">1.9</span>태스크 수의 한도<a aria-label="이 절의 링크" class="anchor" href="#limits">#</a></h2>
-<p>태스크는 메모리를 씁니다. x86-64에서는 커널 스택만 태스크마다 16KB이고 <code>task_struct</code>가 더해집니다. 스스로를 끝없이 복제하는 프로그램, 이른바 포크 폭탄 하나가 시스템을 멈추지 못하게 하려면 한도가 필요합니다. <code>copy_process()</code>는 세 겹으로 검사합니다.</p>
+<p>태스크를 하나 만들 때마다 메모리가 듭니다. x86-64에서는 <a href="https://docs.kernel.org/arch/x86/kernel-stacks.html" rel="noopener" target="_blank">커널 스택만 태스크마다 16KB</a>이고, 여기에 <code>task_struct</code>가 더해집니다. 스스로를 끝없이 복제하는 프로그램, 이른바 포크 폭탄 하나 때문에 시스템이 멈추지 않도록 커널은 태스크 수에 한도를 둡니다. <code>copy_process()</code>는 태스크 수 한도 세 가지를 검사합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/fork.c#L2187" rel="noopener" target="_blank">kernel/fork.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/fork.c" data-line="2187" id="cb15"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb15-1">    retval <span class="op">=</span> <span class="op">-</span>EAGAIN<span class="op">;</span></span>
 <span id="cb15-2">    <span class="cf">if</span> <span class="op">(</span>is_rlimit_overlimit<span class="op">(</span>task_ucounts<span class="op">(</span>p<span class="op">),</span> UCOUNT_RLIMIT_NPROC<span class="op">,</span> rlimit<span class="op">(</span>RLIMIT_NPROC<span class="op">)))</span> <span class="op">{</span></span>
 <span id="cb15-3">        <span class="cf">if</span> <span class="op">(</span>p<span class="op">-&gt;</span>real_cred<span class="op">-&gt;</span>user <span class="op">!=</span> INIT_USER <span class="op">&amp;&amp;</span></span>
@@ -1019,7 +1016,7 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 <col style="width: 25%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>한도</th>
 <th>범위</th>
 <th>보는 곳</th>
@@ -1027,19 +1024,19 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>RLIMIT_NPROC</code></td>
 <td>사용자별</td>
 <td><code>ulimit -u</code></td>
-<td><code>EAGAIN</code>. root와 <code>CAP_SYS_RESOURCE</code> 등은 면제</td>
+<td><code>EAGAIN</code>. root 사용자나 <code>CAP_SYS_RESOURCE</code> 같은 권한이 있는 태스크는 면제</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>max_threads</code></td>
 <td>시스템 전체</td>
 <td><code>/proc/sys/kernel/threads-max</code></td>
 <td><code>EAGAIN</code>. 면제 없음</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>pids.max</code></td>
 <td>cgroup별</td>
 <td>cgroup의 <code>pids.max</code></td>
@@ -1047,9 +1044,9 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 </tr>
 </tbody>
 </table></div>
-<p><code>max_threads</code>의 기본값은 부팅 때 <code>set_max_threads()</code>가 메모리 크기로 정합니다. 모든 태스크의 커널 스택을 합쳐도 메모리의 8분의 1을 넘지 않게 하는 값입니다. 주석이 밝히듯 이 검사는 락 없이 <code>nr_threads</code>를 읽으므로 여럿이 동시에 <code>fork</code>하면 한도를 조금 넘을 수 있습니다. root의 포크 폭탄을 막는 안전망이라 정확할 필요가 없다는 판단입니다. <code>data_race()</code>는 "이 경쟁은 알고 둔 것"이라고 검사 도구에 알리는 표시입니다(<a href="ch27.html">27장</a>).</p>
-<p>세 번째 한도는 위 코드가 아니라 <code>cgroup_can_fork()</code>에서 걸립니다. pids 컨트롤러가 cgroup에 속한 태스크 수를 세다가 <code>pids.max</code>를 넘으면 거절합니다. 컨테이너 하나가 호스트의 PID를 다 써 버리지 못하게 하는 장치입니다(<a href="ch22.html">22장</a>).</p>
-<p>PID 번호 자체에도 상한이 있습니다. <code>/proc/sys/kernel/pid_max</code>입니다. 커널의 기본값은 32768과 CPU 수 × 1024 가운데 큰 쪽이고, 64비트에서는 4194304까지 올릴 수 있습니다. 번호를 끝까지 쓰면 300부터 다시 돌며 빈 번호를 찾습니다.</p>
+<p><code>max_threads</code>의 기본값은 부팅 때 <code>set_max_threads()</code>가 메모리 크기를 보고 정합니다. 이 값은 <a href="https://docs.kernel.org/admin-guide/sysctl/kernel.html#threads-max" rel="noopener" target="_blank">모든 태스크의 커널 스택을 합쳐도 메모리의 8분의 1을 넘지 않도록</a> 계산됩니다. 위 코드는 락을 잡지 않은 채 <code>nr_threads</code>를 읽어 <code>max_threads</code>와 비교합니다. 그 때문에 여러 태스크가 동시에 <code>fork</code>하면 태스크 수가 <code>max_threads</code>를 조금 넘기도 합니다. 코드의 주석은 여러 스레드가 동시에 <code>copy_process()</code>를 실행하면 이 검사가 너무 늦게 작동한다고 인정하면서, 검사의 목적이 root의 포크 폭탄을 막는 데 있어 문제가 되지 않는다고 덧붙입니다. <code>data_race()</code>는 이 경쟁 상태를 알고도 허용했다고 검사 도구에 알리는 표시입니다(<a href="ch27.html">27장</a>).</p>
+<p>세 번째 한도인 <code>pids.max</code>는 위 코드와 별도로 <code>cgroup_can_fork()</code>에서 검사합니다. pids 컨트롤러는 cgroup에 속한 태스크 수를 세고 있다가, 새 태스크 때문에 <code>pids.max</code>를 넘게 되면 생성을 거절합니다. 이 한도 덕분에 컨테이너 하나가 호스트의 PID를 모두 써 버리지 못합니다(<a href="ch22.html">22장</a>).</p>
+<p>PID 번호 자체에도 상한이 있으며, <code>/proc/sys/kernel/pid_max</code>로 그 값을 읽을 수 있습니다. <a href="https://github.com/torvalds/linux/blob/v7.3/kernel/pid.c#L819-L830" rel="noopener" target="_blank">커널의 기본값</a>은 32768과 CPU 수 × 1024 가운데 큰 쪽이고, 64비트에서는 4194304까지 올릴 수 있습니다. 번호를 상한까지 다 쓰면 커널은 300부터 다시 빈 번호를 찾습니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
 <p>한도와 현재 값을 확인합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ cat /proc/sys/kernel/threads-max
@@ -1062,8 +1059,8 @@ $ cat /sys/fs/cgroup/user.slice/pids.max
 max
 $ grep processes /proc/stat
 processes 418233</code></pre></div>
-<p>값은 예시입니다. <code>/proc/stat</code>의 <code>processes</code>는 부팅 뒤 만들어진 태스크의 누계(<code>total_forks</code>)입니다.</p>
-<p>태스크가 만들어지는 순간은 추적점으로 봅니다. <code>bpftrace</code>가 있으면 한 줄입니다.</p>
+<p>출력 값은 예시입니다. <code>/proc/stat</code>의 <code>processes</code> 줄은 부팅 뒤 만들어진 태스크 수의 누계(<code>total_forks</code>)를 보여 줍니다.</p>
+<p>커널의 태스크 생성 코드에는 추적점(tracepoint)이 들어 있어, <code>bpftrace</code>가 있으면 명령 한 줄로 태스크가 만들어지는 순간을 관찰할 수 있습니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># bpftrace -e 'tracepoint:sched:sched_process_fork {
     printf("%s(%d) -&gt; %d\n", comm, pid, args.child_pid); }'
 bash(3051) -&gt; 41201
@@ -1071,13 +1068,13 @@ make(41201) -&gt; 41202
 ...
 
 # bpftrace -e 'tracepoint:task:task_newtask { @[args.clone_flags] = count(); }'</code></pre></div>
-<p>첫 번째는 <code>kernel_clone()</code> 안의 <code>trace_sched_process_fork()</code>에, 두 번째는 <code>copy_process()</code> 끝의 <code>trace_task_newtask()</code>에 걸립니다. 두 번째 명령은 플래그 조합별로 횟수를 세므로, 프로세스와 스레드가 어떤 비율로 만들어지는지 볼 수 있습니다.</p>
+<p>첫 번째 명령은 <code>kernel_clone()</code> 안의 <code>trace_sched_process_fork()</code> 추적점을 씁니다. 두 번째 명령은 <code>copy_process()</code> 끝의 <code>trace_task_newtask()</code> 추적점에서 플래그 조합별로 횟수를 셉니다. <code>CLONE_THREAD</code>가 든 조합과 들지 않은 조합의 횟수를 견주면 스레드와 프로세스가 만들어진 비율이 나옵니다.</p>
 </div>
 <div class="history"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-branch"></use></svg>변천사</div>
 <dl>
 <dt>2.2 · 1999</dt>
 <dd>
-<code>CLONE_VFORK</code>. <code>vfork</code>가 "자식이 <code>mm</code>을 놓을 때까지 부모를 재운다"는 지금의 뜻을 갖습니다.
+<code>CLONE_VFORK</code>. <code>vfork</code>가 "자식이 <code>mm</code>을 더는 쓰지 않을 때까지 부모를 재운다"는 지금의 의미를 갖게 됩니다.
 </dd>
 <dt>2.4.0 · 2001</dt>
 <dd>
@@ -1089,7 +1086,7 @@ make(41201) -&gt; 41202
 </dd>
 <dt>5.3 · 2019</dt>
 <dd>
-<code>clone3</code>. 인자를 크기가 딸린 구조체로 받습니다.
+<code>clone3</code>. 인자 구조체와 그 크기를 함께 받습니다.
 </dd>
 <dt>5.5 · 2020</dt>
 <dd>
@@ -1101,11 +1098,11 @@ make(41201) -&gt; 41202
 </dd>
 <dt>5.10 · 2020</dt>
 <dd>
-<code>_do_fork()</code>가 <code>kernel_clone()</code>으로 이름을 바꿉니다.
+<a href="https://github.com/torvalds/linux/commit/cad6967ac10843a70842cd39c7b53412901dd21f" rel="noopener" target="_blank"><code>_do_fork()</code>가 <code>kernel_clone()</code>으로 이름을 바꿉니다</a>.
 </dd>
 <dt>7.1 · 2026</dt>
 <dd>
-<code>CLONE_AUTOREAP</code>, <code>CLONE_NNP</code>, <code>CLONE_PIDFD_AUTOKILL</code>, <code>CLONE_EMPTY_MNTNS</code>.
+<a href="https://github.com/torvalds/linux/commit/a2900f5aa4e7724a2bf56ddb1a4f816d4fcc0598" rel="noopener" target="_blank"><code>CLONE_AUTOREAP</code>, <code>CLONE_NNP</code>, <code>CLONE_PIDFD_AUTOKILL</code></a>, <a href="https://github.com/torvalds/linux/commit/4e9f7592b6f5fe4929b2d755785788acba123db5" rel="noopener" target="_blank"><code>CLONE_EMPTY_MNTNS</code></a>.
 </dd>
 </dl>
 </div>
@@ -1113,37 +1110,37 @@ make(41201) -&gt; 41202
 <section class="level2" id="summary">
 <h2>정리<a aria-label="이 절의 링크" class="anchor" href="#summary">#</a></h2>
 <ul>
-<li><code>fork</code>, <code>vfork</code>, <code>clone</code>, <code>clone3</code>와 커널 스레드 생성은 모두 <code>kernel_clone()</code>으로 모입니다. 차이는 <code>struct kernel_clone_args</code>에 담긴 플래그뿐입니다.</li>
-<li><code>kernel_clone()</code>은 <code>copy_process()</code>로 태스크를 만들고 <code>wake_up_new_task()</code>로 깨웁니다. 부모가 받는 반환값은 이 함수의 <code>return nr</code>입니다. 부모와 자식의 실행 순서는 정해져 있지 않습니다.</li>
-<li><code>copy_process()</code>는 부모의 <code>task_struct</code>를 복사한 뒤 자원별 <code>copy_*()</code>로 공유하거나 복사합니다. 실패할 수 있는 일을 모두 끝낸 뒤에야 <code>tasklist_lock</code>을 쥐고 태스크를 시스템에 연결합니다. 중간에 실패하면 <code>goto</code> 라벨을 따라 역순으로 되돌립니다.</li>
-<li>자식이 받는 0은 <code>copy_thread()</code>의 <code>childregs-&gt;ax = 0</code>입니다. 자식은 <code>ret_from_fork_asm</code>에서 첫 실행을 시작해 시스템 콜의 출구로 나갑니다.</li>
-<li><code>fork</code>는 페이지 테이블만 복사하고 쓸 수 있던 항목을 양쪽 모두 읽기 전용으로 바꿉니다. 실제 복사는 쓰기 폴트 때 페이지 단위로 일어납니다.</li>
-<li><code>vfork</code>는 주소 공간을 복사하지 않고, 자식이 <code>exec</code>나 <code>exit</code>로 <code>mm</code>을 놓을 때까지 부모를 completion으로 재웁니다.</li>
-<li><code>clone3</code>는 크기가 딸린 구조체로 인자를 받아, 옛 프로그램을 깨지 않고 필드와 플래그를 늘려 갑니다.</li>
+<li><code>fork</code>, <code>vfork</code>, <code>clone</code>, <code>clone3</code> 시스템 콜과 커널 스레드를 만드는 <code>kernel_thread()</code>는 모두 <code>kernel_clone()</code>을 부릅니다. 호출하는 쪽은 공유할 자원과 종료 시그널 같은 설정을 <code>struct kernel_clone_args</code>에 적어 넘기고, <code>kernel_clone()</code>은 그 값대로 태스크를 만듭니다.</li>
+<li><code>kernel_clone()</code>은 태스크를 조립하는 <code>copy_process()</code>와 그 태스크를 깨우는 <code>wake_up_new_task()</code>를 차례로 부르고, 마지막 줄의 <code>return nr</code>로 자식의 PID를 부모에게 반환합니다. 깨어난 자식은 부모보다 먼저 실행될 수도, 나중에 실행될 수도 있습니다.</li>
+<li><code>copy_process()</code>는 부모의 <code>task_struct</code>를 복사한 뒤 자원별 <code>copy_*()</code> 함수로 각 자원을 공유하거나 복사하고, 중간에 실패하면 <code>goto</code> 라벨을 따라 역순으로 되돌립니다. 태스크는 <code>tasklist_lock</code>을 잡은 뒤의 마지막 두 확인까지 통과해야 시스템에 연결됩니다.</li>
+<li><code>copy_thread()</code>의 <code>childregs-&gt;ax = 0</code>이 자식의 반환값 0을 적습니다. 자식은 <code>ret_from_fork_asm</code>에서 첫 실행을 시작해, 다른 시스템 콜이 끝날 때와 같은 종료 경로로 유저 모드에 돌아갑니다.</li>
+<li><code>fork</code>는 페이지 테이블만 복사하고, 쓰기가 가능했던 항목을 부모와 자식 양쪽에서 모두 읽기 전용으로 바꿉니다. 메모리 내용의 실제 복사는 쓰기 폴트가 날 때 페이지 단위로 일어납니다.</li>
+<li><code>vfork</code>의 자식이 부모의 <code>mm</code>을 빌려 쓰는 동안 부모는 completion에서 잠들고, 자식이 <code>exec</code>나 <code>exit</code> 도중 부르는 <code>mm_release()</code>가 부모를 깨웁니다.</li>
+<li><code>clone3</code>는 인자를 구조체와 그 크기로 받으므로, 옛 프로그램과의 호환성을 해치지 않고 필드와 플래그를 늘려 갈 수 있습니다.</li>
 </ul>
 </section>
 <section class="level2" id="quiz">
 <h2>확인 문제<a aria-label="이 절의 링크" class="anchor" href="#quiz">#</a></h2>
 <div class="quiz"><div class="q"><div class="q-body">
-<p><code>fork()</code>를 부른 프로그램에서 부모는 자식의 PID를, 자식은 0을 받습니다. 두 값은 각각 커널의 어느 코드가 어디에 적습니까?</p>
+<p><code>fork()</code>를 부른 프로그램에서 부모는 자식의 PID를, 자식은 0을 받습니다. 커널의 어느 코드가 두 값을 각각 어디에 적습니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>부모의 값은 <code>kernel_clone()</code>이 돌려준 <code>nr</code>입니다. 시스템 콜 진입 코드가 모든 시스템 콜에 대해 하듯이 그 값을 부모의 <code>pt_regs</code>의 <code>ax</code>에 적습니다(<code>regs-&gt;ax = x64_sys_call(...)</code>). 자식의 값은 <code>copy_thread()</code>가 적습니다. 부모의 <code>pt_regs</code>를 자식의 커널 스택 꼭대기에 복사한 뒤 <code>childregs-&gt;ax = 0</code>으로 고칩니다. 두 태스크 모두 유저 모드로 나갈 때 자기 <code>pt_regs</code>의 <code>ax</code>가 <code>rax</code> 레지스터에 실립니다.</p>
+<p><code>kernel_clone()</code>이 <code>nr</code>을 돌려주면, 시스템 콜 진입 코드가 다른 시스템 콜의 반환값과 똑같이 이 값을 부모의 <code>pt_regs</code>의 <code>ax</code> 필드에 적습니다(<code>regs-&gt;ax = x64_sys_call(...)</code>). 자식의 0은 <code>copy_thread()</code>가 적습니다. 이 함수는 부모의 <code>pt_regs</code>를 자식의 커널 스택 꼭대기에 복사한 뒤 <code>childregs-&gt;ax = 0</code>으로 고칩니다. 두 태스크가 유저 모드로 돌아갈 때는 각자의 <code>pt_regs</code>에 있는 <code>ax</code> 값이 <code>rax</code> 레지스터에 복원됩니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p>새로 만든 태스크는 <code>copy_process()</code>가 끝날 때까지 <code>TASK_NEW</code> 상태이고, 태스크 목록에는 함수의 맨 끝에서야 연결됩니다. 이 두 가지가 각각 막는 문제는 무엇입니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>TASK_NEW</code>는 조립 중인 태스크가 <strong>실행되는</strong> 것을 막습니다. 이 상태의 태스크는 런큐에 오르지 않고 시그널 같은 외부 사건으로도 깨워지지 않습니다. 연결을 맨 끝으로 미루는 것은 조립 중인 태스크가 남에게 <strong>보이는</strong> 것을 막습니다. PID로 찾을 수 있는 태스크가 생성 도중 실패해 사라지면, 그 사이에 그 태스크를 본 쪽의 처리가 복잡해집니다. 실패할 수 있는 일을 모두 끝낸 뒤에 연결하면 한번 보인 태스크는 반드시 완성된 태스크입니다.</p>
+<p><code>TASK_NEW</code>는 조립 중인 태스크가 <strong>실행되는</strong> 것을 막습니다. 이 상태의 태스크는 런큐에 들어가지 않고, 시그널 같은 외부 사건으로도 깨어나지 않습니다. 연결을 맨 끝으로 미루면 조립 중인 태스크가 다른 태스크에게 <strong>보이는</strong> 것을 막을 수 있습니다. PID로 찾을 수 있는 태스크가 생성 도중 실패해 사라질 수 있다면, 그 사이에 그 태스크를 찾아 쓴 코드는 이 경우까지 처리해야 하고 그만큼 복잡해집니다. <code>copy_process()</code>에는 연결 뒤에 실패로 끝나는 경로가 없어서, 다른 태스크가 찾을 수 있는 태스크는 언제나 완성되어 있습니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p>8GB의 익명 메모리를 쓰는 프로세스가 <code>fork()</code>를 부른 뒤, 부모가 그 메모리 전체를 한 번씩 고쳐 씁니다. 자식은 아무것도 하지 않고 잠들어 있습니다. 물리 메모리 사용량은 어떻게 변하고, 왜 그렇습니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>fork</code> 직후에는 페이지 테이블만큼만 늘어납니다. 부모와 자식이 같은 물리 페이지를 읽기 전용으로 함께 가리키기 때문입니다. 부모가 페이지에 쓸 때마다 쓰기 폴트가 나고, 그 페이지는 자식도 가리키고 있으므로 새 페이지를 할당해 복사합니다. 전체를 다 고치면 8GB가 더 할당되어 합계가 약 16GB가 됩니다. 쓰기 시 복사는 쓰는 쪽이 부모든 자식이든 똑같이 일어납니다. 자식이 먼저 종료했다면 부모는 페이지를 혼자 쓰므로 복사 없이 쓰기 권한만 되살아납니다.</p>
+<p><code>fork</code> 직후에는 자식의 페이지 테이블 크기만큼만 늘어납니다. 부모와 자식이 같은 물리 페이지를 읽기 전용으로 함께 가리키기 때문입니다. 부모가 페이지에 쓸 때마다 쓰기 폴트가 나고, 그 페이지를 자식도 가리키고 있으므로 커널이 새 페이지를 할당해 내용을 복사합니다. 부모가 8GB 전체를 고치고 나면 8GB가 더 할당되어 합계가 약 16GB가 됩니다. 쓰기 시 복사는 쓰는 쪽이 부모든 자식이든 똑같이 일어납니다. 자식이 먼저 종료했다면 부모가 페이지를 혼자 쓰게 되고, 이때는 복사 없이 쓰기 권한만 되살아납니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p><code>vfork()</code>를 부른 부모는 언제 깨어납니까? 자식이 <code>execve()</code>에 실패하고 무한 루프에 빠지면 부모는 어떻게 됩니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>자식이 부모의 <code>mm</code>에서 손을 뗄 때 깨어납니다. <code>execve()</code>가 <code>exec_mmap()</code>에서 새 <code>mm</code>으로 갈아타거나 자식이 종료할 때 <code>mm_release()</code>가 불리고, 그 안의 <code>complete_vfork_done()</code>이 부모가 기다리는 completion을 완료시킵니다. <code>execve()</code>가 일찍 실패하면 <code>mm_release()</code>가 불리지 않으므로 부모는 계속 잠들어 있습니다. 자식이 루프를 돌면 부모는 깨어나지 못합니다. 다만 <code>wait_for_vfork_done()</code>은 <code>TASK_KILLABLE</code>로 기다리므로 부모를 <code>SIGKILL</code>로 죽일 수는 있습니다. 그래서 <code>vfork</code> 뒤의 자식은 <code>execve()</code>가 실패하면 곧바로 <code>_exit()</code>를 불러야 합니다.</p>
+<p>부모는 자식이 부모의 <code>mm</code>을 더는 쓰지 않게 될 때 깨어납니다. 자식의 <code>execve()</code>가 <code>exec_mmap()</code>에서 새 <code>mm</code>으로 바꾸거나 자식이 종료하면, 그때 불리는 <code>mm_release()</code>가 <code>complete_vfork_done()</code>을 불러 부모가 기다리는 completion을 완료시킵니다. <code>exec_mmap()</code> 전에 실패한 <code>execve()</code>는 <code>mm_release()</code>를 부르지 않고, 무한 루프를 도는 자식은 종료하지도 않습니다. 부모를 깨우는 두 경우가 어느 쪽도 일어나지 않아, 부모는 계속 잠들어 있습니다. 그래도 부모를 <code>SIGKILL</code>로 죽일 수는 있습니다. <code>wait_for_vfork_done()</code>이 치명적 시그널에는 깨어나는 <code>TASK_KILLABLE</code> 상태로 기다리기 때문입니다. 부모가 이렇게 계속 잠들지 않게 하려면 <code>vfork</code> 뒤의 자식은 <code>execve()</code>가 실패하는 즉시 <code>_exit()</code>를 불러야 합니다.</p>
 </div></details></div></div>
 
 
@@ -1154,11 +1151,11 @@ make(41201) -&gt; 41202
 <dl class="terms">
 <dt>태스크<small>task</small></dt>
 <dd>
-커널이 스케줄하는 실행 단위. 프로세스와 스레드 모두 <code>struct task_struct</code> 하나로 표현된다.
+커널이 스케줄하는 실행 단위. 프로세스든 스레드든 각각 <code>struct task_struct</code> 하나로 표현된다.
 </dd>
 <dt>kernel_clone</dt>
 <dd>
-태스크를 만드는 모든 길이 모이는 함수. <code>copy_process()</code>로 만들고 <code>wake_up_new_task()</code>로 깨운다.
+태스크를 만드는 모든 시스템 콜이 부르고, 커널 스레드를 만들 때도 쓰는 함수. <code>copy_process()</code>로 만들고 <code>wake_up_new_task()</code>로 깨운다.
 </dd>
 <dt>copy_process</dt>
 <dd>
@@ -1166,19 +1163,19 @@ make(41201) -&gt; 41202
 </dd>
 <dt>pt_regs</dt>
 <dd>
-유저 모드에서 커널로 들어올 때 유저 레지스터를 저장하는 틀. 커널 스택의 꼭대기에 놓인다.
+유저 모드에서 커널로 들어올 때 유저 레지스터 값을 저장하는 구조체. 커널 스택의 꼭대기에 놓인다.
 </dd>
 <dt>ret_from_fork</dt>
 <dd>
-새로 만들어진 태스크가 처음 스케줄될 때 실행을 시작하는 곳.
+새로 만들어진 태스크가 처음 스케줄될 때 실행을 시작하는 코드.
 </dd>
 <dt>TASK_NEW</dt>
 <dd>
-조립 중인 태스크의 상태. 런큐에 오를 수 없고 외부 사건으로 깨울 수 없다.
+조립 중인 태스크의 상태. 런큐에 넣을 수 없고 외부 사건으로 깨울 수 없다.
 </dd>
 <dt>쓰기 시 복사<small>copy-on-write</small></dt>
 <dd>
-페이지를 읽기 전용으로 공유해 두었다가, 쓰려는 순간에 그 페이지만 복사하는 기법.
+페이지를 읽기 전용으로 공유해 두고, 쓰기 폴트가 난 페이지만 그때 복사하는 기법.
 </dd>
 <dt>completion</dt>
 <dd>
@@ -1190,19 +1187,19 @@ make(41201) -&gt; 41202
 </dd>
 <dt>clone3</dt>
 <dd>
-인자를 크기가 딸린 구조체로 받는 태스크 생성 시스템 콜.
+인자 구조체와 그 크기를 함께 받는 태스크 생성 시스템 콜.
 </dd>
 </dl>
 </section>
 <section class="level2" id="more">
 <h2>더 읽을거리<a aria-label="이 절의 링크" class="anchor" href="#more">#</a></h2>
 <ul>
-<li><a href="https://man7.org/linux/man-pages/man2/clone.2.html" rel="noopener" target="_blank"><code>clone(2)</code></a>: <code>clone</code>과 <code>clone3</code>의 플래그와 각 플래그가 들어온 버전.</li>
+<li><a href="https://man7.org/linux/man-pages/man2/clone.2.html" rel="noopener" target="_blank"><code>clone(2)</code></a>: <code>clone</code>과 <code>clone3</code>의 플래그와 각 플래그가 추가된 버전.</li>
 <li><a href="https://man7.org/linux/man-pages/man3/posix_spawn.3.html" rel="noopener" target="_blank"><code>posix_spawn(3)</code></a>: glibc가 <code>CLONE_VM | CLONE_VFORK</code>로 구현하는 방식.</li>
 <li><a href="https://docs.kernel.org/process/adding-syscalls.html" rel="noopener" target="_blank"><code>Documentation/process/adding-syscalls.rst</code></a>: 확장 가능한 시스템 콜을 설계하는 규칙.</li>
 <li><a href="https://docs.kernel.org/admin-guide/sysctl/kernel.html" rel="noopener" target="_blank"><code>Documentation/admin-guide/sysctl/kernel.rst</code></a>: <code>threads-max</code>, <code>pid_max</code>의 뜻.</li>
 <li><a href="https://docs.kernel.org/admin-guide/cgroup-v2.html" rel="noopener" target="_blank"><code>Documentation/admin-guide/cgroup-v2.rst</code></a>: pids 컨트롤러와 <code>pids.max</code>.</li>
-<li>LWN, <a href="https://lwn.net/Articles/1059673/" rel="noopener" target="_blank">As ye clone(), so shall ye AUTOREAP</a>: <code>CLONE_AUTOREAP</code>와 <code>CLONE_PIDFD_AUTOKILL</code>이 들어오기까지의 논의.</li>
+<li>LWN, <a href="https://lwn.net/Articles/1059673/" rel="noopener" target="_blank">As ye clone(), so shall ye AUTOREAP</a>: <code>CLONE_AUTOREAP</code>와 <code>CLONE_PIDFD_AUTOKILL</code>이 추가되기까지의 논의.</li>
 </ul>
 </section>
 <footer class="ch-foot"><button class="read-btn" id="read-btn" type="button" aria-pressed="false">읽음으로 표시</button><nav class="pager" aria-label="이전·다음 장"><a class="prev" href="ch00.html"><small>← 0장</small><b>커널이라는 프로그램</b></a><a class="next" href="ch02.html"><small>2장 →</small><b>task_struct와 스레드</b></a></nav></footer>

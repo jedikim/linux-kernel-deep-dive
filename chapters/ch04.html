@@ -122,10 +122,10 @@
 <div class="ch-kicker"><span class="ch-no">04</span><span class="part">2부 · 스케줄러</span></div>
 <h1>스케줄러의 뼈대</h1>
 <p class="ch-sub">런큐, 스케줄링 클래스, __schedule()과 컨텍스트 스위치</p>
-<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 55분</span></div>
+<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 65분</span></div>
 <div class="ch-files"><span class="chip-label">읽는 소스</span><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/sched.h" target="_blank" rel="noopener">kernel/sched/sched.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/asm-generic/vmlinux.lds.h" target="_blank" rel="noopener">include/asm-generic/vmlinux.lds.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c" target="_blank" rel="noopener">kernel/sched/core.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/arch/x86/entry/entry_64.S" target="_blank" rel="noopener">arch/x86/entry/entry_64.S</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c" target="_blank" rel="noopener">kernel/sched/fair.c</a></div>
 </header><div class="lead">
-<p>CPU는 한 번에 태스크 하나만 실행합니다. 실행하고 싶은 태스크는 수백 개입니다. 누구를 먼저, 얼마나 오래 돌릴지는 정책의 문제이고, 정책은 용도마다 다릅니다. 오디오 스레드와 컴파일 작업에 같은 규칙을 쓸 수는 없습니다. 그런데 "지금 도는 태스크를 내리고 다른 태스크를 올리는" 절차는 정책이 무엇이든 같습니다. 리눅스 스케줄러는 이 둘을 갈라 놓았습니다. 이 장은 정책이 꽂히는 틀, 곧 스케줄러의 뼈대를 읽습니다.</p>
+<p>CPU 하나는 한 번에 태스크 하나만 실행할 수 있는데, 실행을 기다리는 태스크는 수백 개입니다. 누구를 먼저, 얼마나 오래 실행할지는 정책의 문제이고, 정책은 용도마다 다릅니다. 오디오 스레드와 컴파일 작업에 같은 규칙을 쓸 수는 없습니다. 그런데 지금 실행 중인 태스크를 멈추고 다른 태스크를 실행하는 절차는 정책이 무엇이든 같습니다. 리눅스 스케줄러는 정책과 이 절차를 서로 다른 코드로 분리했습니다. 이 장은 어떤 정책에서나 공통으로 쓰이는 코드, 곧 스케줄러의 뼈대를 읽습니다.</p>
 </div>
 <div class="goals"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-search"></use></svg>이 장에서 답하는 질문</div>
 <ul>
@@ -139,18 +139,18 @@
 </div>
 <section class="level2" id="core-and-policy">
 <h2><span class="sec-n">4.1</span>뼈대와 정책<a aria-label="이 절의 링크" class="anchor" href="#core-and-policy">#</a></h2>
-<p>스케줄러가 하는 일은 둘로 나뉩니다.</p>
+<p>스케줄러는 성격이 다른 두 가지 일을 합니다.</p>
 <ul>
-<li><strong>고르는 일</strong>: 실행할 수 있는 태스크 가운데 다음에 누구를 돌릴지 정합니다. 정책입니다.</li>
-<li><strong>바꾸는 일</strong>: 지금 도는 태스크의 상태를 저장하고 고른 태스크의 상태를 복원합니다. 메커니즘입니다.</li>
+<li><strong>고르는 일</strong>: 실행 가능한 태스크 가운데 다음에 CPU를 쓸 태스크를 정합니다. 어떤 기준으로 고를지가 곧 정책입니다.</li>
+<li><strong>바꾸는 일</strong>: 지금 실행 중인 태스크의 상태를 저장하고 고른 태스크의 상태를 복원합니다. 이 절차는 정책과 상관없는 메커니즘입니다.</li>
 </ul>
-<p>코드도 이 경계를 따라 나뉘어 있습니다. <code>kernel/sched/core.c</code>가 뼈대입니다. 언제 스케줄러에 들어가는지, 런큐 락을 어떻게 잡는지, 컨텍스트 스위치를 어떻게 하는지가 여기 있습니다. "누구를 고를지"는 <strong>스케줄링 클래스</strong>라는 모듈이 답하고, 뼈대는 정해진 인터페이스로 묻기만 합니다.</p>
-<p>클래스는 파일 하나씩을 차지합니다. <code>fair.c</code>, <code>rt.c</code>, <code>deadline.c</code>, <code>idle.c</code>, <code>stop_task.c</code>와 <code>ext/</code> 디렉터리입니다. 이 장은 뼈대인 <code>core.c</code>와 <code>sched.h</code>를 읽습니다. 자료구조 둘(런큐와 클래스), 정책과 우선순위, 실행 경로 둘(틱과 <code>__schedule()</code>), 컨텍스트 스위치 순서입니다.</p>
+<p>소스 파일도 이 구분을 따릅니다. 메커니즘을 맡은 <code>kernel/sched/core.c</code>를 이 장에서는 뼈대라고 부릅니다. 언제 스케줄러를 실행하는지, 런큐 락을 어떻게 잡는지, 컨텍스트 스위치를 어떻게 하는지가 이 파일에 있습니다. "누구를 고를지"는 <strong>스케줄링 클래스</strong>라는 모듈이 정하고, 뼈대는 정해진 인터페이스로 클래스에 묻기만 합니다.</p>
+<p>클래스마다 구현 파일이 따로 있습니다. <code>fair.c</code>, <code>rt.c</code>, <code>deadline.c</code>, <code>idle.c</code>, <code>stop_task.c</code>, 그리고 ext 클래스의 <code>ext/</code> 디렉터리입니다. 이 장은 뼈대인 <code>core.c</code>와 <code>sched.h</code>를 읽습니다. 런큐와 클래스라는 두 자료구조, 정책과 우선순위의 관계, 틱과 <code>__schedule()</code>이라는 두 실행 경로를 차례로 보고, 마지막으로 컨텍스트 스위치가 진행되는 순서를 확인합니다.</p>
 </section>
 <section class="level2" id="rq">
 <h2><span class="sec-n">4.2</span>런큐: CPU마다 하나<a aria-label="이 절의 링크" class="anchor" href="#rq">#</a></h2>
-<p><strong>런큐</strong>(runqueue)는 한 CPU에서 실행을 기다리는 태스크를 모아 둔 자료구조입니다. 타입은 <code>struct rq</code>이고, CPU별 변수 <code>runqueues</code>로 CPU마다 하나씩 있습니다. <code>cpu_rq(cpu)</code>가 특정 CPU의 런큐를, <code>this_rq()</code>가 지금 CPU의 런큐를 돌려줍니다.</p>
-<p>런큐를 CPU마다 두는 이유는 락입니다. 큐가 하나뿐이면 모든 CPU의 모든 스케줄링이 락 하나를 두고 다툽니다. 큐와 락을 CPU마다 따로 두면 각 CPU는 대부분의 시간에 자기 락만 잡습니다. 대가로, 한 CPU에 태스크가 몰리고 옆 CPU는 노는 일이 없도록 큐 사이의 균형을 따로 맞춰야 합니다(<a href="ch07.html">7장</a>).</p>
+<p><strong>런큐</strong>(runqueue)는 한 CPU에서 실행 가능한 태스크를 모아 두는 자료구조입니다. 타입은 <code>struct rq</code>이고, CPU별 변수 <code>runqueues</code>로 CPU마다 하나씩 있습니다. 특정 CPU의 런큐가 필요하면 <code>cpu_rq(cpu)</code>에 CPU 번호를 넘깁니다. 현재 코드가 실행 중인 CPU의 런큐는 인자가 없는 <code>this_rq()</code>가 돌려줍니다.</p>
+<p>커널은 락 경합을 줄이려고 런큐를 CPU마다 따로 둡니다. 큐가 시스템 전체에 하나뿐이면, 모든 CPU가 스케줄링할 때마다 같은 락 하나를 잡으려고 경쟁합니다. 런큐마다 락이 따로 있으면 각 CPU는 대부분의 시간에 자기 런큐의 락만 잡습니다. 그 대신 한 CPU에만 태스크가 많고 다른 CPU에는 할 일이 없는 상황이 생기지 않도록, 큐 사이의 부하를 따로 맞춰야 합니다(<a href="ch07.html">7장</a>).</p>
 <figure class="fig" id="fig-rq-layout"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 412" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>CPU마다 하나씩 있는 런큐 struct rq의 구조: nr_running, 런큐 락, 시계, curr 포인터, 클래스별 하위 큐 dl·rt·cfs·scx, 그리고 stop과 idle 태스크</title>
 
@@ -251,7 +251,7 @@
   <text class="t-s" x="556" y="342">있어 서로 기다리지 않는다.</text>
   <text class="t-s" x="556" y="368">큐 사이의 균형은</text>
   <text class="t-s" x="556" y="386">부하 분산이 맞춘다 (7장).</text>
-</svg></div><figcaption><b>그림 4-1</b>런큐는 CPU마다 하나씩 있고, 그 안에 스케줄링 클래스마다 하위 큐가 따로 있습니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 4-1</b>CPU 0과 CPU 1의 런큐. CPU 0의 런큐에는 공통 필드와 함께 클래스별 하위 큐 <code>dl</code>, <code>rt</code>, <code>cfs</code>, <code>scx</code>가 그려져 있습니다.</figcaption></figure>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/sched.h#L1158" rel="noopener" target="_blank">kernel/sched/sched.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/sched.h" data-line="1158" id="cb1"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><span class="kw">struct</span> rq <span class="op">{</span></span>
 <span id="cb1-2">    <span class="co">/* ... */</span></span>
 <span id="cb1-3">    <span class="dt">unsigned</span> <span class="dt">int</span>        nr_running<span class="op">;</span></span>
@@ -287,22 +287,21 @@
 <span id="cb1-33">    u64         clock<span class="op">;</span></span>
 <span id="cb1-34">    <span class="co">/* ... */</span></span>
 <span id="cb1-35"><span class="op">}</span> __no_randomize_layout<span class="op">;</span></span></code></pre></div></div>
-<p>읽을 곳은 다섯 군데입니다.</p>
 <ul>
-<li><strong><code>nr_running</code></strong>: 이 CPU에서 실행 가능한 태스크의 수입니다. 모든 클래스를 합친 값입니다.</li>
-<li><strong><code>curr</code>와 <code>donor</code></strong>: <code>curr</code>는 지금 이 CPU에서 실제로 실행 중인 태스크이고, <code>donor</code>는 스케줄러가 돌 차례라고 뽑은 태스크입니다. 보통은 같은 태스크이고, <code>CONFIG_SCHED_PROXY_EXEC</code>를 끄면 <code>union</code>으로 아예 같은 메모리가 됩니다. 둘이 갈라지는 것은 뽑힌 태스크가 뮤텍스를 기다리는 중이어서 그 차례를 빌려 락 주인을 대신 실행할 때입니다(<a href="ch15.html">15장</a>). 이 장에서는 같은 태스크로 봅니다.</li>
-<li><strong><code>idle</code>과 <code>stop</code></strong>: CPU마다 하나씩 있는 특별한 태스크입니다. <code>idle</code>은 돌릴 태스크가 없을 때 도는 <code>swapper/N</code>이고, <code>stop</code>은 다른 모든 것을 제치고 돌아야 하는 <code>migration/N</code>입니다.</li>
-<li><strong><code>cfs</code>, <code>rt</code>, <code>dl</code>, <code>scx</code></strong>: 클래스별 하위 큐입니다. 런큐는 큐 하나가 아니고, 클래스마다 자기에게 맞는 자료구조를 가집니다. fair는 RB 트리, RT는 우선순위별 리스트 배열, deadline은 데드라인 순서의 RB 트리입니다.</li>
-<li><strong><code>__lock</code></strong>: 런큐 락입니다. 런큐를 고치는 코드는 반드시 이 락을 쥡니다. <code>raw_spinlock_t</code>이므로 RT 커널에서도 잠들지 않는 락입니다(<a href="ch06.html">6장</a>). 이름 앞의 밑줄은 직접 쓰지 말고 <code>rq_lock()</code> 같은 함수를 거치라는 뜻입니다. 코어 스케줄링을 켜면 SMT 형제 CPU들이 락 하나를 같이 쓰기 때문입니다.</li>
+<li><strong><code>nr_running</code></strong>: 이 CPU에서 실행 가능한 태스크의 수로, 모든 클래스의 태스크를 합친 값입니다.</li>
+<li><strong><code>curr</code>와 <code>donor</code></strong>: <code>curr</code>는 지금 이 CPU에서 실제로 실행 중인 태스크이고, <code>donor</code>는 스케줄러가 실행할 차례로 고른 태스크입니다. 보통은 둘이 같은 태스크이고, <code>CONFIG_SCHED_PROXY_EXEC</code>를 끄면 두 필드가 <code>union</code>으로 아예 같은 메모리를 씁니다. 스케줄러가 고른 태스크가 뮤텍스를 기다리고 있으면, 그 태스크의 차례에 락을 잡고 있는 태스크가 대신 실행될 수 있습니다. 이때 <code>donor</code>는 스케줄러가 고른 태스크를 그대로 가리키고, <code>curr</code>만 락을 잡고 있는 태스크로 바뀝니다(<a href="ch15.html">15장</a>). 이 장에서는 두 필드가 같은 태스크를 가리킨다고 보고 설명합니다.</li>
+<li><strong><code>idle</code>과 <code>stop</code></strong>: CPU마다 하나씩 있는 특별한 태스크입니다. <code>idle</code>은 실행할 태스크가 없을 때 실행되는 <code>swapper/N</code>이고, <code>stop</code>은 다른 어떤 태스크보다 먼저 실행되어야 하는 <code>migration/N</code>입니다.</li>
+<li><strong><code>cfs</code>, <code>rt</code>, <code>dl</code>, <code>scx</code></strong>: 클래스별 하위 큐입니다. 런큐는 큐 하나로 된 구조가 아닙니다. 클래스마다 자기 정책에 맞는 자료구조를 따로 씁니다. fair 클래스와 deadline 클래스는 둘 다 RB 트리를 쓰고, deadline 클래스의 트리는 태스크를 데드라인 순으로 정렬합니다. RT 클래스는 우선순위마다 리스트를 하나씩 두어, 리스트 100개로 된 배열을 씁니다.</li>
+<li><strong><code>__lock</code></strong>: 런큐 락입니다. 런큐를 고치는 코드는 반드시 이 락을 잡습니다. 타입이 <code>raw_spinlock_t</code>이므로 RT 커널에서도 잠들지 않는 락입니다(<a href="ch06.html">6장</a>). 이름 앞에 밑줄을 붙인 것은 이 필드를 직접 쓰지 말고 <code>rq_lock()</code> 같은 함수를 거치라는 표시입니다. 코어 스케줄링을 켜면 SMT 형제 CPU들이 락 하나를 함께 쓰므로, 실제로 어느 락을 잡을지는 이 함수들이 정합니다.</li>
 </ul>
-<p><code>clock</code>과 <code>clock_task</code>는 런큐가 따로 가진 시계이고 <a href="#accounting">시간 장부 절</a>에서 봅니다. 태스크 쪽에서는 <code>p-&gt;on_rq</code>가 "런큐에 들어 있다"를, <code>p-&gt;on_cpu</code>가 "지금 CPU에서 실행 중이다"를 나타냅니다. 실행 중인 태스크도 런큐에 들어 있는 태스크입니다. 런큐에서 빠지는 것은 잠들 때입니다.</p>
+<p><code>clock</code>과 <code>clock_task</code>는 런큐마다 따로 있는 시계로, <a href="#accounting">시간 장부 절</a>에서 설명합니다. 태스크 구조체에도 관련 필드가 있습니다. <code>p-&gt;on_rq</code>는 태스크가 런큐에 들어 있는지 알려 주는데, 실행 중인 태스크도 런큐에 들어 있는 것으로 셉니다. 태스크는 잠들 때 런큐에서 빠집니다. 지금 CPU에서 실행 중인지는 <code>p-&gt;on_cpu</code>에 따로 표시됩니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p><code>struct rq</code>의 정의에는 <strong>배치에 대한 주석</strong>이 눈에 띕니다. 맨 앞의 <code>nr_running</code>부터 <code>idle</code>까지는 "부하 분산 코드가 락 없이 한꺼번에 읽으므로 캐시 라인 하나에 모았다"고 적혀 있고, 락과 시계들은 각각 다른 캐시 라인에 있습니다. 필드를 뜻이 가까운 것끼리가 아니라 <strong>같이 읽히는 것끼리</strong> 묶은 것입니다. 여러 CPU가 서로의 런큐를 쉴 새 없이 들여다보는 코드에서는 필드가 어느 캐시 라인에 놓이느냐가 성능을 가릅니다(<a href="ch13.html">13장</a>).</p>
+<p><code>struct rq</code>의 정의에는 <strong>필드 배치에 대한 주석</strong>이 있습니다. 맨 앞의 <code>nr_running</code>부터 <code>idle</code>까지는 "부하 분산 코드가 락 없이 한꺼번에 읽으므로 캐시 라인 하나에 모았다"고 적혀 있습니다. 런큐 락은 그다음 캐시 라인에 있고, 함께 갱신되는 시계 필드들은 별도의 캐시 라인을 씁니다. 필드를 뜻이 가까운 것끼리 묶지 않고 <strong>함께 읽히는 것끼리</strong> 묶었습니다. 여러 CPU가 서로의 런큐를 쉴 새 없이 읽는 코드에서는 필드가 어느 캐시 라인에 들어가느냐에 따라 성능이 크게 달라집니다(<a href="ch13.html">13장</a>).</p>
 </div>
 </section>
 <section class="level2" id="sched-class">
 <h2><span class="sec-n">4.3</span>스케줄링 클래스<a aria-label="이 절의 링크" class="anchor" href="#sched-class">#</a></h2>
-<p><strong>스케줄링 클래스</strong>(scheduling class)는 정책 하나를 구현한 모듈입니다. 실체는 함수 포인터 표 <code>struct sched_class</code>입니다.</p>
+<p><strong>스케줄링 클래스</strong>(scheduling class)는 정책 하나를 구현한 모듈입니다. C 코드에서 클래스 하나는 함수 포인터 표인 <code>struct sched_class</code> 하나로 표현됩니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/sched.h#L2623" rel="noopener" target="_blank">kernel/sched/sched.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/sched.h" data-line="2623" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1"><span class="kw">struct</span> sched_class <span class="op">{</span></span>
 <span id="cb2-2">    <span class="co">/* ... */</span></span>
 <span id="cb2-3">    <span class="dt">void</span> <span class="op">(*</span>enqueue_task<span class="op">)</span> <span class="op">(</span><span class="kw">struct</span> rq <span class="op">*</span>rq<span class="op">,</span> <span class="kw">struct</span> task_struct <span class="op">*</span>p<span class="op">,</span> <span class="dt">int</span> flags<span class="op">);</span></span>
@@ -323,29 +322,29 @@
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>콜백</th>
 <th>뼈대가 부르는 때</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>enqueue_task</code> / <code>dequeue_task</code></td>
 <td>태스크가 실행 가능해질 때 / 잠들거나 다른 CPU로 옮겨질 때</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>pick_task</code></td>
 <td>다음에 돌릴 태스크를 물을 때</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>wakeup_preempt</code></td>
-<td>깨어난 태스크가 현재 태스크를 밀어내야 하는지 물을 때</td>
+<td>깨어난 태스크가 현재 태스크를 선점해야 하는지 물을 때</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>task_tick</code></td>
 <td>틱마다</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>select_task_rq</code></td>
 <td>깨울 태스크를 어느 CPU에 넣을지 물을 때 (<a href="ch07.html">7장</a>)</td>
 </tr>
@@ -358,42 +357,42 @@
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>클래스</th>
 <th>누가 쓰나</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>stop</td>
 <td>CPU마다 하나인 <code>migration/N</code>. 태스크 강제 이동처럼 무엇보다 먼저 해야 하는 일</td>
 </tr>
-<tr>
+<tr class="even">
 <td>deadline</td>
 <td>기한이 있는 태스크. 기한이 가장 이른 것부터</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>rt</td>
 <td>고정 우선순위 실시간 태스크</td>
 </tr>
-<tr>
+<tr class="even">
 <td>fair</td>
-<td>일반 태스크. 대부분이 여기입니다</td>
+<td>일반 태스크. 대부분의 태스크가 이 클래스에 속합니다</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>ext</td>
 <td>BPF 스케줄러가 맡은 태스크</td>
 </tr>
-<tr>
+<tr class="even">
 <td>idle</td>
 <td>CPU마다 하나인 idle 태스크</td>
 </tr>
 </tbody>
 </table></div>
-<p>클래스 사이에는 엄격한 순서가 있습니다. 위 클래스에 실행 가능한 태스크가 하나라도 있으면 아래 클래스의 태스크는 돌지 못합니다. RT 태스크 하나가 무한 반복문을 돌면 그 CPU의 일반 태스크는 원칙적으로 영원히 기다립니다. 실제로는 이것을 막는 안전장치(<code>fair_server</code>)가 있고 <a href="ch05.html">5장</a>에서 다룹니다.</p>
+<p>클래스 사이의 우선순위는 엄격합니다. 높은 클래스에 실행 가능한 태스크가 하나라도 있는 한, 그보다 낮은 클래스의 태스크에는 차례가 돌아오지 않습니다. RT 태스크 하나가 무한 반복문을 돌면 그 CPU의 일반 태스크는 원칙적으로 영원히 기다립니다. 실제로는 이런 상황을 막는 안전장치(<code>fair_server</code>)가 있습니다(<a href="ch05.html">5장</a>).</p>
 <section class="level3" id="순서는-링커가-정한다">
 <h3>순서는 링커가 정한다</h3>
-<p>클래스의 순서는 C 코드가 아니라 링커 스크립트에 적혀 있습니다.</p>
+<p>클래스 사이의 순서는 C 소스에서 찾을 수 없습니다. 링커 스크립트에 적혀 있습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/asm-generic/vmlinux.lds.h#L153" rel="noopener" target="_blank">include/asm-generic/vmlinux.lds.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/asm-generic/vmlinux.lds.h" data-line="153" id="cb3"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb3-1"><span class="pp">#define SCHED_DATA              </span><span class="op">\</span></span>
 <span id="cb3-2"><span class="pp">    STRUCT_ALIGN</span><span class="op">();</span><span class="pp">             </span><span class="op">\</span></span>
 <span id="cb3-3"><span class="pp">    __sched_class_highest </span><span class="op">=</span><span class="pp"> </span><span class="op">.;</span><span class="pp">      </span><span class="op">\</span></span>
@@ -404,8 +403,8 @@
 <span id="cb3-8"><span class="pp">    </span><span class="op">*(</span><span class="pp">__ext_sched_class</span><span class="op">)</span><span class="pp">            </span><span class="op">\</span></span>
 <span id="cb3-9"><span class="pp">    </span><span class="op">*(</span><span class="pp">__idle_sched_class</span><span class="op">)</span><span class="pp">           </span><span class="op">\</span></span>
 <span id="cb3-10"><span class="pp">    __sched_class_lowest </span><span class="op">=</span><span class="pp"> </span><span class="op">.;</span></span></code></pre></div></div>
-<p>각 클래스는 <code>DEFINE_SCHED_CLASS()</code> 매크로로 정의되고, 이 매크로는 인스턴스를 자기 이름의 섹션(<code>__fair_sched_class</code> 등)에 넣습니다. 링커가 그 섹션들을 위 순서대로 이어 붙이면, 여섯 개의 <code>struct sched_class</code>가 메모리에 <strong>우선순위 순서로 나란히</strong> 놓입니다. 사실상 배열입니다.</p>
-<p>그래서 "A 클래스가 B 클래스보다 높은가"를 묻는 <code>sched_class_above(a, b)</code>는 <code>((a) &lt; (b))</code>, 곧 포인터 비교 한 번입니다. "높은 클래스부터 차례로"를 뜻하는 <code>for_each_class()</code>는 <code>__sched_class_highest</code>에서 시작해 포인터를 하나씩 올리는 반복문입니다.</p>
+<p>각 클래스는 <code>DEFINE_SCHED_CLASS()</code> 매크로로 정의되고, 이 매크로는 인스턴스를 자기 이름의 섹션(<code>__fair_sched_class</code> 등)에 넣습니다. 링커가 그 섹션들을 위 순서대로 이어 붙이므로, 여섯 개의 <code>struct sched_class</code>는 <strong>우선순위 순서대로 연속된 주소</strong>에 놓입니다. 메모리 배치만 보면 <code>struct sched_class</code>의 배열과 같습니다.</p>
+<p>덕분에 "A 클래스가 B 클래스보다 우선순위가 높은가"를 판단하는 <code>sched_class_above(a, b)</code>는 <code>((a) &lt; (b))</code>, 곧 포인터 비교 한 번으로 끝납니다. 높은 클래스부터 차례로 순회하는 <code>for_each_class()</code>도 <code>__sched_class_highest</code>에서 시작해 포인터를 하나씩 증가시키는 반복문입니다.</p>
 <figure class="fig" id="fig-class-order"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 270" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>링커 스크립트가 스케줄링 클래스 여섯 개를 stop, dl, rt, fair, ext, idle 순서로 메모리에 놓고, 다음 태스크를 고를 때 높은 클래스부터 pick_task를 불러 처음 태스크를 내놓는 클래스에서 멈춘다</title>
 
@@ -465,20 +464,20 @@
   <text class="t-s t-ink mid" x="380" y="214">높은 클래스부터 class->pick_task()를 부르고, 처음으로 태스크를 내놓는 클래스에서 멈춘다</text>
   <text class="t-s mid" x="380" y="236">끝까지 가더라도 idle 클래스가 반드시 rq->idle을 내놓는다</text>
   <text class="t-s mid" x="380" y="258">nr_running == cfs.h_nr_queued 이면 순회를 건너뛰고 pick_task_fair()를 바로 부른다</text>
-</svg></div><figcaption><b>그림 4-2</b>링커가 여섯 클래스를 우선순위 순서로 메모리에 나란히 놓습니다. 다음 태스크를 고를 때는 주소가 낮은 클래스부터 <code>pick_task()</code>를 불러 처음으로 태스크를 내놓는 클래스에서 멈춥니다.</figcaption></figure>
-<p>클래스의 크기는 제각각입니다. 가장 단순한 stop 클래스는 119줄짜리 <code>stop_task.c</code>가 전부이고, <code>pick_task_stop()</code>은 <code>rq-&gt;stop</code>이 실행 가능하면 그것을, 아니면 <code>NULL</code>을 돌려줄 뿐입니다. 같은 표를 fair 클래스는 15,000줄이 넘는 <code>fair.c</code>로 채웁니다.</p>
+</svg></div><figcaption><b>그림 4-2</b>링커가 여섯 클래스를 우선순위 순서대로 연속된 주소에 배치합니다. 그림의 ①~④는 다음 태스크를 고를 때 <code>pick_task()</code>를 부르는 순서입니다. stop, deadline, rt 클래스가 차례로 <code>NULL</code>을 돌려주고 fair 클래스가 태스크를 돌려주면, 그보다 낮은 ext와 idle 클래스에는 묻지 않습니다.</figcaption></figure>
+<p>클래스마다 코드 양은 크게 다릅니다. 가장 단순한 stop 클래스는 <a href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/stop_task.c" rel="noopener" target="_blank">119줄짜리 <code>stop_task.c</code></a> 하나로 구현되고, 그 안의 <code>pick_task_stop()</code>은 <code>rq-&gt;stop</code>이 실행 가능하면 그 태스크를, 아니면 <code>NULL</code>을 돌려줄 뿐입니다. fair 클래스는 같은 함수 포인터 표를 <a href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c" rel="noopener" target="_blank">15,000줄이 넘는 <code>fair.c</code></a>로 채웁니다.</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>옛 자료는 스케줄링 클래스를 <code>next</code> 포인터로 이어진 연결 리스트로 설명합니다. 각 클래스 정의의 첫 줄이 <code>.next = &amp;rt_sched_class</code> 같은 식이었습니다. v7.3의 <code>struct sched_class</code>에는 <code>next</code>가 없고, 순서는 링커 스크립트가 정합니다. 콜백 이름도 바뀌었습니다. 옛 자료의 <code>pick_next_task</code>는 <code>pick_task</code>로, <code>check_preempt_curr</code>는 <code>wakeup_preempt</code>로 읽으면 됩니다.</p>
-<p><code>DEFINE_SCHED_CLASS()</code> 위의 주석은 아직도 "섹션이 거꾸로 놓이니 조심하라"고 적고 있지만, 위에서 본 대로 v7.3의 링커 스크립트는 높은 클래스부터 놓습니다. 주석과 코드가 어긋날 때는 코드가 맞습니다.</p>
+<p>옛 자료를 보면 스케줄링 클래스들이 <code>next</code> 포인터로 이어진 연결 리스트로 나옵니다. 당시에는 각 클래스 정의가 <code>.next = &amp;rt_sched_class</code> 같은 줄로 시작했습니다. v7.3의 <code>struct sched_class</code>에는 <code>next</code>가 없고, 순서는 링커 스크립트가 정합니다. 콜백 이름도 바뀌어서, 옛 자료의 <code>pick_next_task</code>와 <code>check_preempt_curr</code>는 v7.3에서 각각 <code>pick_task</code>와 <code>wakeup_preempt</code>에 해당합니다.</p>
+<p><a href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/sched.h#L2811-L2820" rel="noopener" target="_blank"><code>DEFINE_SCHED_CLASS()</code> 위의 주석</a>에는 아직도 "섹션이 거꾸로 놓이니 조심하라"고 적혀 있지만, 위에서 본 대로 v7.3의 링커 스크립트는 높은 클래스부터 놓습니다.</p>
 </div>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p><code>__schedule()</code>은 fair 클래스가 RB 트리를 쓰는지, RT 클래스가 비트맵을 쓰는지 모릅니다. <code>pick_task()</code>를 부를 뿐입니다. 그래서 새 정책을 넣는 일의 대부분이 "표 하나를 더 채우는 일"이 됩니다. deadline 클래스와 ext 클래스가 그렇게 자기 파일을 가진 클래스로 들어왔고, fair 클래스의 알고리즘이 통째로 바뀌었을 때도(<a href="ch05.html">5장</a>) 뼈대의 구조는 그대로였습니다. 함수 포인터 표는 커널이 C로 다형성을 구현하는 표준 방법이고, <a href="ch25.html">25장</a>에서 파일시스템·드라이버의 같은 패턴과 함께 다시 봅니다. 이 인터페이스는 고정된 것도 아닙니다. 콜백은 필요하면 바뀌고, 바꾸는 사람이 모든 구현을 함께 고칩니다(<a href="ch26.html">26장</a>).</p>
+<p><code>__schedule()</code>은 fair 클래스가 RB 트리를 쓰는지, RT 클래스가 비트맵을 쓰는지 모릅니다. <code>pick_task()</code>를 부를 뿐입니다. 이 구조에서는 새 정책을 추가하는 작업이 대부분 "표 하나를 더 채우는 일"로 끝납니다. deadline 클래스와 ext 클래스가 그렇게 자기 파일을 가진 클래스로 들어왔고, fair 클래스의 알고리즘이 통째로 바뀌었을 때도(<a href="ch05.html">5장</a>) 뼈대의 구조는 그대로였습니다. 함수 포인터 표는 커널이 C로 다형성을 구현하는 표준 방법이고, <a href="ch25.html">25장</a>에서 파일시스템과 드라이버에 쓰인 같은 패턴과 함께 다시 봅니다. 이 인터페이스도 바뀔 수 있습니다. 필요하면 개발자가 콜백을 바꾸고, 그때 모든 클래스의 구현을 함께 고칩니다(<a href="ch26.html">26장</a>).</p>
 </div>
 </section>
 </section>
 <section class="level2" id="policy-prio">
 <h2><span class="sec-n">4.4</span>정책과 우선순위<a aria-label="이 절의 링크" class="anchor" href="#policy-prio">#</a></h2>
-<p>유저 프로그램은 클래스를 직접 고르지 않습니다. <strong>스케줄링 정책</strong>(scheduling policy)을 고릅니다. 정책은 <code>sched_setattr()</code>나 <code>sched_setscheduler()</code> 시스템 콜로 정하고, 커널이 정책을 클래스로 옮깁니다.</p>
+<p>유저 프로그램은 클래스를 직접 고르지 않습니다. <strong>스케줄링 정책</strong>(scheduling policy)을 고릅니다. 정책은 <code>sched_setattr()</code>나 <code>sched_setscheduler()</code> 시스템 콜로 정하고, 커널은 그 정책에 맞는 클래스를 태스크에 지정합니다.</p>
 <figure class="fig" id="fig-policy-class"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 404" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>스케줄링 정책 일곱 개와 스케줄링 클래스 여섯 개의 대응: SCHED_DEADLINE은 deadline, SCHED_FIFO와 SCHED_RR은 rt, SCHED_NORMAL·BATCH·IDLE은 fair, SCHED_EXT는 ext 클래스로 간다. stop과 idle 클래스는 유저 공간에서 고를 수 없다.</title>
 
@@ -565,7 +564,7 @@
 <col style="width: 25%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>정책</th>
 <th>값</th>
 <th>클래스</th>
@@ -573,43 +572,43 @@
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>SCHED_NORMAL</code></td>
 <td>0</td>
 <td>fair</td>
 <td>기본값. 유저 공간 헤더의 이름은 <code>SCHED_OTHER</code>입니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>SCHED_FIFO</code></td>
 <td>1</td>
 <td>rt</td>
-<td>고정 우선순위. 양보하거나 더 높은 태스크가 올 때까지 돕니다.</td>
+<td>고정 우선순위. 스스로 양보하거나 우선순위가 더 높은 태스크가 생길 때까지 실행됩니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>SCHED_RR</code></td>
 <td>2</td>
 <td>rt</td>
-<td>FIFO와 같되, 같은 우선순위끼리는 타임 슬라이스로 돌아가며 돕니다.</td>
+<td>FIFO와 같되, 같은 우선순위의 태스크끼리는 타임 슬라이스마다 차례를 바꿔 실행됩니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>SCHED_BATCH</code></td>
 <td>3</td>
 <td>fair</td>
-<td>일반 태스크와 같되, 깨어났을 때 현재 태스크를 밀어내지 않습니다.</td>
+<td>일반 태스크와 같되, 깨어났을 때 현재 태스크를 선점하지 않습니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>SCHED_IDLE</code></td>
 <td>5</td>
 <td>fair</td>
 <td>아주 낮은 가중치의 일반 태스크. idle <strong>클래스</strong>와는 다릅니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>SCHED_DEADLINE</code></td>
 <td>6</td>
 <td>deadline</td>
 <td>주기마다 정해진 실행 시간을 기한 안에 받습니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>SCHED_EXT</code></td>
 <td>7</td>
 <td>ext</td>
@@ -617,7 +616,7 @@
 </tr>
 </tbody>
 </table></div>
-<p>대응을 정하는 함수는 짧습니다.</p>
+<p>정책에 맞는 클래스를 고르는 함수는 짧습니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L7622" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="7622" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><span class="dt">const</span> <span class="kw">struct</span> sched_class <span class="op">*</span>__setscheduler_class<span class="op">(</span><span class="dt">int</span> policy<span class="op">,</span> <span class="dt">int</span> prio<span class="op">)</span></span>
 <span id="cb4-2"><span class="op">{</span></span>
 <span id="cb4-3">    <span class="cf">if</span> <span class="op">(</span>dl_prio<span class="op">(</span>prio<span class="op">))</span></span>
@@ -633,10 +632,9 @@
 <span id="cb4-13"></span>
 <span id="cb4-14">    <span class="cf">return</span> <span class="op">&amp;</span>fair_sched_class<span class="op">;</span></span>
 <span id="cb4-15"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 두 군데입니다.</p>
 <ul>
-<li>deadline과 rt는 정책이 아니라 <strong><code>prio</code> 값</strong>으로 판정합니다. 일반 태스크가 RT 태스크가 기다리는 락을 쥐고 있으면 우선순위 상속으로 <code>prio</code>가 잠시 RT 범위로 올라가고, 그동안은 클래스도 rt가 됩니다(<a href="ch15.html">15장</a>).</li>
-<li>ext는 조건부입니다. BPF 스케줄러가 올라와 있지 않으면 <code>task_should_scx()</code>가 거짓이고, <code>SCHED_EXT</code> 태스크는 fair 클래스에서 돕니다. 반대로 BPF 스케줄러가 "전부 맡겠다"고 올라오면 <code>SCHED_NORMAL</code> 태스크까지 ext 클래스로 옮겨집니다.</li>
+<li>deadline과 rt 클래스는 정책 인자 대신 <strong><code>prio</code> 값</strong>으로 판정합니다. RT 태스크가 기다리는 락을 일반 태스크가 잡고 있으면, 우선순위 상속으로 그 일반 태스크의 <code>prio</code>가 잠시 RT 범위의 값으로 바뀌고, 그동안은 클래스도 rt가 됩니다(<a href="ch15.html">15장</a>).</li>
+<li>ext 클래스는 BPF 스케줄러가 로드되어 있을 때만 쓰입니다. BPF 스케줄러가 없으면 <code>task_should_scx()</code>가 거짓을 돌려주므로 <code>SCHED_EXT</code> 태스크도 fair 클래스에서 실행됩니다. 반대로 "전부 맡겠다"고 선언한 BPF 스케줄러가 로드되면 <code>SCHED_NORMAL</code> 태스크까지 ext 클래스가 맡습니다.</li>
 </ul>
 <section class="level3" id="prio-숫자">
 <h3>prio 숫자</h3>
@@ -647,32 +645,32 @@
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>필드</th>
 <th>뜻</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>static_prio</code></td>
-<td>nice 값에서 나온 값. <code>120 + nice</code>이므로 100–139</td>
+<td>nice 값에서 나온 값. <code>120 + nice</code>이므로 100~139</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>rt_priority</code></td>
-<td>실시간 우선순위. 1–99이고 <strong>클수록 높습니다.</strong> 일반 태스크는 0</td>
+<td>실시간 우선순위. 1~99이고 <strong>클수록 높습니다.</strong> 일반 태스크는 0</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>normal_prio</code></td>
 <td>정책과 위 두 값으로 계산한 "원래" 우선순위</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>prio</code></td>
 <td>스케줄러가 실제로 쓰는 값. 보통 <code>normal_prio</code>와 같고, 우선순위 상속 중에만 다릅니다</td>
 </tr>
 </tbody>
 </table></div>
-<p><code>normal_prio</code>를 계산하는 <code>__normal_prio()</code>(<code>kernel/sched/syscalls.c</code>)는 세 갈래입니다. deadline 정책이면 <code>MAX_DL_PRIO - 1</code>, 실시간 정책이면 <code>MAX_RT_PRIO - 1 - rt_priority</code>, 그 밖에는 <code>NICE_TO_PRIO(nice)</code>입니다.</p>
-<p><code>MAX_DL_PRIO</code>는 0, <code>MAX_RT_PRIO</code>는 100입니다. 그래서 커널 안의 <code>prio</code>는 <strong>작을수록 높은</strong> 하나의 축이 됩니다.</p>
+<p><code>normal_prio</code>를 계산하는 <code>__normal_prio()</code>(<code>kernel/sched/syscalls.c</code>)는 정책에 따라 세 가지 식 가운데 하나를 씁니다. deadline 정책이면 <code>MAX_DL_PRIO - 1</code>, 실시간 정책이면 <code>MAX_RT_PRIO - 1 - rt_priority</code>, 그 밖의 정책이면 <code>NICE_TO_PRIO(nice)</code>입니다.</p>
+<p><code>MAX_DL_PRIO</code>는 0이고 <code>MAX_RT_PRIO</code>는 100이므로, 세 식이 내놓는 값은 하나의 척도로 비교할 수 있습니다. 이 척도에서는 <strong>숫자가 작을수록 우선순위가 높아서</strong>, 클수록 높은 <code>rt_priority</code>와 방향이 반대입니다.</p>
 <figure class="fig" id="fig-prio-axis"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 252" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>커널 안의 prio 축: −1은 deadline, 0에서 99는 RT 클래스, 100에서 139는 fair 클래스. rt_priority 99가 prio 0이고 nice −20이 prio 100, nice 19가 prio 139다.</title>
 
@@ -718,17 +716,17 @@
   <text class="t-xs mid" x="45" y="238">기한으로 비교</text>
   <text class="t-xs mid" x="313" y="238">같은 클래스 안에서 prio가 작은 태스크가 먼저</text>
   <text class="t-xs mid" x="646" y="238">prio 대신 가중치로 비교 (5장)</text>
-</svg></div><figcaption><b>그림 4-4</b>커널 안의 <code>prio</code> 축. 유저 공간의 <code>rt_priority</code>는 뒤집혀 0–98에, nice는 100–139에 놓입니다. deadline 태스크는 −1입니다.</figcaption></figure>
-<p>유저 공간의 <code>rt_priority</code> 99가 커널의 <code>prio</code> 0이고, nice 0이 <code>prio</code> 120입니다. 커널 코드에서 <code>prio</code>를 비교하는 조건문은 "작은 쪽이 이긴다"로 읽어야 합니다.</p>
-<p>이 축은 <strong>클래스를 가르는 데</strong>와 <strong>RT 클래스 안에서</strong> 쓰입니다. fair 클래스 안에서는 <code>prio</code>를 직접 비교하지 않습니다. nice 값을 가중치로 바꿔 CPU 시간의 비율을 정합니다. <a href="ch05.html">5장</a>의 내용입니다.</p>
+</svg></div><figcaption><b>그림 4-4</b>커널 안의 <code>prio</code> 축. 유저 공간의 <code>rt_priority</code> 1~99는 순서가 뒤집혀 <code>prio</code> 98~0이 됩니다. nice −20~19에는 120을 더하므로 일반 태스크의 <code>prio</code>는 100~139이고, deadline 태스크의 <code>prio</code>는 −1입니다.</figcaption></figure>
+<p>예를 들어 <code>rt_priority</code> 99인 태스크는 커널에서 <code>prio</code> 0을 받습니다. 기본값인 nice 0으로 실행되는 일반 태스크의 <code>prio</code>는 120입니다. 커널 코드에서 <code>prio</code>를 비교하는 조건문은 "작은 쪽이 이긴다"로 읽어야 합니다.</p>
+<p><code>prio</code> 값은 <strong>태스크의 클래스를 정할 때</strong>와 <strong>RT 클래스 안에서 태스크끼리 비교할 때</strong> 쓰입니다. fair 클래스는 <code>prio</code>를 직접 비교하지 않고, nice 값을 가중치로 바꿔 태스크마다 받을 CPU 시간의 비율을 정합니다(<a href="ch05.html">5장</a>).</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>태스크의 정책과 우선순위를 봅니다.</p>
+<p>실행 중인 태스크의 정책과 우선순위를 확인합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ ps -eo pid,cls,rtprio,ni,comm | head -4
     PID CLS RTPRIO  NI COMMAND
       1  TS      -   0 systemd
       2  TS      -   0 kthreadd
      18  FF     99   - migration/0</code></pre></div>
-<p><code>CLS</code> 열의 <code>TS</code>는 <code>SCHED_NORMAL</code>, <code>FF</code>는 <code>SCHED_FIFO</code>입니다. <code>migration/0</code>은 stop 클래스의 태스크지만 유저 공간에는 <code>SCHED_FIFO</code> 99로 보이게 해 두었습니다. 이제 정책을 바꿔 봅니다. 실시간 정책은 root이거나 <code>CAP_SYS_NICE</code>가 있어야 줄 수 있습니다.</p>
+<p><code>CLS</code> 열은 정책을 약어로 적습니다(<code>TS</code>는 <code>SCHED_NORMAL</code>, <code>FF</code>는 <code>SCHED_FIFO</code>). <code>migration/0</code>은 stop 클래스의 태스크지만, 커널은 이 태스크가 유저 공간에 <code>SCHED_FIFO</code> 99로 <a href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L3658-L3675" rel="noopener" target="_blank">보이도록 설정합니다</a>. 이제 정책을 바꿔 봅니다. 실시간 정책을 지정하려면 root 권한이나 <code>CAP_SYS_NICE</code> 권한이 필요합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># chrt -f 10 sleep 100 &amp;
 # grep -E '^(policy|prio)' /proc/$!/sched
 policy                                       :                    1
@@ -739,8 +737,8 @@ prio                                         :                   89</code></pre>
 </section>
 <section class="level2" id="tick">
 <h2><span class="sec-n">4.5</span>틱: 주기적 스케줄러<a aria-label="이 절의 링크" class="anchor" href="#tick">#</a></h2>
-<p>스케줄러 코드가 실행되는 길은 둘입니다. 타이머 인터럽트가 주기적으로 부르는 <code>sched_tick()</code>과, 태스크를 실제로 바꾸는 <code>__schedule()</code>입니다. 앞의 것을 주기적 스케줄러, 뒤의 것을 주 스케줄러라고 부르기도 합니다.</p>
-<p>틱은 태스크를 바꾸지 않습니다. <strong>장부를 갱신하고, 바꿔야 하면 표시만 합니다.</strong></p>
+<p>스케줄러 코드는 두 경로로 실행됩니다. 하나는 타이머 인터럽트가 주기적으로 부르는 <code>sched_tick()</code>으로, 주기적 스케줄러라고도 합니다. 다른 하나는 태스크를 실제로 바꾸는 <code>__schedule()</code>이고, 주 스케줄러라는 이름으로도 불립니다.</p>
+<p>틱은 태스크를 바꾸지 않습니다. <strong>실행 시간 장부를 갱신하고, 태스크를 바꿔야 하면 플래그로 표시만 합니다.</strong></p>
 <figure class="fig" id="fig-tick-path"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 372" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>타이머 인터럽트에서 sched_tick을 거쳐 클래스별 task_tick까지의 경로. 틱은 재스케줄 요청 플래그만 세우고 실제 전환은 인터럽트 복귀 길에 일어난다.</title>
 
@@ -792,7 +790,7 @@ prio                                         :                   89</code></pre>
   <path class="ln red" d="M160 292 V326" marker-end="url(#ah-red)"/>
   <rect class="box red" x="20" y="330" width="720" height="34" rx="10"/>
   <text class="t-s t-ink mid" x="380" y="352">틱은 재스케줄 요청 플래그만 세운다. 전환은 인터럽트에서 돌아가는 길에 __schedule()이 한다 (6장)</text>
-</svg></div><figcaption><b>그림 4-5</b>타이머 인터럽트에서 <code>task_tick()</code>까지. 틱은 인터럽트 컨텍스트에서 플래그만 세우고, 실제 전환은 인터럽트에서 돌아가는 길에 <code>__schedule()</code>이 합니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 4-5</b>타이머 인터럽트에서 <code>task_tick()</code>까지. 틱은 인터럽트 컨텍스트에서 플래그만 세우고, 실제 전환은 인터럽트 복귀 경로에서 <code>__schedule()</code>이 합니다.</figcaption></figure>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L5782" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="5782" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><span class="dt">void</span> sched_tick<span class="op">(</span><span class="dt">void</span><span class="op">)</span></span>
 <span id="cb7-2"><span class="op">{</span></span>
 <span id="cb7-3">    <span class="co">/* ... */</span></span>
@@ -814,27 +812,26 @@ prio                                         :                   89</code></pre>
 <span id="cb7-19">        sched_balance_trigger<span class="op">(</span>rq<span class="op">);</span></span>
 <span id="cb7-20">    <span class="op">}</span></span>
 <span id="cb7-21"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 네 군데입니다.</p>
 <ul>
-<li>이 함수는 타이머 인터럽트 핸들러 안에서, 인터럽트가 꺼진 채로 불립니다. 여기서 <code>schedule()</code>을 부를 수는 없습니다(<a href="ch06.html">6장</a>의 <code>preempt_count</code>).</li>
+<li><code>sched_tick()</code>은 타이머 인터럽트 핸들러 안에서 인터럽트가 꺼진 채로 불립니다. 인터럽트 컨텍스트이므로 여기서 <code>schedule()</code>을 부를 수 없습니다(<a href="ch06.html">6장</a>의 <code>preempt_count</code>).</li>
 <li>런큐 락을 잡고 런큐 시계를 갱신합니다.</li>
-<li>현재 태스크의 <strong>클래스에 일을 넘깁니다.</strong> fair 클래스(<code>task_tick_fair()</code>)는 실행 시간을 장부에 더하고, 자기 몫을 다 썼으면 재스케줄 요청 플래그를 세웁니다. RT 클래스(<code>task_tick_rt()</code>)는 <code>SCHED_RR</code> 태스크의 타임 슬라이스를 하나 깎고, 0이 되면 큐 맨 뒤로 보낸 뒤 플래그를 세웁니다. <code>SCHED_FIFO</code> 태스크는 장부만 갱신합니다.</li>
-<li>끝에서 <code>sched_balance_trigger()</code>가 부하 분산을 할 때가 되었는지 확인합니다(<a href="ch07.html">7장</a>).</li>
+<li>현재 태스크가 속한 <strong>클래스의 <code>task_tick()</code>을 부릅니다.</strong> fair 클래스의 <code>task_tick_fair()</code>는 실행 시간을 장부에 더하고, 태스크가 자기 몫을 다 썼으면 재스케줄 요청 플래그를 세웁니다. RT 클래스의 <code>task_tick_rt()</code>는 <code>SCHED_RR</code> 태스크의 타임 슬라이스를 1 줄이고, 0이 되면 그 태스크를 큐 맨 뒤로 보낸 뒤 플래그를 세웁니다. <code>SCHED_FIFO</code> 태스크에 대해서는 장부만 갱신합니다.</li>
+<li>마지막으로 <code>sched_balance_trigger()</code>가 부하 분산을 할 때가 되었는지 확인합니다(<a href="ch07.html">7장</a>).</li>
 </ul>
-<p>플래그가 어디서 확인되는지는 6장이, 틱이 어떻게 만들어지고 놀고 있는 CPU에서 어떻게 멈추는지는 <a href="ch08.html">8장</a>이 다룹니다.</p>
+<p>틱이 세운 플래그를 어느 코드에서 확인하는지는 6장에서 다룹니다. 틱 자체를 만드는 방법과, 할 일이 없는 CPU에서 틱을 멈추는 방법은 <a href="ch08.html">8장</a>의 주제입니다.</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>이 함수의 이름은 오랫동안 <code>scheduler_tick()</code>이었습니다. <span class="v">v6.10</span>에서 스케줄러 함수 이름을 <code>sched_</code> 접두사로 통일하면서 <code>sched_tick()</code>이 되었습니다.</p>
-<p>옛 교재는 틱의 일을 "현재 태스크의 타임 슬라이스 카운터를 1 줄이고, 0이 되면 <code>need_resched</code>를 세운다"고 설명합니다. v7.3에서 틱마다 카운터를 깎는 것은 <code>SCHED_RR</code> 태스크뿐입니다. 일반 태스크에는 깎을 카운터가 없습니다. fair 클래스는 나노초 시계로 잰 실행 시간으로 판단하고, 틱은 그 판단을 다시 해 보는 계기일 뿐입니다.</p>
+<p>틱 함수의 이름은 오랫동안 <code>scheduler_tick()</code>이었습니다. <span class="v">v6.10</span>에서 스케줄러 내부 함수의 이름을 <code>sched_</code> 접두사로 <a href="https://github.com/torvalds/linux/commit/86dd6c04ef9f213e14d60c9f64bce1cc019f816e" rel="noopener" target="_blank">통일하면서</a> <code>sched_tick()</code>이 되었습니다.</p>
+<p>옛 교재에서 틱은 현재 태스크의 타임 슬라이스 카운터를 1 줄이고, 카운터가 0이 되면 <code>need_resched</code>를 세우는 일을 합니다. v7.3에서 틱마다 타임 슬라이스 카운터가 줄어드는 태스크는 <code>SCHED_RR</code> 태스크뿐이고, 일반 태스크에는 그런 카운터가 없습니다. fair 클래스는 나노초 시계로 잰 실행 시간을 기준으로 태스크를 바꿀지 판단하고, 틱은 그 판단을 다시 하게 만드는 계기일 뿐입니다.</p>
 </div>
-<p>틱에만 기대면 선점의 정밀도가 틱 주기(<code>HZ=1000</code>이면 1ms)에 묶입니다. 그래서 태스크의 몫이 끝나는 시각에 고해상도 타이머를 따로 거는 <code>HRTICK</code> 기능이 있고, 이 타이머도 같은 <code>task_tick()</code>을 부릅니다.</p>
+<p>틱만으로 선점 시점을 정하면 다음 틱까지 기다려야 하므로, 선점이 최대 틱 주기만큼(<code>HZ=1000</code>이면 1ms) 늦어질 수 있습니다. 이를 보완하려고 태스크의 몫이 끝나는 시각에 맞춰 고해상도 타이머를 따로 거는 <code>HRTICK</code> 기능이 있습니다. 이 타이머도 만료되면 같은 <code>task_tick()</code>을 부릅니다.</p>
 </section>
 <section class="level2" id="schedule">
 <h2><span class="sec-n">4.6</span>__schedule(): 주 스케줄러<a aria-label="이 절의 링크" class="anchor" href="#schedule">#</a></h2>
-<p>태스크를 바꾸는 함수는 <code>__schedule()</code> 하나입니다. 이 함수로 들어오는 계기는 소스의 주석이 세 가지로 정리해 두었습니다.</p>
+<p>태스크를 바꾸는 함수는 <code>__schedule()</code> 하나뿐입니다. 스케줄러가 실행되는 주된 계기는 <a href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L7072-L7110" rel="noopener" target="_blank">소스의 주석</a>에 세 가지로 정리되어 있습니다. 그중 1번과 2번 경로에서 <code>__schedule()</code>이 불립니다.</p>
 <ol type="1">
 <li><strong>명시적으로 잠들 때.</strong> 뮤텍스, 세마포어, 대기 큐에서 기다리는 코드가 <code>schedule()</code>을 부릅니다(<a href="ch03.html">3장</a>).</li>
-<li><strong>재스케줄 요청 플래그가 확인될 때.</strong> 인터럽트에서 돌아가는 길, 유저 모드로 돌아가는 길, <code>preempt_enable()</code>에서입니다(<a href="ch06.html">6장</a>).</li>
-<li>깨우기는 계기가 <strong>아닙니다.</strong> 깨우는 쪽은 태스크를 런큐에 넣고 필요하면 플래그를 세울 뿐이고, 전환은 2번 경로로 일어납니다.</li>
+<li><strong>재스케줄 요청 플래그가 확인될 때.</strong> 인터럽트에서 복귀할 때, 유저 모드로 돌아갈 때, <code>preempt_enable()</code>을 부를 때 이 플래그를 확인합니다(<a href="ch06.html">6장</a>).</li>
+<li>태스크를 깨울 때는 이 함수를 직접 부르지 <strong>않습니다.</strong> 깨우는 코드는 태스크를 런큐에 넣고 필요하면 플래그를 세울 뿐이고, 실제 전환은 2번 경로에서 일어납니다.</li>
 </ol>
 <figure class="fig" id="fig-schedule-flow"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 420" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>__schedule()의 흐름: 인터럽트를 끄고 런큐 락을 잡고, 시계를 갱신하고, 잠드는 태스크를 큐에서 빼고, 다음 태스크를 고르고, 요청 플래그를 지우고, 다르면 컨텍스트 스위치를 한다. 락은 prev가 잡고 next가 푼다.</title>
@@ -891,7 +888,7 @@ prio                                         :                   89</code></pre>
   <path class="ln thick green" d="M580 366 V404"/>
   <text class="t-s t-ink" x="592" y="382">next의 커널 스택</text>
   <text class="t-xs" x="592" y="398">prev가 잡은 락을 푼다</text>
-</svg></div><figcaption><b>그림 4-6</b><code>__schedule()</code>의 흐름. 런큐 락을 잡은 뒤 잠드는 태스크를 큐에서 빼고, 다음 태스크를 고르고, 다르면 컨텍스트 스위치를 합니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 4-6</b><code>__schedule()</code>의 흐름. 런큐 락을 잡은 뒤, 현재 태스크가 잠들려는 중이면 큐에서 뺍니다. 이어서 다음 태스크를 고른 뒤 현재 태스크와 비교해, 다른 태스크일 때 컨텍스트 스위치를 합니다.</figcaption></figure>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L7111" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="7111" id="cb8"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb8-1"><span class="dt">static</span> <span class="dt">void</span> __sched notrace __schedule<span class="op">(</span><span class="dt">int</span> sched_mode<span class="op">)</span></span>
 <span id="cb8-2"><span class="op">{</span></span>
 <span id="cb8-3">    <span class="co">/* ... */</span></span>
@@ -926,13 +923,13 @@ prio                                         :                   89</code></pre>
 <span id="cb8-32">    clear_tsk_need_resched<span class="op">(</span>prev<span class="op">);</span></span>
 <span id="cb8-33">    clear_preempt_need_resched<span class="op">();</span></span>
 <span id="cb8-34">    <span class="co">/* ... */</span></span></code></pre></div></div>
-<p>앞 절반입니다.</p>
+<p><code>__schedule()</code>의 앞 절반은 다음 순서로 진행됩니다.</p>
 <ul>
-<li><strong>인터럽트를 끄고 런큐 락을 잡습니다.</strong> 여기부터 컨텍스트 스위치가 끝날 때까지 이 CPU의 런큐는 다른 누구도 고치지 못합니다. 호출하는 쪽이 이미 선점을 꺼 두었으므로(<code>schedule()</code>의 <code>preempt_disable()</code>), 이 시점의 <code>preempt_count</code>는 락까지 합쳐 2입니다.</li>
-<li><strong>잠드는 태스크를 큐에서 뺍니다.</strong> 조건은 두 가지입니다. 선점으로 들어온 것이 아니고(<code>!preempt</code>), 태스크 상태가 <code>TASK_RUNNING</code>(값 0)이 아닐 것(<code>prev_state</code>). 스스로 <code>schedule()</code>을 부른 태스크가 미리 상태를 <code>TASK_INTERRUPTIBLE</code> 등으로 바꿔 두었다면 여기서 런큐를 떠납니다. 선점당한 태스크는 상태가 무엇이든 큐에 남습니다. 그 이유는 6장에서 봤습니다.</li>
+<li><strong>인터럽트를 끄고 런큐 락을 잡습니다.</strong> 여기부터 컨텍스트 스위치가 끝날 때까지 다른 코드는 이 CPU의 런큐를 고칠 수 없습니다. 호출하는 쪽이 이미 선점을 꺼 두었으므로(<code>schedule()</code>의 <code>preempt_disable()</code>), 이 시점의 <code>preempt_count</code>는 락까지 합쳐 2입니다.</li>
+<li><strong>잠드는 태스크를 큐에서 뺍니다.</strong> 태스크를 빼려면 두 조건이 모두 맞아야 합니다. 선점으로 들어온 호출이 아니어야 하고(<code>!preempt</code>), 태스크 상태가 <code>TASK_RUNNING</code>(값 0)이 아니어야 합니다(<code>prev_state</code>). 스스로 <code>schedule()</code>을 부른 태스크가 미리 상태를 <code>TASK_INTERRUPTIBLE</code> 등으로 바꿔 두었다면 여기서 런큐를 떠납니다. 선점당한 태스크는 상태가 무엇이든 큐에 남습니다. 그 이유는 6장에서 설명합니다.</li>
 <li><strong>다음 태스크를 고르고</strong>(<code>pick_next_task()</code>, 다음 절), <strong>재스케줄 요청을 지웁니다.</strong></li>
 </ul>
-<p><code>try_to_block_task()</code>에는 예외가 둘 있습니다. 시그널로 깰 수 있는 상태로 잠들려는 태스크에 시그널이 이미 와 있으면, 큐에서 빼지 않고 상태를 <code>TASK_RUNNING</code>으로 되돌립니다. 그리고 클래스가 "지금은 빼지 않겠다"고 할 수 있습니다. <code>dequeue_task()</code>의 반환형이 <code>bool</code>인 이유입니다. fair 클래스는 받은 CPU 시간이 제 몫보다 많은 태스크가 잠들 때, 그 빚이 갚아질 때까지 큐에 남겨 둡니다. <strong>지연 디큐</strong>(delayed dequeue)라고 하고 5장에서 다룹니다.</p>
+<p><code>try_to_block_task()</code>가 잠들려는 태스크를 큐에서 빼지 않는 경우가 둘 있습니다. 첫째, 태스크가 시그널을 받으면 깨어날 수 있는 상태로 잠들려 하는데 시그널이 이미 와 있는 경우입니다. 이때 <code>try_to_block_task()</code>는 태스크를 큐에 그대로 두고 상태를 <code>TASK_RUNNING</code>으로 되돌립니다. 둘째, 클래스가 "지금은 빼지 않겠다"고 거절할 수 있습니다. <code>dequeue_task()</code>는 이 거절을 알리려고 <code>bool</code>을 돌려줍니다. fair 클래스는 제 몫보다 CPU 시간을 더 받은 태스크가 잠들려 하면, 그 초과분이 상쇄될 때까지 태스크를 큐에 남겨 둡니다. 이를 <strong>지연 디큐</strong>(delayed dequeue)라고 하며, 5장에서 다룹니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L7244" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="7244" id="cb9"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb9-1">    is_switch <span class="op">=</span> prev <span class="op">!=</span> next<span class="op">;</span></span>
 <span id="cb9-2">    <span class="cf">if</span> <span class="op">(</span>likely<span class="op">(</span>is_switch<span class="op">))</span> <span class="op">{</span></span>
 <span id="cb9-3">        rq<span class="op">-&gt;</span>nr_switches<span class="op">++;</span></span>
@@ -951,14 +948,14 @@ prio                                         :                   89</code></pre>
 <span id="cb9-16">    <span class="op">}</span></span>
 <span id="cb9-17">    <span class="co">/* ... */</span></span>
 <span id="cb9-18"><span class="op">}</span></span></code></pre></div></div>
-<p>뒤 절반입니다.</p>
+<p>뒤 절반은 <code>next</code>가 <code>prev</code>와 다른 태스크인지(<code>is_switch</code>)에 따라 두 갈래로 분기합니다.</p>
 <ul>
-<li>고른 태스크가 지금 태스크와 같으면 락을 풀고 돌아갑니다. 요청은 왔지만 다시 따져 보니 현재 태스크가 여전히 최선인 경우입니다.</li>
-<li>다르면 <code>rq-&gt;curr</code>를 새 태스크로 바꾸고, 컨텍스트 스위치 횟수를 올리고, <code>sched_switch</code> 트레이스포인트를 찍고, <code>context_switch()</code>를 부릅니다.</li>
-<li><code>switch_count</code>는 앞에서 정해 둔 포인터입니다. 스스로 잠든 경우는 <code>nvcsw</code>(자발적 전환), 그 밖에는 <code>nivcsw</code>(비자발적 전환)를 가리킵니다. <code>/proc/PID/status</code>의 <code>voluntary_ctxt_switches</code>와 <code>nonvoluntary_ctxt_switches</code>가 이 두 값입니다.</li>
-<li>주석대로 <code>context_switch()</code>가 <strong>런큐 락을 풉니다.</strong> 락은 이 함수가 잡았는데 푸는 것은 다른 함수이고, 뒤에서 보듯 다른 태스크입니다.</li>
+<li><code>is_switch</code>가 참이면 <code>rq-&gt;curr</code>를 <code>next</code>로 바꾸고, 컨텍스트 스위치 횟수(<code>rq-&gt;nr_switches</code>와 <code>*switch_count</code>)를 늘립니다. 그 뒤 <code>sched_switch</code> 트레이스포인트를 호출하고 <code>context_switch()</code>를 부릅니다.</li>
+<li>다시 골라도 <code>prev</code>가 가장 적합해서 <code>next</code>가 <code>prev</code>와 같다면, 런큐 락만 풀고 돌아갑니다. 재스케줄 요청이 있었더라도 이때는 전환이 일어나지 않습니다.</li>
+<li><code>switch_count</code>는 앞에서 정해 둔 포인터입니다. 처음에는 <code>nivcsw</code>(비자발적 전환)를 가리키고, 태스크가 스스로 잠들려고 <code>__schedule()</code>에 들어온 경우에만 <code>nvcsw</code>(자발적 전환)로 바뀝니다. <code>/proc/PID/status</code>의 <code>voluntary_ctxt_switches</code>와 <code>nonvoluntary_ctxt_switches</code>가 이 두 값입니다.</li>
+<li>주석대로 <code>context_switch()</code>가 <strong>런큐 락을 풉니다.</strong> 락을 잡은 것은 <code>__schedule()</code>인데 푸는 것은 다른 함수이고, 뒤에서 보듯 락을 푸는 태스크도 다릅니다.</li>
 </ul>
-<p><code>schedule()</code>은 이 함수를 감싼 래퍼입니다. 잠들러 가는 길이면 먼저 모아 둔 블록 I/O 요청을 내보내고(<code>sched_submit_work()</code>), 선점을 끄고 <code>__schedule(SM_NONE)</code>을 부르고, 돌아온 뒤에도 재스케줄 요청이 남아 있으면 반복합니다.</p>
+<p><code>schedule()</code>은 <code>__schedule()</code>을 감싼 래퍼입니다. 태스크가 잠들려는 중이면 먼저 <code>sched_submit_work()</code>로 모아 둔 블록 I/O 요청을 내보냅니다. 그다음 선점을 끈 채 <code>__schedule(SM_NONE)</code>을 부르고, 돌아온 뒤에도 재스케줄 요청이 남아 있으면 다시 부릅니다.</p>
 </section>
 <section class="level2" id="pick">
 <h2><span class="sec-n">4.7</span>다음 태스크 고르기<a aria-label="이 절의 링크" class="anchor" href="#pick">#</a></h2>
@@ -1001,17 +998,16 @@ prio                                         :                   89</code></pre>
 <span id="cb10-37"></span>
 <span id="cb10-38">    BUG<span class="op">();</span> <span class="co">/* The idle class should always have a runnable task. */</span></span>
 <span id="cb10-39"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 세 군데입니다.</p>
 <ul>
-<li><strong>빠른 길.</strong> 런큐의 실행 가능한 태스크 수(<code>nr_running</code>)가 fair 클래스의 태스크 수(<code>cfs.h_nr_queued</code>)와 같으면, 다른 클래스에는 태스크가 없다는 뜻입니다. 그러면 클래스를 차례로 돌지 않고 fair 클래스에 바로 묻습니다. 대부분의 시스템이 대부분의 시간에 이 길로 갑니다. 다만 방금까지 돌던 태스크가 fair보다 높은 클래스였다면 이 길을 쓰지 않습니다. 그 클래스가 다른 CPU에서 일거리를 끌어올 기회(<code>prev_balance()</code>)를 줘야 하기 때문입니다.</li>
-<li><strong>일반적인 길.</strong> 높은 클래스부터 <code>pick_task()</code>를 부르고, 처음으로 태스크를 내놓는 클래스에서 멈춥니다. 그림 4-2의 순회입니다. <code>for_each_active_class</code>는 ext 클래스가 꺼져 있으면 건너뛰고, ext가 일반 태스크를 전부 맡았으면 fair를 건너뜁니다.</li>
-<li><strong><code>BUG()</code>.</strong> 반복문이 끝까지 가는 일은 없습니다. idle 클래스의 <code>pick_task_idle()</code>은 언제나 <code>rq-&gt;idle</code>을 돌려주기 때문입니다. "돌릴 태스크가 없다"는 경우를 따로 처리하는 대신, 아무것도 하지 않는 태스크를 하나 둔 것입니다.</li>
+<li><strong>빠른 길.</strong> 런큐의 실행 가능한 태스크 수(<code>nr_running</code>)가 fair 클래스의 태스크 수(<code>cfs.h_nr_queued</code>)와 같으면, 다른 클래스에는 실행 가능한 태스크가 없습니다. 이때는 클래스를 차례로 돌지 않고 fair 클래스에 바로 묻습니다. 대부분의 시스템이 대부분의 시간에 이 길로 갑니다. 그러나 방금까지 실행되던 태스크가 fair보다 높은 클래스에 속했다면 이 길을 쓰지 않습니다. 그 클래스에 다른 CPU의 태스크를 가져올 기회(<code>prev_balance()</code>)를 줘야 하기 때문입니다.</li>
+<li><strong>일반적인 길.</strong> <code>for_each_active_class</code>로 클래스를 우선순위 순서대로 돌며 <code>pick_task()</code>를 부르다가, 태스크를 내놓는 클래스가 나오면 순회를 끝냅니다(그림 4-2). 이 매크로는 ext 클래스가 꺼져 있으면 ext 클래스를 건너뛰고, ext가 일반 태스크를 전부 맡은 동안에는 fair 클래스를 순회에서 뺍니다.</li>
+<li><strong><code>BUG()</code>.</strong> 이 줄은 실행되지 않습니다. idle 클래스의 <code>pick_task_idle()</code>이 언제나 <code>rq-&gt;idle</code>을 돌려주므로, 순회는 늦어도 idle 클래스에서 끝납니다. 커널은 "돌릴 태스크가 없다"는 경우를 따로 처리하지 않고, 아무 일도 하지 않는 태스크를 CPU마다 하나씩 두었습니다.</li>
 </ul>
-<p>고른 뒤에는 <code>put_prev_set_next_task()</code>가 이전 태스크의 클래스에 <code>put_prev_task()</code>를, 새 태스크의 클래스에 <code>set_next_task()</code>를 불러 각자의 장부를 정리하게 합니다.</p>
+<p>태스크를 고른 뒤 <code>put_prev_set_next_task()</code>는 이전 태스크가 속한 클래스의 <code>put_prev_task()</code>와 새 태스크가 속한 클래스의 <code>set_next_task()</code>를 차례로 부릅니다. 각 클래스는 이 콜백에서 자기 장부를 정리합니다.</p>
 </section>
 <section class="level2" id="context-switch">
 <h2><span class="sec-n">4.8</span>컨텍스트 스위치<a aria-label="이 절의 링크" class="anchor" href="#context-switch">#</a></h2>
-<p><strong>컨텍스트 스위치</strong>(context switch)는 CPU가 실행하는 태스크를 바꾸는 일입니다. 바꿔야 하는 것은 둘입니다. <strong>주소 공간</strong>과 <strong>CPU 상태</strong>(레지스터와 스택)입니다.</p>
+<p><strong>컨텍스트 스위치</strong>(context switch)는 CPU가 실행하는 태스크를 바꾸는 일입니다. 이때 커널은 <strong>주소 공간</strong>과 <strong>CPU 상태</strong>(레지스터와 스택)를 새 태스크의 것으로 바꿉니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/core.c#L5474" rel="noopener" target="_blank">kernel/sched/core.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/core.c" data-line="5474" id="cb11"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb11-1">context_switch<span class="op">(</span><span class="kw">struct</span> rq <span class="op">*</span>rq<span class="op">,</span> <span class="kw">struct</span> task_struct <span class="op">*</span>prev<span class="op">,</span></span>
 <span id="cb11-2">           <span class="kw">struct</span> task_struct <span class="op">*</span>next<span class="op">,</span> <span class="kw">struct</span> rq_flags <span class="op">*</span>rf<span class="op">)</span></span>
 <span id="cb11-3">    __releases<span class="op">(</span>__rq_lockp<span class="op">(</span>rq<span class="op">))</span></span>
@@ -1041,8 +1037,8 @@ prio                                         :                   89</code></pre>
 <span id="cb11-27"><span class="op">}</span></span></code></pre></div></div>
 <section class="level3" id="주소-공간">
 <h3>주소 공간</h3>
-<p><code>next-&gt;mm</code>이 <code>NULL</code>이면 커널 스레드입니다. 커널 스레드는 유저 주소 공간이 없고, 커널 주소 공간은 모든 페이지 테이블에 똑같이 들어 있습니다. 그래서 페이지 테이블을 바꾸지 않고 <strong>직전 태스크의 것을 빌려 씁니다.</strong> <code>active_mm</code>이 빌린 주소 공간을 가리킵니다. TLB도 그대로 남으므로, 유저 태스크 → 커널 스레드 → 같은 유저 태스크로 돌아오는 흔한 경우에 주소 공간 전환이 한 번도 일어나지 않습니다. 이것을 <strong>lazy TLB</strong>라고 합니다.</p>
-<p><code>next</code>가 유저 태스크면 <code>switch_mm_irqs_off()</code>가 페이지 테이블 기준 레지스터(x86의 CR3)를 새 태스크의 것으로 바꿉니다. 페이지 테이블은 <a href="ch17.html">17장</a>에서 봅니다.</p>
+<p><code>next-&gt;mm</code>이 <code>NULL</code>이면 <code>next</code>는 커널 스레드입니다. 커널 스레드는 유저 주소 공간이 없고, 커널 주소 공간은 모든 페이지 테이블에 똑같이 들어 있습니다. 따라서 커널 스레드로 전환할 때는 페이지 테이블을 바꾸지 않고 <strong>직전 태스크의 페이지 테이블을 빌려 씁니다.</strong> <code>active_mm</code>이 빌린 주소 공간을 가리킵니다. TLB도 그대로 남으므로, 유저 태스크에서 커널 스레드로 전환했다가 같은 유저 태스크로 돌아오는 흔한 경우에 주소 공간 전환이 한 번도 일어나지 않습니다. 이 최적화를 <a href="https://docs.kernel.org/mm/active_mm.html" rel="noopener" target="_blank"><strong>lazy TLB</strong></a>라고 합니다.</p>
+<p><code>next</code>가 유저 태스크면 <code>switch_mm_irqs_off()</code>가 페이지 테이블 기준 레지스터(x86의 CR3)에 새 태스크의 페이지 테이블 주소를 넣습니다(<a href="ch17.html">17장</a>).</p>
 </section>
 <section class="level3" id="레지스터와-스택">
 <h3>레지스터와 스택</h3>
@@ -1070,7 +1066,7 @@ prio                                         :                   89</code></pre>
 <span id="cb12-21"></span>
 <span id="cb12-22">    <span class="cf">jmp</span> __switch_to</span>
 <span id="cb12-23">SYM_FUNC_END<span class="op">(</span>__switch_to_asm<span class="op">)</span></span></code></pre></div></div>
-<p>앞의 <code>pushq</code> 여섯 줄이 저장하는 것은 호출 규약에서 callee-saved로 정한 레지스터입니다. 핵심은 가운데 두 줄입니다. 지금 스택 포인터를 <code>prev-&gt;thread.sp</code>에 저장하고, <code>next-&gt;thread.sp</code>를 스택 포인터에 넣습니다. 이 두 명령어 사이에서 CPU가 딛고 선 커널 스택이 바뀝니다.</p>
+<p>앞의 <code>pushq</code> 여섯 줄은 호출 규약에서 callee-saved로 정한 레지스터를 저장합니다. 가운데 두 줄이 스택을 전환합니다. 첫 줄은 지금 스택 포인터를 <code>prev-&gt;thread.sp</code>에 저장하고, 둘째 줄은 <code>next-&gt;thread.sp</code>를 스택 포인터에 넣습니다. 둘째 줄을 실행하고 나면 CPU가 쓰는 커널 스택은 이미 <code>next</code>의 스택입니다.</p>
 <figure class="fig" id="fig-switch-stacks"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 396" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>x86-64의 __switch_to_asm: callee-saved 레지스터 여섯 개를 prev의 커널 스택에 넣고, 스택 포인터를 prev의 thread.sp에 저장한 뒤 next의 thread.sp를 읽어 오고, next의 스택에서 여섯 개를 꺼낸다.</title>
 
@@ -1139,26 +1135,26 @@ prio                                         :                   89</code></pre>
   <text class="t-s" x="250" y="364">next가 예전에 CPU를 내줄 때 넣어 둔 값을 꺼낸다</text>
   <text class="t-code" x="20" y="386">⑤ jmp __switch_to … ret</text>
   <text class="t-s" x="250" y="386">next의 스택에 있는 복귀 주소로 돌아간다</text>
-</svg></div><figcaption><b>그림 4-7</b><code>__switch_to_asm</code>은 레지스터 여섯 개를 <code>prev</code>의 커널 스택에 밀어 넣고, 스택 포인터를 <code>next</code>의 스택으로 옮긴 뒤, 거기 저장되어 있던 여섯 개를 꺼냅니다. <code>next</code>의 스택에 있는 값은 <code>next</code>가 예전에 CPU를 내줄 때 넣어 둔 것입니다.</figcaption></figure>
-<p>저장하는 레지스터가 여섯 개뿐인 이유가 있습니다.</p>
+</svg></div><figcaption><b>그림 4-7</b><code>__switch_to_asm</code>은 레지스터 여섯 개를 <code>prev</code>의 커널 스택에 밀어 넣고, 스택 포인터를 <code>next</code>의 스택으로 바꾼 뒤, <code>next</code>의 스택에 저장되어 있던 여섯 개를 꺼냅니다. 이 여섯 값은 <code>next</code>가 예전에 다른 태스크로 전환하면서 저장해 두었습니다.</figcaption></figure>
+<p>나머지 CPU 상태는 다른 곳에 저장되어 있으므로, <code>__switch_to_asm</code>이 직접 저장할 레지스터는 여섯 개로 충분합니다.</p>
 <ul>
-<li><code>__switch_to_asm</code>은 C 코드에서 <strong>보통의 함수 호출</strong>로 불립니다. 호출 규약에 따라 나머지 레지스터는 호출한 쪽이 이미 챙겼습니다. 호출된 함수가 보존할 책임이 있는 레지스터(callee-saved)만 저장하면 됩니다.</li>
-<li>유저 모드의 레지스터는 이 태스크가 커널에 들어올 때 커널 스택 맨 위의 <code>pt_regs</code>에 이미 저장되었습니다(<a href="ch19.html">19장</a>).</li>
-<li>복귀 주소도 따로 저장하지 않습니다. <code>call</code> 명령어가 스택에 넣어 두었습니다.</li>
+<li><code>__switch_to_asm</code>은 C 코드에서 <strong>보통의 함수 호출</strong>로 불립니다. 호출 규약상 나머지 레지스터는 호출한 쪽이 필요하면 이미 저장해 두었으므로, 호출된 함수가 보존할 책임이 있는 레지스터(callee-saved)만 저장하면 됩니다.</li>
+<li>유저 모드에서 쓰던 레지스터는 커널 진입 코드가 맡습니다. 태스크가 커널에 들어오자마자 이 코드가 레지스터 값을 커널 스택 맨 위의 <code>pt_regs</code>에 저장합니다(<a href="ch19.html">19장</a>).</li>
+<li>복귀 주소는 <code>call</code> 명령어가 이미 스택에 넣어 두었으므로 따로 저장하지 않습니다.</li>
 </ul>
-<p>그래서 전환의 직접 비용은 작습니다. 큰 것은 간접 비용입니다. 새 태스크의 데이터는 캐시에 없고, 주소 공간이 바뀌면 TLB도 다시 채워야 합니다.</p>
-<p>마지막 줄은 <code>call</code>이 아니라 <code>jmp</code>입니다. <code>__switch_to()</code>가 <code>ret</code>을 실행하면 <strong>새 스택에 있는 복귀 주소</strong>로 돌아갑니다. 그 주소는 <code>next</code>가 예전에 <code>__switch_to_asm</code>을 부른 바로 다음 줄입니다. <code>next</code>의 입장에서는 오래전에 부른 함수가 이제야 반환된 것입니다.</p>
+<p>이렇게 저장할 것이 적으므로 전환에 드는 직접 비용은 작습니다. 비용이 큰 쪽은 간접 비용입니다. 새 태스크의 데이터는 캐시에 없고, 주소 공간이 바뀌면 TLB도 다시 채워야 합니다.</p>
+<p>마지막 줄은 <code>call</code> 대신 <code>jmp</code>를 씁니다. <code>jmp</code>는 복귀 주소를 스택에 넣지 않으므로, <code>__switch_to()</code>가 <code>ret</code>을 실행하면 <strong>새 스택에 있는 복귀 주소</strong>로 돌아갑니다. 그 주소는 <code>next</code>가 예전에 <code>__switch_to_asm</code>을 부른 바로 다음 줄입니다. <code>next</code>의 입장에서 보면, 오래전에 부른 함수가 이제야 반환됩니다.</p>
 <p><code>__switch_to()</code>(<code>arch/x86/kernel/process_64.c</code>)는 스택에 담기지 않는 CPU 상태를 바꿉니다.</p>
 <ul>
-<li><code>switch_fpu()</code>는 <code>prev</code>의 부동소수점·벡터 레지스터를 메모리에 저장하고 <code>TIF_NEED_FPU_LOAD</code> 플래그를 세웁니다. <code>next</code>의 것은 여기서 복원하지 않고, <code>next</code>가 유저 모드로 돌아가기 직전에야 복원합니다. 커널 안에서만 돌다가 다시 전환되는 태스크는 복원 비용을 치르지 않습니다.</li>
-<li>스레드 로컬 저장소가 쓰는 FS·GS 베이스를 바꿉니다.</li>
-<li>CPU별 변수 <code>current_task</code>에 <code>next</code>를 씁니다. <code>current</code> 매크로가 읽는 변수이므로, 이 줄부터 <code>current</code>가 <code>next</code>를 가리킵니다(<a href="ch02.html">2장</a>).</li>
-<li>끝에서 <code>prev_p</code>를 반환합니다. 이 값이 뒤에서 쓰입니다.</li>
+<li><code>switch_fpu()</code>는 <code>prev</code>의 부동소수점 레지스터와 벡터 레지스터를 메모리에 저장하고 <code>TIF_NEED_FPU_LOAD</code> 플래그를 세웁니다. <code>next</code>의 레지스터는 여기서 복원하지 않고, <code>next</code>가 유저 모드로 돌아가기 직전에야 복원합니다. 덕분에 커널 안에서만 실행되다가 다시 전환되는 태스크는 복원 비용을 치르지 않습니다.</li>
+<li>스레드 로컬 저장소가 쓰는 FS 베이스와 GS 베이스를 바꿉니다.</li>
+<li>CPU별 변수 <code>current_task</code>에 <code>next</code>를 씁니다. <code>current</code> 매크로가 이 변수를 읽기 때문에, 커널 코드가 보는 <code>current</code>도 이때 <code>next</code>로 바뀝니다(<a href="ch02.html">2장</a>).</li>
+<li>마지막으로 <code>prev_p</code>를 반환합니다. 이 반환값이 다음 절에서 설명할 <code>switch_to()</code>의 세 번째 인자에 들어갑니다.</li>
 </ul>
 </section>
 <section class="level3" id="세-번째-태스크">
 <h3>세 번째 태스크</h3>
-<p><code>switch_to(prev, next, prev)</code>는 인자가 셋입니다. x86에서 <code>switch_to(prev, next, last)</code>는 <code>last = __switch_to_asm(prev, next)</code>로 펼쳐지는 매크로입니다(<code>arch/x86/include/asm/switch_to.h</code>). 반환값을 세 번째 인자에 넣는데, <code>context_switch()</code>는 그 자리에 <code>prev</code>를 넘겼습니다. 즉 <strong>스위치에서 돌아오면 지역 변수 <code>prev</code>가 덮어써집니다.</strong> 왜 그래야 할까요.</p>
+<p><code>switch_to(prev, next, prev)</code>는 인자가 셋입니다. x86에서 <code>switch_to(prev, next, last)</code>는 <code>last = __switch_to_asm(prev, next)</code>로 전개되는 매크로입니다(<code>arch/x86/include/asm/switch_to.h</code>). 반환값을 세 번째 인자에 넣는데, <code>context_switch()</code>는 세 번째 인자로 <code>prev</code>를 넘겼습니다. 즉 <strong>스위치에서 돌아오면 지역 변수 <code>prev</code>가 덮어써집니다.</strong> 왜 그래야 할까요.</p>
 <figure class="fig" id="fig-switch-last"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 318" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>태스크 A가 B로 전환했다가 나중에 C에서 전환되어 다시 실행된다. A의 스택에 남은 prev는 A지만 방금 CPU를 내준 태스크는 C이고, 그 값은 __switch_to의 반환값으로 전달된다.</title>
 
@@ -1201,55 +1197,55 @@ prio                                         :                   89</code></pre>
   <text class="t-code t-b" x="424" y="260">prev = %rax</text>
   <text class="t-xs end" x="728" y="260">매크로가 덮어쓴다</text>
   <text class="t-code" x="424" y="282">finish_task_switch(C)</text>
-</svg></div><figcaption><b>그림 4-8</b>태스크 A가 B로 전환하며 잠들었다가, 나중에 C에서 전환되어 깨어납니다. A의 스택에 남아 있던 <code>prev</code>는 A 자신이지만, 방금 CPU를 내준 태스크는 C입니다.</figcaption></figure>
-<p>태스크 A가 <code>context_switch(rq, A, B)</code>를 불러 B로 넘어갔다고 합시다. A의 커널 스택에는 지역 변수 <code>prev = A</code>, <code>next = B</code>가 남은 채로 얼어붙습니다. 나중에 어떤 태스크 C가 <code>context_switch(rq, C, A)</code>를 부르면 A가 다시 실행됩니다. A는 자기 스택에서 깨어나므로 지역 변수는 예전 그대로입니다. 그런데 A가 뒷정리해 줘야 할 직전 태스크는 C이고, A의 스택에는 C에 대한 정보가 없습니다.</p>
-<p>그 정보를 실어 나르는 것이 반환값입니다. C가 부른 <code>__switch_to(C, A)</code>는 C를 반환합니다. 반환값은 레지스터(<code>%rax</code>)에 실리고, 레지스터는 스택이 바뀌어도 그대로입니다. A의 스택 위에서 실행이 재개될 때 <code>%rax</code>에는 C가 들어 있고, 매크로가 그 값을 <code>prev</code>에 넣습니다.</p>
+</svg></div><figcaption><b>그림 4-8</b>태스크 A는 B로 전환하면서 실행을 멈추고, 나중에 C가 A로 전환할 때 실행을 재개합니다. A의 스택에 남아 있던 <code>prev</code>는 A 자신이지만, 방금 A로 전환해 준 태스크는 C입니다.</figcaption></figure>
+<p>태스크 A가 <code>context_switch(rq, A, B)</code>를 불러 B로 전환했다고 합시다. A의 커널 스택에는 지역 변수 <code>prev = A</code>, <code>next = B</code>가 저장된 채 그대로 남습니다. 나중에 어떤 태스크 C가 <code>context_switch(rq, C, A)</code>를 부르면 A가 다시 실행됩니다. A는 자기 커널 스택에서 실행을 재개하므로 지역 변수는 예전 그대로입니다. 그런데 A가 뒷정리해 줘야 할 직전 태스크는 C이고, A의 스택에는 C에 대한 정보가 없습니다.</p>
+<p>C에 대한 정보는 반환값으로 A에게 전달됩니다. C가 부른 <code>__switch_to(C, A)</code>는 C를 반환합니다. 반환값은 레지스터(<code>%rax</code>)에 담기고, 레지스터 값은 스택이 바뀌어도 유지됩니다. A가 자기 스택에서 실행을 재개할 때 <code>%rax</code>에는 C가 들어 있고, 매크로가 그 값을 <code>prev</code>에 넣습니다.</p>
 </section>
 <section class="level3" id="뒷정리">
 <h3>뒷정리</h3>
-<p><code>finish_task_switch(prev)</code>는 <strong>새 태스크의 스택 위에서</strong> 직전 태스크의 뒷정리를 합니다.</p>
+<p><code>finish_task_switch(prev)</code>는 <strong>새 태스크의 스택을 써서</strong> 직전 태스크의 뒷정리를 합니다.</p>
 <ul>
-<li><code>prev-&gt;on_cpu</code>를 0으로 내립니다. 이 순간부터 <code>prev</code>는 다른 CPU에서 깨어나 실행될 수 있습니다. 스위치가 끝나기 전에 내리면 한 태스크가 두 CPU에서 같은 스택으로 실행됩니다.</li>
-<li><strong>런큐 락을 풉니다.</strong> 이 락은 <code>prev</code>가 <code>__schedule()</code>에서 잡은 것입니다. 잡은 태스크와 푸는 태스크가 다른, 커널에서 드문 경우입니다.</li>
-<li><code>prev</code>가 <code>TASK_DEAD</code>였다면 여기서 <code>task_struct</code>의 참조를 놓습니다. 죽는 태스크는 자기 스택 위에서 자기 스택을 해제할 수 없으므로, 마지막 정리는 다음 태스크가 대신 해 줍니다(<a href="ch03.html">3장</a>).</li>
+<li><code>prev-&gt;on_cpu</code>를 0으로 바꿉니다. <code>prev</code>가 깨어나 다른 CPU에서 실행되려면 이 값이 먼저 0이 되어야 합니다. 스위치가 끝나기 전에 이 값을 0으로 바꾸면, 한 태스크가 두 CPU에서 같은 스택을 쓰며 동시에 실행될 수 있습니다.</li>
+<li><strong>런큐 락을 풉니다.</strong> 이 락은 <code>prev</code>가 <code>__schedule()</code>에서 잡았습니다. 락을 잡은 태스크와 푸는 태스크가 다른 경우는 커널에서도 드뭅니다.</li>
+<li><code>prev</code>가 <code>TASK_DEAD</code>였다면 여기서 <code>task_struct</code>에 대한 참조를 해제합니다. 죽는 태스크는 자기 스택을 쓰는 동안 그 스택을 해제할 수 없으므로, 마지막 정리는 다음 태스크가 대신 해 줍니다(<a href="ch03.html">3장</a>).</li>
 </ul>
-<p>갓 만들어진 태스크는 <code>__switch_to_asm</code>을 부른 적이 없습니다. 그래서 <code>fork</code> 때 커널이 새 태스크의 스택을 "마치 부른 적이 있는 것처럼" 꾸며 둡니다. 복귀 주소 자리에 <code>ret_from_fork_asm</code>을 넣어 두면, 첫 스위치의 <code>ret</code>이 그리로 가고, 거기서 <code>schedule_tail()</code>이 같은 <code>finish_task_switch()</code>를 부릅니다(<a href="ch01.html">1장</a>).</p>
+<p>갓 만들어진 태스크는 <code>__switch_to_asm</code>을 부른 적이 없습니다. 이 때문에 커널은 <code>fork</code> 때 새 태스크의 스택을 "마치 부른 적이 있는 것처럼" 꾸며 둡니다. 복귀 주소로는 <code>ret_from_fork_asm</code>을 넣어 둡니다. 첫 스위치에서 <code>__switch_to()</code>가 <code>ret</code>을 실행하면 CPU는 <code>ret_from_fork_asm</code>부터 실행하고, 그 뒤에 불리는 <code>schedule_tail()</code>이 다른 태스크와 같은 <code>finish_task_switch()</code>를 부릅니다(<a href="ch01.html">1장</a>).</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p><strong>잠든 태스크는 모두 같은 자리에서 멈춰 있습니다.</strong> CPU를 쥐고 있지 않은 태스크는 예외 없이 <code>__switch_to_asm</code>의 스택 교체 지점에 서 있습니다. 시스템 콜에서 잠들었든, 인터럽트 복귀 길에 선점당했든, 방금 <code>fork</code>로 만들어졌든 같습니다. 그래서 스위치 코드는 "이 태스크가 어디서 멈췄나"를 구분하지 않고 20줄 남짓한 어셈블리 하나로 끝납니다. 태스크마다 다른 사정은 그 태스크의 커널 스택에 함수 호출 사슬로 쌓여 있고 <code>ret</code>이 차례로 풀어 줍니다. 경우의 수를 코드로 나열하는 대신 모든 경우를 한 가지 모양으로 만든 것입니다.</p>
+<p><strong>어느 태스크로 전환하든, CPU는 같은 코드 지점부터 그 태스크를 실행합니다.</strong> 그 지점은 <code>__switch_to_asm</code>에서 스택 포인터를 바꾼 직후입니다. 시스템 콜에서 잠든 태스크와 인터럽트 복귀 경로에서 선점당한 태스크는 이 지점에서 실행을 재개하고, 방금 <code>fork</code>로 만들어진 태스크는 여기서 처음 실행됩니다. 커널이 모든 경우의 스택을 같은 모양으로 맞춰 두므로, 스위치 코드는 "이 태스크가 어디서 멈췄나"를 구분하지 않고 20줄 남짓한 어셈블리 하나로 끝납니다. 태스크마다 다른 사정은 그 태스크의 커널 스택에 함수 호출 프레임으로 남아 있고, 실행이 재개되면 그 함수들이 <code>ret</code>으로 차례로 반환합니다.</p>
 </div>
 </section>
 </section>
 <section class="level2" id="accounting">
 <h2><span class="sec-n">4.9</span>시간 장부<a aria-label="이 절의 링크" class="anchor" href="#accounting">#</a></h2>
-<p>스케줄러의 모든 판단은 "누가 얼마나 돌았나"에서 시작합니다. 그 장부의 바탕은 런큐가 가진 시계입니다.</p>
+<p>스케줄러는 모든 판단을 "어느 태스크가 얼마나 실행되었나"에 근거해 내립니다. 이 실행 시간 장부는 런큐마다 있는 시계를 기준으로 적습니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 50%"/>
 <col style="width: 50%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>시계</th>
 <th>뜻</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>rq-&gt;clock</code></td>
 <td>이 CPU의 나노초 시계. <code>update_rq_clock()</code>이 갱신합니다.</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>rq-&gt;clock_task</code></td>
-<td>위에서 인터럽트 처리 시간과 하이퍼바이저에 빼앗긴 시간을 뺀 것(해당 빌드 옵션이 켜져 있을 때). <strong>태스크가 실제로 일한 시간</strong>만 흐릅니다.</td>
+<td><code>rq-&gt;clock</code>에서 인터럽트 처리 시간과 하이퍼바이저가 가져간 시간을 뺀 시계(해당 빌드 옵션이 켜져 있을 때). <strong>태스크가 실제로 실행된 시간</strong>만큼만 늘어납니다.</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>rq-&gt;clock_pelt</code></td>
-<td>CPU의 속도에 맞춰 늘이고 줄인 것. 부하 추적(PELT)이 씁니다(<a href="ch07.html">7장</a>).</td>
+<td>CPU의 속도에 맞춰 보정한 시계. 부하 추적(PELT)이 씁니다(<a href="ch07.html">7장</a>).</td>
 </tr>
 </tbody>
 </table></div>
-<p>시계는 저절로 흐르지 않습니다. <code>__schedule()</code>과 <code>sched_tick()</code>의 앞머리에 있던 <code>update_rq_clock()</code>처럼, 런큐 락을 잡은 코드가 명시적으로 갱신합니다. 한 번의 락 구간 안의 모든 계산은 같은 "지금"을 씁니다.</p>
-<p>태스크의 실행 시간은 이 시계의 차이로 잽니다.</p>
+<p>이 시계들은 저절로 갱신되지 않습니다. <code>__schedule()</code>과 <code>sched_tick()</code>의 앞머리에 있던 <code>update_rq_clock()</code>처럼, 런큐 락을 잡은 코드가 명시적으로 갱신합니다. 런큐 락을 잡은 구간마다 시계를 한 번만 갱신하므로, 그 구간의 모든 계산은 같은 "지금"을 기준으로 합니다.</p>
+<p>태스크의 실행 시간은 <code>rq-&gt;clock_task</code>로 잽니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/kernel/sched/fair.c#L1406" rel="noopener" target="_blank">kernel/sched/fair.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="kernel/sched/fair.c" data-line="1406" id="cb13"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb13-1"><span class="dt">static</span> s64 update_se<span class="op">(</span><span class="kw">struct</span> rq <span class="op">*</span>rq<span class="op">,</span> <span class="kw">struct</span> sched_entity <span class="op">*</span>se<span class="op">)</span></span>
 <span id="cb13-2"><span class="op">{</span></span>
 <span id="cb13-3">    u64 now <span class="op">=</span> rq_clock_task<span class="op">(</span>rq<span class="op">);</span></span>
@@ -1269,10 +1265,10 @@ prio                                         :                   89</code></pre>
 <span id="cb13-17">    <span class="co">/* ... */</span></span>
 <span id="cb13-18">    <span class="cf">return</span> delta_exec<span class="op">;</span></span>
 <span id="cb13-19"><span class="op">}</span></span></code></pre></div></div>
-<p><code>exec_start</code>는 "마지막으로 장부를 적은 시각"입니다. 지금 시각과의 차이를 <code>sum_exec_runtime</code>에 더합니다. 이 계산은 틱마다, 그리고 태스크가 큐에 들어가고 나갈 때마다 일어나므로, 틱 사이에 태스크가 여러 번 바뀌어도 각자 돈 시간이 나노초 단위로 나뉩니다.</p>
-<p><code>clock_gettime(CLOCK_THREAD_CPUTIME_ID)</code>가 돌려주는 값이 <code>sum_exec_runtime</code>입니다. 각 클래스는 <code>delta_exec</code>을 받아 자기 방식으로 가공합니다. fair 클래스는 가중치로 나눠 <code>vruntime</code>에 더하고, deadline 클래스는 남은 실행 예산에서 뺍니다.</p>
+<p><code>exec_start</code>는 "마지막으로 장부를 적은 시각"입니다. <code>update_se()</code>는 지금 시각과 <code>exec_start</code>의 차이를 <code>sum_exec_runtime</code>에 더합니다. 이 계산은 틱마다, 그리고 태스크가 큐에 들어가고 나갈 때마다 일어나므로, 틱 사이에 태스크가 여러 번 바뀌어도 각 태스크가 실행된 시간을 나노초 단위로 셀 수 있습니다.</p>
+<p>유저 공간에서 <code>clock_gettime(CLOCK_THREAD_CPUTIME_ID)</code>로 읽는 값이 이 <code>sum_exec_runtime</code>입니다. 각 클래스는 <code>delta_exec</code>을 받아 자기 방식으로 가공합니다. 예를 들어 fair 클래스는 이 값을 가중치로 나눈 뒤 <code>vruntime</code>에 더합니다. deadline 클래스는 이 값을 남은 실행 예산에서 뺍니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>태스크 하나의 장부를 봅니다.</p>
+<p>태스크 하나의 실행 시간 장부를 확인합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ cat /proc/self/sched
 cat (5321, #threads: 1)
 -------------------------------------------------------------------
@@ -1281,25 +1277,25 @@ se.sum_exec_runtime                          :             0.812345
 ...
 nr_voluntary_switches                        :                    0
 nr_involuntary_switches                      :                    1</code></pre></div>
-<p>단위는 밀리초입니다. <code>/proc/PID/schedstat</code>은 실행 시간을 나노초로, 런큐에서 기다린 시간과 함께 보여 줍니다.</p>
-<p>시스템 전체의 컨텍스트 스위치는 <code>vmstat 1</code>의 <code>cs</code> 열로, 누가 누구로 바뀌는지는 <code>__schedule()</code>에 있던 <code>sched_switch</code> 트레이스포인트로 봅니다.</p>
+<p><code>/proc/PID/sched</code>의 시간 단위는 밀리초입니다. <code>/proc/PID/schedstat</code>에는 실행 시간과 런큐에서 기다린 시간이 나노초 단위로 들어 있습니다.</p>
+<p><code>vmstat 1</code>을 실행하면 <code>cs</code> 열에 시스템 전체의 초당 컨텍스트 스위치 횟수가 나옵니다. 어떤 태스크에서 어떤 태스크로 전환되는지는 <code>__schedule()</code>에 있던 <code>sched_switch</code> 트레이스포인트로 추적합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># bpftrace -e 'tracepoint:sched:sched_switch { @[args-&gt;prev_comm, args-&gt;next_comm] = count(); }'
 # perf sched record -- sleep 5 &amp;&amp; perf sched latency</code></pre></div>
-<p><code>perf sched latency</code>는 태스크별로 깨어나서 CPU를 받을 때까지 기다린 시간을 보여 줍니다. CPU별 런큐의 현재 상태는 <code>/sys/kernel/debug/sched/debug</code>에 있습니다. CPU마다 <code>.nr_running</code>, <code>.nr_switches</code>, <code>.curr-&gt;pid</code>와 클래스별 하위 큐, 실행 가능한 태스크 목록이 나옵니다.</p>
+<p><code>perf sched latency</code>는 태스크가 깨어난 뒤 실제로 실행되기까지 얼마나 기다렸는지를 태스크별로 집계합니다. CPU별 런큐의 현재 상태는 <code>/sys/kernel/debug/sched/debug</code> 파일에서 볼 수 있습니다. 이 파일에는 CPU마다 <code>.nr_running</code>, <code>.nr_switches</code>, <code>.curr-&gt;pid</code>와 클래스별 하위 큐, 실행 가능한 태스크 목록이 나옵니다.</p>
 </div>
 <div class="history"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-branch"></use></svg>변천사</div>
 <dl>
 <dt>2.5 · 2002</dt>
 <dd>
-O(1) 스케줄러. 전역 런큐 하나와 락 하나를 CPU별 런큐와 CPU별 락으로 바꿉니다.
+<a href="https://lkml.iu.edu/hypermail/linux/kernel/0201.0/0810.html" rel="noopener" target="_blank">O(1) 스케줄러</a>가 전역 런큐 하나와 락 하나를 CPU별 런큐와 CPU별 락으로 바꿉니다.
 </dd>
 <dt>2.6.23 · 2007</dt>
 <dd>
-CFS와 함께 스케줄링 클래스가 들어옵니다. 뼈대와 정책이 <code>struct sched_class</code>를 경계로 나뉩니다.
+CFS와 함께 <a href="https://github.com/torvalds/linux/commit/dd41f596cda0d7d6e4a8b139ffdfabcefdd46528" rel="noopener" target="_blank">스케줄링 클래스가 도입되어</a>, 뼈대가 <code>struct sched_class</code>를 통해서만 정책 코드를 부르게 됩니다.
 </dd>
 <dt>3.14 · 2014</dt>
 <dd>
-<code>SCHED_DEADLINE</code>과 deadline 클래스.
+<a href="https://kernelnewbies.org/Linux_3.14" rel="noopener" target="_blank">deadline 클래스</a>가 추가되어 <code>SCHED_DEADLINE</code> 정책을 쓸 수 있게 됩니다.
 </dd>
 <dt>6.10 · 2024</dt>
 <dd>
@@ -1307,7 +1303,7 @@ CFS와 함께 스케줄링 클래스가 들어옵니다. 뼈대와 정책이 <co
 </dd>
 <dt>6.12 · 2024</dt>
 <dd>
-<code>SCHED_EXT</code>와 ext 클래스(sched_ext). BPF 프로그램이 스케줄링 클래스를 구현합니다.
+<code>SCHED_EXT</code> 정책이 생기고, 이 정책의 태스크를 ext 클래스(<a href="https://kernelnewbies.org/Linux_6.12" rel="noopener" target="_blank">sched_ext</a>)가 맡습니다. 이 클래스의 스케줄링 동작은 BPF 프로그램이 정합니다.
 </dd>
 </dl>
 </div>
@@ -1315,13 +1311,13 @@ CFS와 함께 스케줄링 클래스가 들어옵니다. 뼈대와 정책이 <co
 <section class="level2" id="summary">
 <h2>정리<a aria-label="이 절의 링크" class="anchor" href="#summary">#</a></h2>
 <ul>
-<li>스케줄러는 뼈대(<code>core.c</code>)와 정책(스케줄링 클래스)으로 나뉩니다. 뼈대는 언제, 어떻게 바꿀지를 맡고 클래스는 누구를 고를지를 맡습니다.</li>
-<li>런큐 <code>struct rq</code>는 CPU마다 하나이고, 그 안에 클래스별 하위 큐가 따로 있습니다. 런큐를 고치려면 런큐 락을 쥡니다.</li>
-<li>클래스는 stop, deadline, rt, fair, ext, idle 여섯 개입니다. 순서는 링커 스크립트가 정하고, 높은 클래스에 태스크가 있으면 낮은 클래스는 돌지 못합니다.</li>
-<li>유저 공간은 정책(<code>SCHED_*</code>)을 고르고 커널이 클래스로 옮깁니다. 커널 안의 <code>prio</code>는 작을수록 높고, −1은 deadline, 0–99는 RT, 100–139는 nice −20…19입니다.</li>
-<li>틱(<code>sched_tick()</code>)은 장부를 갱신하고 플래그를 세울 뿐입니다. 태스크를 바꾸는 것은 <code>__schedule()</code>입니다.</li>
-<li><code>__schedule()</code>은 런큐 락을 잡고, 잠드는 태스크를 큐에서 빼고, 클래스에 다음 태스크를 묻고, 다르면 컨텍스트 스위치를 합니다.</li>
-<li>컨텍스트 스위치는 주소 공간 전환과 커널 스택 전환입니다. x86-64에서 직접 저장하는 것은 callee-saved 레지스터 여섯 개와 스택 포인터입니다. 잠든 태스크는 모두 <code>__switch_to_asm</code> 안의 같은 자리에 멈춰 있고, 깨어난 태스크가 직전 태스크의 뒷정리를 합니다.</li>
+<li>스케줄러 코드는 뼈대(<code>core.c</code>)와 정책(스케줄링 클래스)으로 구성됩니다. 태스크를 언제, 어떻게 바꿀지는 뼈대가 정하고, 누구로 바꿀지는 뼈대가 클래스에 묻습니다.</li>
+<li>CPU마다 하나씩 있는 런큐 <code>struct rq</code>는 <code>cfs</code>, <code>rt</code>, <code>dl</code> 같은 클래스별 하위 큐를 필드로 가집니다. 런큐의 내용을 바꾸려면 런큐 락이 필요합니다.</li>
+<li>클래스는 stop, deadline, rt, fair, ext, idle의 여섯 개이고, 클래스 사이의 순서는 링커 스크립트가 정합니다. 어떤 클래스의 태스크든, 그보다 높은 클래스에 실행 가능한 태스크가 하나도 없어야 실행됩니다.</li>
+<li>유저 공간이 정책(<code>SCHED_*</code>)을 지정하면, 커널이 그에 맞는 클래스를 정합니다. 커널 안의 <code>prio</code>는 −1(deadline), 0~99(RT), 100~139(nice −20~19)의 세 구간으로 이루어지며, 두 값 가운데 작은 쪽이 우선합니다.</li>
+<li>틱(<code>sched_tick()</code>)은 장부를 갱신하고 플래그를 세울 뿐이며, 실행할 태스크는 언제나 <code>__schedule()</code>에서 바뀝니다.</li>
+<li><code>__schedule()</code>은 런큐 락을 잡고 잠드는 태스크를 큐에서 뺀 뒤, 클래스에 다음 태스크를 묻습니다. 컨텍스트 스위치는 클래스가 현재 태스크와 다른 태스크를 내놓았을 때만 일어납니다.</li>
+<li>컨텍스트 스위치는 주소 공간과 커널 스택을 바꿉니다. x86-64의 스위치 코드는 callee-saved 레지스터 여섯 개와 스택 포인터만 직접 저장합니다. 잠든 태스크는 모두 <code>__switch_to_asm</code> 안의 같은 지점에서 실행을 재개하고, 깨어난 태스크가 직전 태스크의 뒷정리를 합니다.</li>
 </ul>
 </section>
 <section class="level2" id="quiz">
@@ -1330,22 +1326,22 @@ CFS와 함께 스케줄링 클래스가 들어옵니다. 뼈대와 정책이 <co
 <p><code>SCHED_FIFO</code> 우선순위 50인 태스크 하나가 CPU 0에서 무한 반복문을 돌고 있습니다. 같은 CPU의 nice −20 일반 태스크는 <code>__pick_next_task()</code>에서 왜 선택되지 않습니까? 빠른 길과 일반적인 길 가운데 어느 쪽으로 갑니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>런큐에 RT 태스크가 있으므로 <code>rq-&gt;nr_running</code>이 <code>rq-&gt;cfs.h_nr_queued</code>보다 큽니다. 빠른 길의 조건이 거짓이 되어 일반적인 길로 갑니다. 클래스 순회는 stop, deadline, rt 순서로 <code>pick_task()</code>를 부르고, rt 클래스가 FIFO 태스크를 내놓는 순간 반환합니다. nice 값은 fair 클래스 안에서만 뜻이 있습니다. (실제로는 <code>fair_server</code>가 일반 태스크에 최소한의 시간을 보장합니다. 5장.)</p>
+<p>런큐에 RT 태스크가 있으므로 <code>rq-&gt;nr_running</code>이 <code>rq-&gt;cfs.h_nr_queued</code>보다 큽니다. 빠른 길의 조건이 거짓이 되어 일반적인 길로 갑니다. <code>__pick_next_task()</code>는 stop, deadline, rt 순서로 각 클래스의 <code>pick_task()</code>를 부르고, rt 클래스가 FIFO 태스크를 돌려주면 그 태스크를 바로 반환합니다. nice 값은 fair 클래스 안에서만 의미가 있으므로, nice −20이라도 rt 클래스의 태스크보다 먼저 선택될 수 없습니다. 실제로는 <code>fair_server</code>가 일반 태스크에도 최소한의 실행 시간을 보장하며, 이 장치는 5장에서 설명합니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p>태스크가 <code>set_current_state(TASK_INTERRUPTIBLE)</code>을 한 직후 인터럽트가 와서 선점당했습니다. <code>__schedule()</code>은 이 태스크를 런큐에서 뺍니까? 코드의 어느 조건이 그것을 정합니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>빼지 않습니다. 인터럽트 복귀 길의 선점은 <code>__schedule(SM_PREEMPT)</code>로 들어오므로 <code>preempt</code>가 참입니다. 큐에서 빼는 <code>try_to_block_task()</code>는 <code>!preempt &amp;&amp; prev_state</code>일 때만 불립니다. 태스크는 상태가 <code>TASK_INTERRUPTIBLE</code>인 채로 런큐에 남고, 다시 실행되면 하려던 조건 확인과 <code>schedule()</code> 호출을 이어서 합니다.</p>
+<p>빼지 않습니다. 인터럽트 복귀 경로에서 일어나는 선점은 <code>__schedule(SM_PREEMPT)</code>로 들어오므로 <code>preempt</code>가 참입니다. 큐에서 빼는 <code>try_to_block_task()</code>는 <code>!preempt &amp;&amp; prev_state</code>일 때만 불립니다. 태스크는 상태가 <code>TASK_INTERRUPTIBLE</code>인 채로 런큐에 남고, 다시 실행되면 하려던 조건 확인과 <code>schedule()</code> 호출을 이어서 합니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p><code>__switch_to_asm</code>이 <code>%rax</code>, <code>%rcx</code>, <code>%rdx</code> 같은 레지스터를 저장하지 않아도 되는 이유는 무엇입니까? 유저 모드에서 쓰던 <code>%rax</code>는 어디에 있습니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p><code>__switch_to_asm</code>은 C 코드에서 보통의 함수로 호출됩니다. 호출 규약에서 <code>%rax</code>, <code>%rcx</code>, <code>%rdx</code> 등은 호출한 쪽이 보존할 책임이 있으므로 컴파일러가 이미 챙겼습니다. 호출된 함수가 책임지는 <code>%rbp</code>, <code>%rbx</code>, <code>%r12</code>–<code>%r15</code>만 저장하면 됩니다. 유저 모드의 <code>%rax</code>는 이 태스크가 커널에 들어올 때 커널 스택 맨 위의 <code>pt_regs</code>에 저장되었습니다.</p>
+<p><code>__switch_to_asm</code>은 C 코드에서 보통의 함수로 호출됩니다. 호출 규약에서 <code>%rax</code>, <code>%rcx</code>, <code>%rdx</code> 등은 호출한 쪽이 보존할 책임을 지므로, 필요하면 컴파일러가 호출 전에 이미 저장해 두었습니다. <code>__switch_to_asm</code>은 호출된 함수가 책임지는 <code>%rbp</code>, <code>%rbx</code>, <code>%r12</code>~<code>%r15</code>만 저장하면 됩니다. 유저 모드에서 쓰던 <code>%rax</code>는 커널 스택 맨 위의 <code>pt_regs</code>에 있습니다. 태스크가 커널에 들어올 때 진입 코드가 다른 레지스터와 함께 저장해 두었습니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p><code>context_switch()</code>의 마지막 줄 <code>finish_task_switch(prev)</code>에서 <code>prev</code>는 이 함수가 인자로 받은 그 <code>prev</code>입니까?</p>
+<p><code>context_switch()</code>의 마지막 줄 <code>finish_task_switch(prev)</code>에서 <code>prev</code>는 <code>context_switch()</code>가 인자로 받은 그 <code>prev</code>입니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>아닐 수 있습니다. <code>switch_to(prev, next, prev)</code>는 <code>__switch_to_asm</code>의 반환값을 <code>prev</code>에 대입합니다. 이 태스크가 다시 실행될 때 반환값 레지스터에는 방금 이 태스크로 전환해 준 태스크가 들어 있으므로, 스위치 뒤의 <code>prev</code>는 CPU를 넘겨준 상대입니다. <code>finish_task_switch()</code>는 그 태스크의 <code>on_cpu</code>를 내리고, 그 태스크가 잡아 둔 런큐 락을 풉니다.</p>
+<p>아닐 수 있습니다. <code>switch_to(prev, next, prev)</code>는 <code>__switch_to_asm</code>의 반환값을 <code>prev</code>에 대입합니다. 스위치를 부른 태스크가 나중에 어떤 CPU에서 다시 실행될 때, 반환값 레지스터에는 바로 전까지 그 CPU에서 실행되던 태스크의 포인터가 들어 있습니다. 스위치 뒤의 <code>prev</code>는 이 직전 태스크를 가리킵니다. <code>finish_task_switch()</code>는 그 태스크의 <code>on_cpu</code>를 0으로 바꾸고, 그 태스크가 잡아 둔 런큐 락을 풉니다.</p>
 </div></details></div></div>
 
 
@@ -1364,11 +1360,11 @@ CFS와 함께 스케줄링 클래스가 들어옵니다. 뼈대와 정책이 <co
 </dd>
 <dt>스케줄링 정책<small>scheduling policy</small></dt>
 <dd>
-유저 공간이 태스크에 지정하는 <code>SCHED_NORMAL</code>, <code>SCHED_FIFO</code> 같은 값. 커널이 클래스로 옮긴다.
+유저 공간이 태스크에 지정하는 <code>SCHED_NORMAL</code>, <code>SCHED_FIFO</code> 같은 값. 커널은 이 값에 맞는 클래스를 고른다.
 </dd>
 <dt>prio</dt>
 <dd>
-스케줄러가 쓰는 태스크의 우선순위. 작을수록 높다. 0–99는 RT, 100–139는 일반 태스크.
+스케줄러가 쓰는 태스크의 우선순위. 값이 작을수록 우선순위가 높다. 0~99는 RT, 100~139는 일반 태스크.
 </dd>
 <dt>틱<small>tick</small></dt>
 <dd>
@@ -1380,7 +1376,7 @@ CPU가 실행하는 태스크를 바꾸는 일. 주소 공간, 커널 스택, �
 </dd>
 <dt>rq-&gt;curr, rq-&gt;donor</dt>
 <dd>
-이 CPU에서 지금 실행 중인 태스크와, 스케줄러가 돌 차례라고 뽑은 태스크. 프록시 실행이 아니면 같다.
+이 CPU에서 지금 실행 중인 태스크와, 스케줄러가 실행할 차례로 고른 태스크. 프록시 실행이 아니면 같다.
 </dd>
 <dt>lazy TLB</dt>
 <dd>
@@ -1395,7 +1391,7 @@ CPU가 실행하는 태스크를 바꾸는 일. 주소 공간, 커널 스택, �
 <section class="level2" id="more">
 <h2>더 읽을거리<a aria-label="이 절의 링크" class="anchor" href="#more">#</a></h2>
 <ul>
-<li><a href="https://docs.kernel.org/scheduler/sched-design-CFS.html" rel="noopener" target="_blank"><code>Documentation/scheduler/sched-design-CFS.rst</code></a>: 스케줄링 클래스가 처음 들어올 때의 설계 설명. 5절이 클래스 콜백을 다룹니다.</li>
+<li><a href="https://docs.kernel.org/scheduler/sched-design-CFS.html" rel="noopener" target="_blank"><code>Documentation/scheduler/sched-design-CFS.rst</code></a>: CFS와 스케줄링 클래스가 처음 들어올 때의 설계 설명. 6절이 클래스 콜백을 다룹니다.</li>
 <li><a href="https://docs.kernel.org/scheduler/sched-debug.html" rel="noopener" target="_blank"><code>Documentation/scheduler/sched-debug.rst</code></a>: <code>/sys/kernel/debug/sched/</code> 아래 파일들.</li>
 <li><a href="https://man7.org/linux/man-pages/man7/sched.7.html" rel="noopener" target="_blank"><code>sched(7)</code></a>: 유저 공간에서 본 정책과 우선순위.</li>
 <li><a href="https://man7.org/linux/man-pages/man2/sched_setattr.2.html" rel="noopener" target="_blank"><code>sched_setattr(2)</code></a>: 정책과 매개변수를 정하는 시스템 콜.</li>

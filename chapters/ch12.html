@@ -122,15 +122,15 @@
 <div class="ch-kicker"><span class="ch-no">12</span><span class="part">3부 · 시간과 인터럽트</span></div>
 <h1>패킷 하나의 여정</h1>
 <p class="ch-sub">NIC 인터럽트에서 소켓까지, NAPI가 푼 문제</p>
-<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 55분</span></div>
+<div class="ch-meta"><span class="chip ver">Linux v7.3 기준</span><span class="chip">약 60분</span></div>
 <div class="ch-files"><span class="chip-label">읽는 소스</span><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/drivers/net/ethernet/intel/e1000e/netdev.c" target="_blank" rel="noopener">drivers/net/ethernet/intel/e1000e/netdev.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/net/core/dev.c" target="_blank" rel="noopener">net/core/dev.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/net/gro.h" target="_blank" rel="noopener">include/net/gro.h</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/net/ipv4/ip_input.c" target="_blank" rel="noopener">net/ipv4/ip_input.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/net/ipv4/tcp_ipv4.c" target="_blank" rel="noopener">net/ipv4/tcp_ipv4.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/net/core/sock.c" target="_blank" rel="noopener">net/core/sock.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/drivers/net/virtio_net.c" target="_blank" rel="noopener">drivers/net/virtio_net.c</a><a class="chip mono" href="https://github.com/torvalds/linux/blob/v7.3/include/net/dropreason-core.h" target="_blank" rel="noopener">include/net/dropreason-core.h</a></div>
 </header><div class="lead">
-<p>10기가비트 링크는 초당 80만 개가 넘는 풀사이즈 프레임을 실어 나릅니다. 패킷마다 인터럽트를 한 번씩 받으면 CPU는 인터럽트에 들어갔다 나오는 일만 하다가 끝납니다. 반대로 인터럽트를 끄고 장치를 계속 들여다보면 패킷이 드물 때 CPU를 태웁니다. 리눅스의 수신 경로는 이 둘 사이를 부하에 따라 오갑니다. 이 장은 패킷 하나가 NIC에 도착해 <code>recv()</code>를 부른 프로그램의 버퍼에 닿을 때까지를 소스로 따라가며, <a href="ch11.html">11장</a>의 top half와 bottom half가 실제 서브시스템에서 어떻게 쓰이는지 봅니다.</p>
+<p>10기가비트 링크로는 풀사이즈 프레임이 초당 80만 개 넘게 들어옵니다. 패킷마다 인터럽트를 한 번씩 받으면 CPU는 인터럽트 처리에 들어갔다 나오는 일만 하느라 다른 일을 하지 못합니다. 반대로 인터럽트를 끄고 장치를 계속 확인하면, 패킷이 드물 때는 CPU 시간을 헛되이 씁니다. 리눅스의 수신 경로는 부하에 따라 이 두 방식을 전환합니다. 이 장은 패킷 하나가 NIC에 도착한 뒤 <code>recv()</code>를 부른 프로그램의 버퍼에 복사되기까지의 과정을 소스 코드로 따라갑니다. 아울러 <a href="ch11.html">11장</a>의 top half와 bottom half가 실제 서브시스템에서 어떻게 쓰이는지도 봅니다.</p>
 </div>
 <div class="goals"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-search"></use></svg>이 장에서 답하는 질문</div>
 <ul>
-<li>패킷 하나가 유저 버퍼에 닿기까지 어떤 실행 컨텍스트를 거치는가?</li>
-<li>NAPI는 인터럽트와 폴링을 어떤 조건으로 오가는가?</li>
+<li>패킷 하나가 유저 버퍼에 복사되기까지 어떤 실행 컨텍스트를 거치는가?</li>
+<li>NAPI는 어떤 조건에서 인터럽트와 폴링을 전환하는가?</li>
 <li>softirq 한 번에 처리하는 패킷 수는 무엇으로 제한되는가?</li>
 <li>softirq와 <code>recv()</code>를 부른 태스크는 같은 소켓을 어떻게 나눠 쓰는가?</li>
 <li>RSS, RPS, XDP는 각각 수신 경로의 어느 지점에서 무엇을 바꾸는가?</li>
@@ -139,7 +139,7 @@
 </div>
 <section class="level2" id="overview">
 <h2><span class="sec-n">12.1</span>수신 경로 한눈에<a aria-label="이 절의 링크" class="anchor" href="#overview">#</a></h2>
-<p>TCP 세그먼트 하나를 받는 길을 먼저 전체로 봅니다. 드라이버는 인텔 기가비트 NIC용 e1000e를 씁니다. 수신 큐가 하나뿐이라 구조가 단순합니다. 큐가 여러 개인 최신 드라이버도 뼈대는 같습니다.</p>
+<p>TCP 세그먼트 하나를 받는 전체 과정은 인텔 기가비트 NIC용 드라이버 e1000e를 기준으로 설명합니다. e1000e는 수신 큐가 하나뿐이라 구조가 단순합니다. 큐가 여러 개인 최신 드라이버도 처리 단계는 같습니다.</p>
 <figure class="fig" id="fig-rx-journey"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 486" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>패킷 하나가 NIC에서 유저 버퍼까지 가는 열한 단계와, 각 단계가 실행되는 컨텍스트: 하드웨어, hardirq, softirq, 프로세스 컨텍스트</title>
 
@@ -198,12 +198,12 @@
   <text class="t-xs" x="534" y="57">커널 코드는 아직 돌지 않는다</text>
 
   <text class="t-s mid" x="380" y="474">단계 4–10이 한 번의 softirq 실행 안에서 이어진다. 패킷 처리의 대부분이 여기서 일어난다.</text>
-</svg></div><figcaption><b>그림 12-1</b>패킷은 컨텍스트를 세 번 건넙니다. 장치에서 hardirq로, hardirq에서 softirq로, softirq에서 <code>recv()</code>를 부른 태스크로.</figcaption></figure>
-<p>눈여겨볼 점은 길이의 불균형입니다. hardirq에서 하는 일은 한 단계뿐이고, 프로토콜 처리는 전부 softirq에 있습니다. 프로세스 컨텍스트가 하는 일은 이미 소켓에 쌓인 데이터를 복사해 가는 것뿐입니다. 이 배치는 <a href="ch11.html">11장</a>의 원칙을 그대로 따른 것입니다. 인터럽트를 끈 채로는 최소한만 하고, 잠들 필요가 없는 무거운 일은 softirq에서 합니다.</p>
+</svg></div><figcaption><b>그림 12-1</b>패킷을 처리하는 주체는 장치, hardirq, softirq, <code>recv()</code>를 부른 태스크 순으로 세 번 바뀝니다.</figcaption></figure>
+<p>세 컨텍스트가 맡은 일의 양은 크게 다릅니다. hardirq는 한 단계만 처리하고, 프로토콜 처리는 전부 softirq에서 일어납니다. 프로세스 컨텍스트는 소켓에 이미 쌓인 데이터를 복사해 갈 뿐입니다. 이 배분은 <a href="ch11.html">11장</a>의 원칙을 그대로 따릅니다. 인터럽트를 끈 채로는 최소한의 일만 하고, 잠들 필요가 없는 무거운 일은 softirq에서 합니다.</p>
 </section>
 <section class="level2" id="rx-ring">
 <h2><span class="sec-n">12.2</span>RX 링과 인터럽트<a aria-label="이 절의 링크" class="anchor" href="#rx-ring">#</a></h2>
-<p>NIC는 받은 프레임을 스스로 메모리에 씁니다. 어디에 쓸지는 드라이버가 미리 알려 둡니다. 그 약속의 장소가 <strong>RX 링</strong>입니다. 디스크립터의 원형 배열이고, 디스크립터마다 버퍼 하나의 DMA 주소가 적혀 있습니다. e1000e의 기본 크기는 256칸입니다.</p>
+<p>NIC는 받은 프레임을 CPU를 거치지 않고 직접 메모리에 씁니다. 어디에 쓸지는 드라이버가 <strong>RX 링</strong>으로 미리 알려 둡니다. 드라이버는 디스크립터마다 버퍼 하나의 DMA 주소를 적어 두는데, 이 디스크립터들로 이루어진 원형 배열이 RX 링입니다. e1000e의 RX 링은 기본적으로 디스크립터 256개로 이루어집니다.</p>
 <figure class="fig" id="fig-rx-ring"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 272" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>RX 디스크립터 링의 세 구역: NIC가 패킷을 채운 디스크립터, 빈 버퍼가 달린 디스크립터, 버퍼를 다시 달아야 하는 디스크립터와 그 경계를 가리키는 세 포인터</title>
 
@@ -266,12 +266,12 @@
   <text class="t-s t-ink t-b mid" x="100" y="186">버퍼 없음</text>
   <path class="ln thin muted dash" d="M700 114 H726 V232 H34 V114 H54" marker-end="url(#ah-muted)"/>
   <text class="t-xs mid" x="380" y="252">링이므로 15 다음은 0이다. 세 포인터가 같은 방향으로 돌며 서로를 쫓는다.</text>
-</svg></div><figcaption><b>그림 12-2</b>RX 링의 한 순간. NIC는 RDH 자리에 패킷을 쓰고 DD(Descriptor Done) 비트를 세웁니다. 드라이버는 <code>next_to_clean</code>부터 DD가 선 칸을 거둬 갑니다.</figcaption></figure>
-<p>분업은 이렇습니다. 드라이버는 버퍼를 할당해 디스크립터에 주소를 적고 꼬리 레지스터(RDT)를 전진시켜 "여기까지 써도 된다"고 알립니다. NIC는 프레임이 오면 다음 디스크립터의 버퍼에 DMA로 쓰고, 길이와 상태를 디스크립터에 되적고, 인터럽트를 겁니다. 이때까지 CPU는 아무 일도 하지 않았습니다. 드라이버가 버퍼를 대는 속도보다 패킷이 빨리 오면 빈 버퍼가 바닥나고, NIC는 그 뒤의 프레임을 버립니다. <code>ethtool -S</code>의 <code>rx_no_buffer_count</code>와 <code>rx_missed_errors</code>가 이 상황을 셉니다.</p>
+</svg></div><figcaption><b>그림 12-2</b>어느 한 순간의 RX 링. NIC는 RDH가 가리키는 디스크립터의 버퍼에 패킷을 쓰고 DD(Descriptor Done) 비트를 세웁니다. 드라이버는 <code>next_to_clean</code>부터 DD 비트가 선 디스크립터를 차례로 처리합니다.</figcaption></figure>
+<p>드라이버는 버퍼를 할당해 디스크립터에 주소를 적은 뒤, tail 레지스터(RDT, Receive Descriptor Tail) 값을 늘려 NIC에 "이 디스크립터까지 써도 된다"고 알립니다. NIC는 프레임이 오면 다음 디스크립터의 버퍼에 DMA로 쓰고, 길이와 상태를 디스크립터에 다시 적은 뒤 인터럽트를 겁니다. 인터럽트가 걸리기 전까지 CPU는 이 프레임의 수신에 관여하지 않습니다. 드라이버가 새 버퍼를 채워 넣는 속도보다 패킷이 빨리 오면 빈 버퍼가 다 떨어지고, NIC는 그 뒤에 오는 프레임을 버립니다. <code>ethtool -S</code>의 <code>rx_no_buffer_count</code>와 <code>rx_missed_errors</code>가 이런 상황이 일어난 횟수를 셉니다.</p>
 <div class="callout myth"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-cross"></use></svg>흔한 오해</div>
-<p>"인터럽트 핸들러가 패킷을 NIC에서 메모리로 옮긴다." 오래된 그림에 자주 나오는 설명이지만, 지금의 NIC에서는 인터럽트가 걸린 시점에 패킷이 이미 메인 메모리에 있습니다. NIC가 DMA로 직접 썼기 때문입니다. 핸들러가 할 일은 데이터를 옮기는 것이 아니라 "링에 볼 것이 생겼다"는 사실을 전하는 것입니다.</p>
+<p>"인터럽트 핸들러가 패킷을 NIC에서 메모리로 옮긴다." 오래된 그림에 자주 나오는 설명입니다. 지금의 NIC는 패킷을 DMA로 메인 메모리에 직접 쓴 뒤에 인터럽트를 겁니다. 따라서 핸들러는 데이터를 옮기지 않습니다. 링에 처리할 패킷이 생겼으니 폴링을 예약할 뿐입니다.</p>
 </div>
-<p>인터럽트를 받는 핸들러는 짧습니다. MSI-X를 쓸 때의 수신 핸들러 전체입니다.</p>
+<p>인터럽트 핸들러는 짧습니다. MSI-X를 쓸 때의 수신 핸들러는 다음 스무여 줄이 전부입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/drivers/net/ethernet/intel/e1000e/netdev.c#L1953" rel="noopener" target="_blank">drivers/net/ethernet/intel/e1000e/netdev.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="drivers/net/ethernet/intel/e1000e/netdev.c" data-line="1953" id="cb1"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb1-1"><span class="dt">static</span> irqreturn_t e1000_intr_msix_rx<span class="op">(</span><span class="dt">int</span> __always_unused irq<span class="op">,</span> <span class="dt">void</span> <span class="op">*</span>data<span class="op">)</span></span>
 <span id="cb1-2"><span class="op">{</span></span>
 <span id="cb1-3">    <span class="kw">struct</span> net_device <span class="op">*</span>netdev <span class="op">=</span> data<span class="op">;</span></span>
@@ -296,13 +296,12 @@
 <span id="cb1-22">    <span class="op">}</span></span>
 <span id="cb1-23">    <span class="cf">return</span> IRQ_HANDLED<span class="op">;</span></span>
 <span id="cb1-24"><span class="op">}</span></span></code></pre></div></div>
-<p>읽을 곳은 세 군데입니다.</p>
 <ul>
-<li>링을 건드리지 않습니다. 패킷이 몇 개 왔는지조차 보지 않습니다.</li>
-<li>ITR 레지스터에 쓰는 값은 <strong>인터럽트 병합</strong>(interrupt coalescing) 설정입니다. NIC가 인터럽트를 걸기 전에 얼마나 기다릴지를 정합니다. 기다리는 동안 온 패킷은 인터럽트 하나로 묶입니다. <code>ethtool -C</code>로 조절하는 값이 이것입니다.</li>
-<li><code>napi_schedule_prep()</code>이 참이면 <code>__napi_schedule_irqoff()</code>를 부릅니다. 뒷일을 softirq에 맡기는 자리입니다.</li>
+<li>핸들러는 링에 접근하지 않습니다. 패킷이 몇 개 왔는지조차 확인하지 않습니다.</li>
+<li>ITR 레지스터에 쓰는 값은 <strong>인터럽트 병합</strong>(interrupt coalescing) 설정입니다. 이 값은 NIC가 인터럽트를 걸기 전에 얼마나 기다릴지를 정하고, 기다리는 동안 온 패킷은 인터럽트 하나로 묶입니다. 사용자는 <code>ethtool -C</code>로 이 값을 조절합니다.</li>
+<li><code>napi_schedule_prep()</code>이 참을 돌려주면 <code>__napi_schedule_irqoff()</code>를 불러 나머지 처리를 softirq에 맡깁니다.</li>
 </ul>
-<p><code>__napi_schedule_irqoff()</code>의 끝은 이렇습니다.</p>
+<p><code>__napi_schedule_irqoff()</code>는 다음 코드로 끝납니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/net/core/dev.c#L5070" rel="noopener" target="_blank">net/core/dev.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="net/core/dev.c" data-line="5070" id="cb2"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb2-1">use_local_napi<span class="op">:</span></span>
 <span id="cb2-2">    DEBUG_NET_WARN_ON_ONCE<span class="op">(!</span>list_empty<span class="op">(&amp;</span>napi<span class="op">-&gt;</span>poll_list<span class="op">));</span></span>
 <span id="cb2-3">    list_add_tail<span class="op">(&amp;</span>napi<span class="op">-&gt;</span>poll_list<span class="op">,</span> <span class="op">&amp;</span>sd<span class="op">-&gt;</span>poll_list<span class="op">);</span></span>
@@ -312,12 +311,12 @@
 <span id="cb2-7"><span class="co">     */</span></span>
 <span id="cb2-8">    <span class="cf">if</span> <span class="op">(!</span>sd<span class="op">-&gt;</span>in_net_rx_action<span class="op">)</span></span>
 <span id="cb2-9">        raise_softirq_irqoff<span class="op">(</span>NET_RX_SOFTIRQ<span class="op">);</span></span></code></pre></div></div>
-<p><code>sd</code>는 이 CPU의 <code>softnet_data</code>입니다. 네트워크 스택이 CPU마다 하나씩 두는 구조체로, 폴링할 NAPI 인스턴스의 목록 <code>poll_list</code>가 여기 있습니다. softirq는 비트 하나로 예약되므로 "무엇을 할지"는 이렇게 CPU별 목록에 따로 걸어 둡니다. 이 장치의 인터럽트는 e1000e가 MSI-X를 설정할 때 켜 둔 자동 마스크 기능으로 이미 막혀 있습니다. 폴링이 끝날 때까지 이 큐는 인터럽트를 걸지 않습니다.</p>
+<p><code>sd</code>는 이 CPU의 <code>softnet_data</code>를 가리킵니다. 네트워크 스택은 CPU마다 이 구조체를 하나씩 두고, 폴링할 NAPI 인스턴스의 목록 <code>poll_list</code>를 여기에 보관합니다. softirq를 예약할 때는 비트 하나만 세웁니다. 비트 하나로는 어느 장치를 폴링할지 표시할 수 없어서, 폴링할 대상은 이렇게 CPU별 목록에 따로 등록해 둡니다. 이 장치의 인터럽트는 e1000e가 MSI-X를 설정할 때 켜 둔 자동 마스크 기능 덕분에 이 시점에 이미 막혀 있습니다. 폴링이 끝날 때까지 이 큐에서는 인터럽트가 오지 않습니다.</p>
 </section>
 <section class="level2" id="napi">
 <h2><span class="sec-n">12.3</span>NAPI: 인터럽트와 폴링 사이<a aria-label="이 절의 링크" class="anchor" href="#napi">#</a></h2>
-<p><strong>NAPI</strong>는 방금 본 "인터럽트를 막고 폴링을 예약한다"는 약속에 붙은 이름입니다. 2.4 시절의 "New API"에서 온 이름이고 지금은 약자로서의 뜻이 없습니다.</p>
-<p>NAPI 이전의 드라이버는 패킷마다 인터럽트를 받아 핸들러에서 패킷을 꺼냈습니다. 부하가 낮을 때는 문제가 없습니다. 부하가 오르면 인터럽트가 softirq보다 우선하므로, CPU는 패킷을 링에서 꺼내 큐에 쌓는 일만 하고 쌓인 패킷을 처리할 시간을 얻지 못합니다. 큐가 넘쳐 패킷을 버리는데, 버릴 패킷을 꺼내느라 바쁜 상태입니다. 들어오는 양이 늘수록 처리량이 0에 가까워지는 이 현상을 <strong>수신 라이브록</strong>(receive livelock)이라고 합니다.</p>
+<p>인터럽트를 막고 폴링을 예약하는, 방금 본 처리 방식을 <strong>NAPI</strong>라고 부릅니다. 이 이름은 2.4 시절에 쓰던 "New API"에서 왔고, <a href="https://docs.kernel.org/networking/napi.html" rel="noopener" target="_blank">지금은 무엇의 약자도 아닙니다</a>.</p>
+<p>NAPI 이전의 드라이버는 패킷마다 인터럽트를 받아 핸들러에서 패킷을 꺼냈습니다. 부하가 낮을 때는 이 방식으로도 문제가 없습니다. 부하가 오르면 사정이 달라집니다. 인터럽트는 softirq보다 우선합니다. CPU는 인터럽트가 올 때마다 패킷을 링에서 꺼내 큐에 쌓느라, 쌓인 패킷을 처리할 시간을 얻지 못합니다. 큐가 넘쳐 패킷이 버려지는데도, CPU는 어차피 버려질 패킷을 꺼내느라 바쁩니다. 들어오는 패킷이 늘수록 처리량이 0에 가까워지는 이 현상을 <strong>수신 라이브록</strong>(receive livelock)이라고 합니다. <a href="https://www.usenix.org/conference/usenix-1996-annual-technical-conference/eliminating-receive-livelock-interrupt-driven" rel="noopener" target="_blank">Mogul과 Ramakrishnan의 1996년 논문</a>이 이 현상을 정의하고 분석했습니다.</p>
 <figure class="fig" id="fig-napi-modes"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 318" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>NAPI의 두 상태와 전이: 패킷이 오면 인터럽트 모드에서 폴링 모드로 넘어가고, poll이 budget보다 적게 처리하면 인터럽트 모드로 돌아간다</title>
 
@@ -348,9 +347,9 @@
   <text class="t-xs" x="30" y="302">패킷마다 인터럽트 한 번. 지연이 짧다</text>
   <text class="t-s t-ink t-b end" x="730" y="284">부하가 높을 때</text>
   <text class="t-xs end" x="730" y="302">인터럽트 없이 묶어서 처리. 처리량이 높다</text>
-</svg></div><figcaption><b>그림 12-3</b>NAPI 인스턴스 하나의 상태. 패킷이 드물면 왼쪽에 머물고, 몰려오면 오른쪽에 머뭅니다. 전환을 정하는 것은 타이머가 아니라 "이번 poll에서 링을 다 비웠는가"입니다.</figcaption></figure>
-<p>폴링 모드에서는 인터럽트가 오지 않습니다. softirq가 여유 있을 때 링을 훑고, 처리 속도가 따라가지 못하면 패킷은 NIC의 링에서 버려집니다. CPU를 한 사이클도 쓰지 않고 버려지므로 과부하에서도 처리량이 유지됩니다.</p>
-<p><code>NET_RX_SOFTIRQ</code>의 핸들러가 폴링 목록을 돕니다.</p>
+</svg></div><figcaption><b>그림 12-3</b>NAPI 인스턴스 하나의 상태. 패킷이 드물면 왼쪽의 인터럽트 모드에, 몰려오면 오른쪽의 폴링 모드에 머뭅니다. 모드 전환은 타이머와 무관하게 "이번 poll에서 링을 다 비웠는가"로 정해집니다.</figcaption></figure>
+<p>폴링 모드에서는 인터럽트가 오지 않습니다. softirq는 실행될 차례가 오면 링을 확인해 패킷을 꺼냅니다. 처리 속도가 도착 속도를 따라가지 못하면 링이 가득 차고, 남는 패킷은 NIC 단계에서 버려집니다. 이 패킷들은 CPU가 한 사이클도 쓰기 전에 버려지고, 덕분에 과부하에서도 처리량이 유지됩니다.</p>
+<p><code>NET_RX_SOFTIRQ</code>의 핸들러 <code>net_rx_action()</code>이 폴링 목록을 순회합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/net/core/dev.c#L8011" rel="noopener" target="_blank">net/core/dev.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="net/core/dev.c" data-line="8011" id="cb3"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb3-1"><span class="dt">static</span> __latent_entropy <span class="dt">void</span> net_rx_action<span class="op">(</span><span class="dt">void</span><span class="op">)</span></span>
 <span id="cb3-2"><span class="op">{</span></span>
 <span id="cb3-3">    <span class="kw">struct</span> softnet_data <span class="op">*</span>sd <span class="op">=</span> this_cpu_ptr<span class="op">(&amp;</span>softnet_data<span class="op">);</span></span>
@@ -388,7 +387,7 @@
 <span id="cb3-35">        __raise_softirq_irqoff<span class="op">(</span>NET_RX_SOFTIRQ<span class="op">);</span></span>
 <span id="cb3-36">    <span class="co">/* ... */</span></span>
 <span id="cb3-37"><span class="op">}</span></span></code></pre></div></div>
-<p><code>napi_poll()</code>은 드라이버의 <code>poll()</code>을 부릅니다. e1000e의 것입니다.</p>
+<p><code>napi_poll()</code>은 드라이버의 <code>poll()</code>을 부르는데, e1000e에서는 <code>e1000e_poll()</code>이 그 함수입니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/drivers/net/ethernet/intel/e1000e/netdev.c#L2675" rel="noopener" target="_blank">drivers/net/ethernet/intel/e1000e/netdev.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="drivers/net/ethernet/intel/e1000e/netdev.c" data-line="2675" id="cb4"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb4-1"><span class="dt">static</span> <span class="dt">int</span> e1000e_poll<span class="op">(</span><span class="kw">struct</span> napi_struct <span class="op">*</span>napi<span class="op">,</span> <span class="dt">int</span> budget<span class="op">)</span></span>
 <span id="cb4-2"><span class="op">{</span></span>
 <span id="cb4-3">    <span class="co">/* ... */</span></span>
@@ -417,7 +416,7 @@
 <span id="cb4-26"></span>
 <span id="cb4-27">    <span class="cf">return</span> work_done<span class="op">;</span></span>
 <span id="cb4-28"><span class="op">}</span></span></code></pre></div></div>
-<p>두 코드에 한도가 세 겹으로 있습니다.</p>
+<p>두 코드는 한 번에 처리하는 양을 패킷 수와 시간으로 제한합니다.</p>
 <div class="table-wrap"><table>
 <colgroup>
 <col style="width: 33%"/>
@@ -425,38 +424,38 @@
 <col style="width: 33%"/>
 </colgroup>
 <thead>
-<tr>
+<tr class="header">
 <th>한도</th>
 <th>v7.3 기본값</th>
-<th>넘으면</th>
+<th>한도에 이르면</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>poll()</code> 한 번의 <code>budget</code></td>
 <td>64 (<code>NAPI_POLL_WEIGHT</code>)</td>
 <td><code>budget</code>을 그대로 돌려주고 폴링 모드에 남는다</td>
 </tr>
-<tr>
+<tr class="even">
 <td>softirq 한 번의 패킷 수</td>
 <td>300 (<code>netdev_budget</code>)</td>
 <td><code>time_squeeze</code>를 올리고 softirq를 다시 예약한다</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>softirq 한 번의 시간</td>
 <td>2틱 (<code>netdev_budget_usecs</code>)</td>
 <td>위와 같다</td>
 </tr>
 </tbody>
 </table></div>
-<p><code>e1000e_poll()</code>의 갈림길이 그림 12-3의 두 화살표입니다. <code>work_done == budget</code>이면 링에 패킷이 더 있다는 뜻이므로 <code>budget</code>을 돌려주고, <code>net_rx_action()</code>이 이 인스턴스를 목록 끝에 다시 겁니다. 그보다 적게 처리했으면 링이 비었다는 뜻입니다. <code>napi_complete_done()</code>으로 폴링을 끝내고 <code>IMS</code> 레지스터에 써서 장치 인터럽트를 다시 켭니다.</p>
-<p><code>net_rx_action()</code>이 한도를 넘겨 빠져나오면 <code>NET_RX_SOFTIRQ</code>를 다시 세웁니다. 그 뒤는 <a href="ch11.html">11장</a>에서 본 <code>handle_softirqs()</code>의 몫입니다. 2ms와 재시작 10회 안에서는 다시 불리고, 그것도 넘으면 <code>ksoftirqd</code>로 넘어갑니다. 네트워크의 한도 위에 softirq 공통의 한도가 한 겹 더 있는 셈입니다.</p>
+<p><code>e1000e_poll()</code>의 마지막 분기가 그림 12-3의 두 화살표에 해당합니다. <code>work_done == budget</code>이면 링에 패킷이 더 남아 있다고 보고 <code>budget</code>을 돌려주며, <code>net_rx_action()</code>은 이 인스턴스를 목록 끝에 다시 넣습니다. 그보다 적게 처리했다면 링에 남은 패킷이 없습니다. 이때 드라이버는 <code>napi_complete_done()</code>으로 폴링을 끝내고, <code>IMS</code> 레지스터에 써서 장치 인터럽트를 다시 켭니다.</p>
+<p><code>net_rx_action()</code>은 한도에 걸려 루프를 빠져나올 때 폴링 목록이 비어 있지 않으면 <code>NET_RX_SOFTIRQ</code>를 다시 세웁니다. 그다음은 <a href="ch11.html">11장</a>에서 본 <code>handle_softirqs()</code>가 맡습니다. <code>handle_softirqs()</code>는 2ms와 재시작 10회라는 한도에 이를 때까지 <code>net_rx_action()</code>을 다시 부르고, 이 한도에 이르면 남은 일을 <code>ksoftirqd</code>에 넘깁니다. 네트워크 자체의 한도와 별도로, 모든 softirq에 공통으로 적용되는 한도가 하나 더 있는 셈입니다.</p>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>NAPI는 타이머도 부하 측정도 없이 적응합니다. 규칙은 하나입니다. "일을 다 끝냈으면 인터럽트를 켜고, 못 끝냈으면 끄고 계속한다." 부하가 낮으면 poll은 매번 링을 비우므로 패킷마다 인터럽트를 받고, 부하가 높으면 poll이 budget을 채우므로 인터럽트 없이 돕니다. 모드를 고르는 정책을 따로 두지 않고, 일이 남았는지라는 사실 하나가 모드를 정하게 한 것입니다. 인터럽트는 지연이 짧고 폴링은 처리량이 높다는 두 성질을 부하에 맞춰 섞는 이 구조는, 스핀하다가 잠드는 뮤텍스(<a href="ch14.html">14장</a>)나 블록 계층의 폴링 I/O에도 되풀이됩니다.</p>
+<p>NAPI에는 모드를 고르는 타이머도, 부하를 재는 코드도 없습니다. "일을 다 끝냈으면 인터럽트를 켜고, 못 끝냈으면 끈 채 계속한다"는 규칙 하나로 부하에 적응합니다. 부하가 낮을 때는 poll이 매번 링을 비운 뒤 인터럽트를 다시 켜서, 패킷마다 인터럽트를 받습니다. 부하가 높을 때는 poll이 매번 budget을 다 쓰고, 인터럽트를 켜지 않은 채 폴링을 이어 갑니다. 인터럽트의 짧은 지연과 폴링의 높은 처리량을 부하에 맞춰 섞는 이 구조는 스핀하다가 잠드는 뮤텍스(<a href="ch14.html">14장</a>)와 블록 계층의 폴링 I/O에서도 다시 나옵니다.</p>
 </div>
-<p><code>napi_schedule_prep()</code>도 한 번 봐 둘 만합니다. 이 함수는 <code>napi-&gt;state</code>의 <code>NAPI_STATE_SCHED</code> 비트를 <code>try_cmpxchg()</code>로 세우고, 이미 서 있었으면 거짓을 돌려줍니다. 비트를 세운 쪽이 이 NAPI 인스턴스의 소유자가 되고, <code>napi_complete_done()</code>이 비트를 내릴 때까지 다른 누구도 <code>poll()</code>을 부르지 못합니다. 그래서 <code>poll()</code>은 링을 만질 때 락을 잡지 않습니다. 같은 softirq가 여러 CPU에서 동시에 돌 수 있어도, 큐 하나는 한 번에 한 CPU만 폴링합니다.</p>
+<p><code>napi_schedule_prep()</code>은 NAPI 인스턴스를 누가 폴링할지 정합니다. 이 함수는 <code>napi-&gt;state</code>의 <code>NAPI_STATE_SCHED</code> 비트를 <code>try_cmpxchg()</code>로 세우고, 비트가 이미 서 있었으면 거짓을 돌려줍니다. 비트를 세운 쪽이 이 NAPI 인스턴스의 소유자가 되고, <code>napi_complete_done()</code>이 비트를 내릴 때까지 다른 누구도 <code>poll()</code>을 부르지 못합니다. 덕분에 <code>poll()</code>은 링에 접근할 때 락을 잡지 않습니다. 같은 softirq가 여러 CPU에서 동시에 돌 수 있어도, 큐 하나는 한 번에 한 CPU만 폴링합니다.</p>
 <div class="callout old"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-clock"></use></svg>예전 자료와 다른 점</div>
-<p>옛 자료의 수신 경로는 <code>do_IRQ()</code> → 드라이버 핸들러 → <code>netif_rx()</code> → CPU별 backlog 큐 → <code>do_softirq()</code> → <code>net_rx_action()</code> → <code>netif_receive_skb()</code>입니다. 핸들러가 패킷마다 skb를 만들어 <code>netif_rx()</code>로 큐에 넣는 구조입니다. v7.3의 물리 NIC 드라이버는 핸들러에서 패킷을 건드리지 않습니다. <code>netif_rx()</code>와 backlog 큐는 남아 있지만 쓰임이 달라졌습니다. <code>softnet_data</code> 안의 <code>backlog</code>라는 가짜 NAPI 인스턴스가 그 큐를 폴링하고, 루프백 같은 가상 장치와 뒤에 나올 RPS가 이것을 씁니다. <code>do_softirq()</code>와 패킷마다 부르던 <code>netif_receive_skb()</code>가 무엇으로 바뀌었는지는 11장과 다음 절에 있습니다.</p>
+<p>옛 자료에 나오는 수신 경로에서는 <code>do_IRQ()</code>에 이어 드라이버 핸들러가 실행됩니다. 핸들러는 패킷마다 skb를 만들어 <code>netif_rx()</code>에 넘기고, <code>netif_rx()</code>는 그 skb를 CPU별 backlog 큐에 넣습니다. 이후 <code>do_softirq()</code>와 <code>net_rx_action()</code>을 거쳐 <code>netif_receive_skb()</code>가 패킷을 받습니다. v7.3의 물리 NIC 드라이버는 핸들러에서 패킷을 다루지 않습니다. <code>netif_rx()</code>와 backlog 큐는 남아 있지만 용도가 바뀌었습니다. <code>softnet_data</code> 안의 <code>backlog</code>라는 가짜 NAPI 인스턴스가 그 큐를 폴링하며, 루프백 같은 가상 장치와 뒤에 나올 RPS가 이 큐를 씁니다. <code>do_softirq()</code>를 대신하는 함수는 <a href="ch11.html">11장</a>에서 보았습니다. 패킷마다 부르던 <code>netif_receive_skb()</code>는 다음 절에서 보듯 목록을 한꺼번에 넘기는 <code>netif_receive_skb_list_internal()</code>로 바뀌었습니다.</p>
 </div>
 </section>
 <section class="level2" id="skb-gro">
@@ -490,8 +489,8 @@
 <span id="cb5-26">                  rx_desc<span class="op">-&gt;</span>wb<span class="op">.</span>upper<span class="op">.</span>vlan<span class="op">);</span></span>
 <span id="cb5-27">        <span class="co">/* ... */</span></span>
 <span id="cb5-28">    <span class="op">}</span></span></code></pre></div></div>
-<p>DD 비트가 선 디스크립터를 <code>work_to_do</code>(budget)개까지 돕니다. <code>dma_rmb()</code>는 DD를 읽은 뒤에 나머지 필드를 읽도록 순서를 강제하는 메모리 배리어입니다(<a href="ch13.html">13장</a>). NIC가 이미 체크섬을 검증했고 흐름 해시도 계산해 두었으므로, 드라이버는 그 결과를 skb에 옮겨 적기만 합니다.</p>
-<p><strong><code>sk_buff</code></strong>(줄여서 skb)는 패킷 하나를 나타내는 구조체입니다. 패킷 데이터를 품지 않고 가리킵니다.</p>
+<p>이 루프는 DD 비트가 선 디스크립터를 최대 <code>work_to_do</code>(budget)개까지 처리합니다. <code>dma_rmb()</code>는 DD를 읽은 뒤에 나머지 필드를 읽도록 순서를 강제하는 메모리 배리어입니다(<a href="ch13.html">13장</a>). 체크섬 검증과 흐름 해시 계산은 NIC가 이미 마쳤고, 드라이버는 그 결과를 skb에 옮겨 적기만 합니다.</p>
+<p><strong><code>sk_buff</code></strong>(줄여서 skb)는 패킷 하나를 나타내는 구조체입니다. skb는 패킷 데이터를 직접 담지 않고 포인터로 가리킵니다.</p>
 <figure class="fig" id="fig-skb-layout"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 296" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>sk_buff의 구조: 메타데이터 구조체의 head, data, tail, end 포인터가 선형 버퍼의 경계를 가리키고, 버퍼 끝의 skb_shared_info가 page 조각들을 가리킨다</title>
 
@@ -540,9 +539,9 @@
   <text class="t-xs" x="350" y="248">data를 뒤로 민다. 수신 길에서 헤더를 한 겹 벗긴다</text>
   <text class="t-code" x="260" y="270">skb_push()</text>
   <text class="t-xs" x="350" y="270">data를 앞으로 당긴다. 송신 길에서 headroom에 헤더를 붙인다</text>
-</svg></div><figcaption><b>그림 12-4</b>skb는 메타데이터이고 데이터는 따로 있습니다. 헤더를 붙이고 떼는 일은 복사가 아니라 포인터 이동입니다.</figcaption></figure>
-<p>포인터 넷이 버퍼 하나의 경계를 가리킵니다. 수신 길에서 계층을 하나 오를 때마다 <code>data</code>가 헤더 길이만큼 뒤로 갑니다. 이더넷 헤더를 지나면 IP 헤더가, IP를 지나면 TCP 헤더가 <code>data</code> 자리에 옵니다. 버퍼 끝에는 <code>skb_shared_info</code>가 붙어 있고, 선형 버퍼에 다 담지 못한 데이터는 그 안의 <code>frags[]</code>가 page 조각으로 가리킵니다.</p>
-<p>e1000e는 skb를 미리 만들어 링에 걸어 두는 옛 방식을 씁니다. 요즘 드라이버는 page를 링에 걸어 두고 패킷이 온 뒤에 skb를 만들며, page는 <strong>page_pool</strong>이라는 큐별 재활용 풀에서 받습니다. 패킷마다 page를 할당하고 DMA 매핑하는 비용을 없애기 위해서입니다.</p>
+</svg></div><figcaption><b>그림 12-4</b>skb 구조체는 메타데이터만 담고, 패킷 데이터는 따로 할당한 버퍼가 담습니다. 헤더를 붙이거나 뗄 때는 데이터를 복사하지 않고 포인터만 옮깁니다.</figcaption></figure>
+<p><code>head</code>, <code>data</code>, <code>tail</code>, <code>end</code> 네 포인터가 버퍼 하나의 경계를 가리킵니다. 수신 경로에서 계층을 하나 오를 때마다 <code>data</code>가 헤더 길이만큼 뒤로 이동합니다. 이더넷 헤더를 처리하고 나면 <code>data</code>는 IP 헤더의 시작을, IP 헤더를 처리하고 나면 TCP 헤더의 시작을 가리킵니다. 선형 버퍼에 다 담지 못한 데이터는 page 조각에 들어가고, 버퍼 끝의 <code>skb_shared_info</code> 안에 있는 <code>frags[]</code>가 그 조각들을 가리킵니다.</p>
+<p>e1000e는 skb를 미리 만들어 그 버퍼를 링에 등록해 두는 옛 방식을 씁니다. 요즘 드라이버는 page를 링에 등록해 두었다가 패킷이 온 뒤에 skb를 만들고, page는 <strong>page_pool</strong>이라는 큐별 재활용 풀에서 받아 씁니다. 재활용하는 page는 패킷마다 새로 할당하거나 DMA 매핑할 필요가 없습니다.</p>
 <section class="level3" id="묶어서-올리기">
 <h3>묶어서 올리기</h3>
 <p><code>e1000_receive_skb()</code>는 skb를 <code>napi_gro_receive()</code>에 넘깁니다. <strong>GRO</strong>(generic receive offload)는 같은 흐름의 연속된 세그먼트를 skb 하나로 합칩니다.</p>
@@ -593,8 +592,8 @@
   <text class="t-s t-ink mid" x="655" y="132">IP · TCP를 2번 오른다</text>
   <text class="t-xs mid" x="655" y="156">묶지 않으면 6번</text>
   <text class="t-xs mid" x="655" y="178">소켓 조회, 락, 큐 삽입도 2번</text>
-</svg></div><figcaption><b>그림 12-5</b>1448바이트 세그먼트 여섯 개가 skb 둘이 됩니다. 프로토콜 스택에게는 큰 패킷 두 개가 온 것으로 보입니다.</figcaption></figure>
-<p>TCP 처리 비용의 대부분은 바이트 수가 아니라 패킷 수에 비례합니다. 헤더 해석, 소켓 조회, 락, 큐 삽입은 패킷마다 한 번씩입니다. GRO는 이 횟수를 줄입니다. 합칠 수 없는 패킷과 합치기를 마친 패킷은 한 개씩 올라가지 않고 목록에 모입니다.</p>
+</svg></div><figcaption><b>그림 12-5</b>1448바이트 세그먼트 여섯 개가 흐름별로 합쳐져 skb 두 개가 됩니다. 프로토콜 스택은 세그먼트 여섯 개 대신 큰 패킷 두 개를 처리합니다.</figcaption></figure>
+<p>TCP 처리 비용의 대부분은 바이트 수보다 패킷 수에 비례합니다. 헤더 해석, 소켓 조회, 락, 큐 삽입은 패킷이 크든 작든 패킷마다 한 번씩 일어납니다. GRO는 패킷을 합쳐 이 횟수를 줄입니다. 합칠 수 없는 패킷과 합치기를 마친 패킷도 하나씩 스택으로 올려 보내지 않고 먼저 목록에 모읍니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/net/gro.h#L537" rel="noopener" target="_blank">include/net/gro.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/net/gro.h" data-line="537" id="cb6"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb6-1"><span class="dt">static</span> <span class="kw">inline</span> <span class="dt">void</span> gro_normal_one<span class="op">(</span><span class="kw">struct</span> gro_node <span class="op">*</span>gro<span class="op">,</span> <span class="kw">struct</span> sk_buff <span class="op">*</span>skb<span class="op">,</span></span>
 <span id="cb6-2">                  <span class="dt">int</span> segs<span class="op">)</span></span>
 <span id="cb6-3"><span class="op">{</span></span>
@@ -603,12 +602,12 @@
 <span id="cb6-6">    <span class="cf">if</span> <span class="op">(</span>gro<span class="op">-&gt;</span>rx_count <span class="op">&gt;=</span> READ_ONCE<span class="op">(</span>net_hotdata<span class="op">.</span>gro_normal_batch<span class="op">))</span></span>
 <span id="cb6-7">        gro_normal_list<span class="op">(</span>gro<span class="op">);</span></span>
 <span id="cb6-8"><span class="op">}</span></span></code></pre></div></div>
-<p><code>gro_normal_batch</code>(기본 8)만큼 모이거나 poll이 끝나면 <code>netif_receive_skb_list_internal()</code>이 목록째 위로 넘깁니다. IP 계층도 목록을 받는 <code>ip_list_rcv()</code>를 갖고 있습니다. 한 패킷이 함수 열 개를 차례로 지나는 대신 패킷 여덟 개가 함수 하나를 지나고 다음 함수로 갑니다. 명령어 캐시가 식지 않고, 간접 호출의 횟수가 줄어듭니다.</p>
+<p>목록에 패킷이 <code>gro_normal_batch</code>(기본 8)개만큼 모이거나 poll이 끝나면 <code>netif_receive_skb_list_internal()</code>이 목록을 통째로 상위 계층에 넘깁니다. IP 계층은 이 목록을 <code>ip_list_rcv()</code>로 한꺼번에 받습니다. 패킷 하나가 함수 열 개를 차례로 거친 뒤 다음 패킷이 같은 과정을 되풀이하는 대신, 패킷 여덟 개가 함께 한 함수를 거친 뒤 다음 함수로 넘어갑니다. 이렇게 <a href="https://lwn.net/Articles/763056/" rel="noopener" target="_blank">목록 단위로 처리하면</a> 같은 함수의 코드를 연달아 실행하게 되어 명령어 캐시 적중률이 높아지고, 패킷마다 하던 간접 호출이 목록마다 한 번으로 줄어듭니다.</p>
 </section>
 </section>
 <section class="level2" id="stack">
 <h2><span class="sec-n">12.5</span>IP와 TCP를 오르다<a aria-label="이 절의 링크" class="anchor" href="#stack">#</a></h2>
-<p>목록의 skb는 하나씩 <code>__netif_receive_skb_core()</code>를 지납니다. 이 함수는 <code>tcpdump</code> 같은 패킷 탭에 사본을 주고, tc 훅을 실행하고, <code>skb-&gt;protocol</code>을 보고 프로토콜 핸들러를 고릅니다. IPv4라면 <code>ip_rcv()</code>(목록이면 <code>ip_list_rcv()</code>)입니다.</p>
+<p>목록의 skb는 하나씩 <code>__netif_receive_skb_core()</code>를 거칩니다. 이 함수는 <code>tcpdump</code> 같은 패킷 탭에 사본을 넘기고, tc 훅을 실행하고, <code>skb-&gt;protocol</code>을 보고 프로토콜 핸들러를 고릅니다. IPv4 패킷이면 <code>ip_rcv()</code>(목록이면 <code>ip_list_rcv()</code>)가 선택됩니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/net/ipv4/ip_input.c#L603" rel="noopener" target="_blank">net/ipv4/ip_input.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="net/ipv4/ip_input.c" data-line="603" id="cb7"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb7-1"><span class="dt">int</span> ip_rcv<span class="op">(</span><span class="kw">struct</span> sk_buff <span class="op">*</span>skb<span class="op">,</span> <span class="kw">struct</span> net_device <span class="op">*</span>dev<span class="op">,</span> <span class="kw">struct</span> packet_type <span class="op">*</span>pt<span class="op">,</span></span>
 <span id="cb7-2">       <span class="kw">struct</span> net_device <span class="op">*</span>orig_dev<span class="op">)</span></span>
 <span id="cb7-3"><span class="op">{</span></span>
@@ -622,11 +621,11 @@
 <span id="cb7-11">               net<span class="op">,</span> NULL<span class="op">,</span> skb<span class="op">,</span> dev<span class="op">,</span> NULL<span class="op">,</span></span>
 <span id="cb7-12">               ip_rcv_finish<span class="op">);</span></span>
 <span id="cb7-13"><span class="op">}</span></span></code></pre></div></div>
-<p><code>ip_rcv_core()</code>가 헤더 길이, 버전, 체크섬을 검사합니다. <code>NF_HOOK()</code>은 이 책에서 자주 볼 모양입니다. 넷필터 훅을 실행하고, 훅이 패킷을 통과시키면 마지막 인자의 함수를 이어서 부릅니다. <code>ip_rcv_finish()</code>는 라우팅 테이블을 찾아 이 패킷이 로컬로 가는지 다른 곳으로 전달되는지 정합니다. 로컬이면 <code>ip_local_deliver()</code>가 <code>NF_INET_LOCAL_IN</code> 훅을 거쳐 IP 헤더의 프로토콜 번호에 맞는 핸들러를 부릅니다. TCP면 <code>tcp_v4_rcv()</code>입니다.</p>
+<p><code>ip_rcv_core()</code>가 헤더 길이, 버전, 체크섬을 검사합니다. <code>NF_HOOK()</code>은 이 책에서 자주 보게 될 호출 형태로, 넷필터 훅을 실행하고 훅이 패킷을 통과시키면 마지막 인자로 받은 함수를 이어서 부릅니다. <code>ip_rcv_finish()</code>는 라우팅 테이블을 조회해 이 패킷을 로컬에서 받을지 다른 곳으로 전달할지 정합니다. 로컬 패킷이면 <code>ip_local_deliver()</code>가 <code>NF_INET_LOCAL_IN</code> 훅을 거친 뒤 IP 헤더의 프로토콜 번호에 맞는 핸들러를 부릅니다. TCP의 핸들러는 <code>tcp_v4_rcv()</code>입니다.</p>
 </section>
 <section class="level2" id="socket">
 <h2><span class="sec-n">12.6</span>소켓: softirq와 태스크가 만나는 곳<a aria-label="이 절의 링크" class="anchor" href="#socket">#</a></h2>
-<p><code>tcp_v4_rcv()</code>는 주소와 포트 네 개로 해시 테이블에서 소켓을 찾습니다. 찾은 뒤가 이 장에서 가장 미묘한 자리입니다.</p>
+<p><code>tcp_v4_rcv()</code>는 출발지와 목적지의 주소와 포트, 네 값으로 해시 테이블에서 소켓을 찾습니다. 소켓을 찾은 다음의 처리가 이 장에서 가장 미묘합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/net/ipv4/tcp_ipv4.c#L2242" rel="noopener" target="_blank">net/ipv4/tcp_ipv4.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="net/ipv4/tcp_ipv4.c" data-line="2242" id="cb8"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb8-1">    sk_incoming_cpu_update<span class="op">(</span>sk<span class="op">);</span></span>
 <span id="cb8-2"></span>
 <span id="cb8-3">    bh_lock_sock_nested<span class="op">(</span>sk<span class="op">);</span></span>
@@ -640,7 +639,7 @@
 <span id="cb8-11">            <span class="cf">goto</span> discard_and_relse<span class="op">;</span></span>
 <span id="cb8-12">    <span class="op">}</span></span>
 <span id="cb8-13">    bh_unlock_sock<span class="op">(</span>sk<span class="op">);</span></span></code></pre></div></div>
-<p>소켓은 두 컨텍스트가 만집니다. 패킷을 넣는 softirq와, <code>recv()</code>나 <code>send()</code>를 부른 태스크입니다. 태스크는 유저 메모리로 복사하다가 페이지 폴트로 잠들 수 있으므로 스핀락을 쥔 채 일할 수 없습니다. 그렇다고 softirq가 뮤텍스를 기다리며 잠들 수도 없습니다. 소켓 락은 이 문제를 두 층으로 풉니다.</p>
+<p>소켓에는 패킷을 넣는 softirq와 <code>recv()</code>나 <code>send()</code>를 부른 태스크, 두 컨텍스트가 접근합니다. 태스크 쪽은 스핀락을 쥔 채 일할 수 없습니다. 유저 메모리로 데이터를 복사하다가 페이지 폴트가 나면 잠들어야 하는데, 스핀락을 쥔 코드는 잠들면 안 됩니다. 반대로 softirq는 뮤텍스를 기다리며 잠들 수 없습니다. 소켓 락은 스핀락과 소유 플래그를 함께 써서 이 문제를 풉니다.</p>
 <figure class="fig" id="fig-socket-handoff"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 306" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>소켓에서 softirq와 프로세스 컨텍스트가 만나는 방식: 태스크가 소켓을 쥐고 있지 않으면 softirq가 수신 큐에 바로 넣고, 쥐고 있으면 backlog에 넣어 두었다가 태스크가 release_sock()에서 처리한다</title>
 
@@ -695,12 +694,12 @@
   <path class="ln blue" d="M524 179 H462" marker-end="url(#ah-blue)"/>
 
   <text class="t-s mid" x="380" y="290">태스크가 소켓을 쥔 동안 도착한 세그먼트는 backlog에서 기다린다. 두 컨텍스트가 소켓을 동시에 고치지 않는다.</text>
-</svg></div><figcaption><b>그림 12-6</b>소켓 락의 두 층. 스핀락은 큐를 고치는 짧은 순간만 쥐고, "태스크가 쓰는 중"이라는 표시는 플래그로 남깁니다.</figcaption></figure>
+</svg></div><figcaption><b>그림 12-6</b>소켓 락의 두 구성 요소. 스핀락은 큐를 고치는 짧은 순간에만 쥐고, "태스크가 쓰는 중"이라는 표시는 플래그로 남깁니다.</figcaption></figure>
 <ul>
-<li><code>bh_lock_sock()</code>은 소켓 안의 스핀락 <code>sk_lock.slock</code>입니다. 짧게만 쥡니다.</li>
+<li><code>bh_lock_sock()</code>은 소켓 안의 스핀락 <code>sk_lock.slock</code>을 잡습니다. 이 스핀락은 짧게만 쥡니다.</li>
 <li><code>sk_lock.owned</code>는 "태스크가 이 소켓을 쓰는 중"이라는 플래그입니다. 태스크는 <code>lock_sock()</code>에서 스핀락을 잡고 이 플래그를 세운 뒤 스핀락을 풉니다. 그 뒤로는 잠들어도 됩니다.</li>
 </ul>
-<p>softirq는 스핀락을 잡고 플래그를 봅니다. 꺼져 있으면 <code>tcp_v4_do_rcv()</code>로 TCP 처리를 끝까지 합니다. 순서 번호를 확인하고, 데이터를 <code>sk_receive_queue</code>에 넣고, ACK를 준비하고, <code>sk_data_ready()</code>로 잠든 읽는 쪽을 깨웁니다. 플래그가 켜져 있으면 TCP 상태를 건드리지 않고 <code>sk_backlog</code>에 skb를 걸어 두고 떠납니다. 미뤄 둔 일은 태스크가 소켓을 놓을 때 처리합니다.</p>
+<p>softirq는 스핀락을 잡고 플래그를 확인합니다. 플래그가 꺼져 있으면 <code>tcp_v4_do_rcv()</code>로 TCP 처리를 끝까지 합니다. 순서 번호를 확인한 뒤 데이터를 <code>sk_receive_queue</code>에 넣고 ACK를 준비합니다. 데이터를 기다리며 잠든 태스크가 있으면 <code>sk_data_ready()</code>로 깨웁니다. 플래그가 켜져 있으면 TCP 상태를 바꾸지 않고 skb를 <code>sk_backlog</code>에 넣은 뒤 그대로 돌아갑니다. 이렇게 미뤄 둔 일은 태스크가 소켓을 놓을 때 처리합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/net/core/sock.c#L3864" rel="noopener" target="_blank">net/core/sock.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="net/core/sock.c" data-line="3864" id="cb9"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb9-1"><span class="dt">void</span> release_sock<span class="op">(</span><span class="kw">struct</span> sock <span class="op">*</span>sk<span class="op">)</span></span>
 <span id="cb9-2"><span class="op">{</span></span>
 <span id="cb9-3">    spin_lock_bh<span class="op">(&amp;</span>sk<span class="op">-&gt;</span>sk_lock<span class="op">.</span>slock<span class="op">);</span></span>
@@ -718,12 +717,12 @@
 <span id="cb9-15"></span>
 <span id="cb9-16">    spin_unlock_bh<span class="op">(&amp;</span>sk<span class="op">-&gt;</span>sk_lock<span class="op">.</span>slock<span class="op">);</span></span>
 <span id="cb9-17"><span class="op">}</span></span></code></pre></div></div>
-<p><code>__release_sock()</code>이 backlog의 skb마다 <code>tcp_v4_do_rcv()</code>를 부릅니다. softirq가 하려던 일을 태스크가 자기 시간으로 대신하는 것입니다. 급한 쪽(softirq)은 기다리지 않고, 느긋한 쪽(태스크)이 밀린 일을 떠맡습니다. <code>spin_lock_bh()</code>가 쓰인 이유는 <a href="ch13.html">13장</a>의 주제입니다. 태스크가 이 스핀락을 쥔 채 같은 CPU에서 softirq가 끼어들어 같은 락을 잡으려 하면 교착이기 때문입니다.</p>
-<p>여정의 마지막은 <code>tcp_recvmsg()</code>입니다. <code>lock_sock()</code>으로 소켓을 쥐고, <code>sk_receive_queue</code>의 skb에서 유저 버퍼로 복사하고, 읽을 것이 없으면 <code>sk_wait_data()</code>로 잠들고, <code>release_sock()</code>으로 놓습니다. 패킷이 NIC에 도착한 뒤 처음으로 데이터가 복사되는 자리입니다.</p>
+<p><code>__release_sock()</code>이 backlog의 skb마다 <code>tcp_v4_do_rcv()</code>를 부릅니다. softirq가 하려던 일을, 잠들어도 되는 태스크가 자기 실행 시간을 들여 대신 처리합니다. <code>spin_lock_bh()</code>를 쓰는 이유는 <a href="ch13.html">13장</a>의 주제입니다. 태스크가 이 스핀락을 쥐고 있을 때 같은 CPU에서 softirq가 실행되어 같은 락을 잡으려 하면 교착 상태가 됩니다. <code>spin_lock_bh()</code>는 이 CPU에서 softirq가 실행되지 못하게 막은 다음 락을 잡습니다. 같은 CPU의 softirq는 태스크가 락을 놓은 뒤에야 실행되고, 앞에서 말한 교착은 일어나지 않습니다.</p>
+<p>수신 경로의 마지막 단계는 <code>tcp_recvmsg()</code>입니다. <code>tcp_recvmsg()</code>는 먼저 <code>lock_sock()</code>으로 소켓을 쥡니다. 이어서 <code>sk_receive_queue</code>의 skb에서 유저 버퍼로 데이터를 복사합니다. 큐가 비어 있으면 데이터가 들어올 때까지 <code>sk_wait_data()</code>로 잠듭니다. 일을 마치면 <code>release_sock()</code>으로 소켓을 놓습니다. NIC가 받은 패킷 데이터는 대개 여기서 처음 복사됩니다. 단, e1000e는 256바이트보다 작은 패킷을 드라이버 단계에서 새 skb로 미리 복사합니다(<a href="https://github.com/torvalds/linux/blob/v7.3/drivers/net/ethernet/intel/e1000e/netdev.c#L1024-L1044" rel="noopener" target="_blank"><code>copybreak</code></a>).</p>
 </section>
 <section class="level2" id="scaling">
 <h2><span class="sec-n">12.7</span>여러 CPU로 펼치기<a aria-label="이 절의 링크" class="anchor" href="#scaling">#</a></h2>
-<p>지금까지의 길은 CPU 하나에서 일어났습니다. 링이 하나면 NAPI도 하나이고, 한 번에 한 CPU만 그것을 폴링합니다. 코어가 수십 개여도 수신 처리량은 코어 하나에 묶입니다.</p>
+<p>지금까지 본 수신 처리는 모두 CPU 하나에서 일어났습니다. 링이 하나면 NAPI 인스턴스도 하나뿐이고, 그 인스턴스는 <code>NAPI_STATE_SCHED</code> 비트를 세운 CPU 하나만 폴링할 수 있습니다. 따라서 코어가 수십 개여도 수신 처리량은 코어 하나가 처리할 수 있는 양을 넘지 못합니다.</p>
 <figure class="fig" id="fig-rss-rps"><div class="fig-body" tabindex="0" title="눌러서 크게 보기"><svg viewBox="0 0 760 282" xmlns="http://www.w3.org/2000/svg" role="img">
   <title>RSS와 RPS의 비교: RSS는 NIC가 해시로 수신 큐를 골라 큐마다 다른 CPU에 인터럽트를 걸고, RPS는 한 CPU가 받은 패킷을 커널이 해시로 다른 CPU의 backlog에 나눠 준다</title>
 
@@ -786,9 +785,9 @@
   <text class="t-s t-ink mid" x="690" y="207">CPU 3</text>
   <text class="t-xs" x="402" y="240">그 뒤는 대상 CPU의 backlog에 넣고 IPI로 깨운다</text>
   <text class="t-xs" x="402" y="258">큐가 하나뿐인 NIC에서도 쓸 수 있다 (rps_cpus)</text>
-</svg></div><figcaption><b>그림 12-7</b>펼치는 지점이 다릅니다. RSS는 인터럽트 이전에, RPS는 드라이버의 poll 이후에 나눕니다.</figcaption></figure>
-<p><strong>RSS</strong>(receive side scaling)는 NIC가 합니다. 수신 큐를 여러 개 두고, 패킷의 주소와 포트를 해시한 값으로 간접 테이블을 찾아 큐를 고릅니다. 큐마다 MSI-X 벡터와 NAPI 인스턴스가 따로 있고, 벡터의 친화성(<a href="ch10.html">10장</a>)이 큐를 CPU에 잇습니다. 같은 연결의 패킷은 해시가 같으므로 늘 같은 큐, 같은 CPU로 갑니다. 연결 안에서 순서가 뒤바뀌지 않고, 그 연결의 소켓이 한 CPU의 캐시에 머뭅니다.</p>
-<p><strong>RPS</strong>(receive packet steering)는 같은 일을 커널이 소프트웨어로 합니다.</p>
+</svg></div><figcaption><b>그림 12-7</b>RSS와 RPS는 패킷을 CPU에 분배하는 시점이 다릅니다. RSS는 인터럽트가 걸리기 전에, RPS는 드라이버의 poll이 끝난 뒤에 분배합니다.</figcaption></figure>
+<p><strong>RSS</strong>(receive side scaling)는 NIC가 하드웨어로 수행합니다. NIC는 수신 큐를 여러 개 두고, 패킷의 주소와 포트를 해시한 값으로 간접 테이블을 조회해 큐를 고릅니다. 큐마다 MSI-X 벡터와 NAPI 인스턴스가 따로 있고, 각 큐를 어느 CPU가 처리할지는 벡터의 IRQ 친화성(<a href="ch10.html">10장</a>)이 정합니다. 한 연결의 패킷은 주소와 포트가 같아 해시 값도 같고, 늘 같은 큐에 들어가 같은 CPU에서 처리됩니다. 덕분에 한 연결에 속한 패킷의 순서가 뒤바뀌지 않고, 그 연결의 소켓 데이터가 한 CPU의 캐시에 계속 남아 있습니다.</p>
+<p><strong>RPS</strong>(receive packet steering)에서는 커널이 패킷을 처리할 CPU를 소프트웨어로 고릅니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/net/core/dev.c#L6516" rel="noopener" target="_blank">net/core/dev.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="net/core/dev.c" data-line="6516" id="cb10"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb10-1"><span class="pp">#ifdef CONFIG_RPS</span></span>
 <span id="cb10-2">    <span class="cf">if</span> <span class="op">(</span>static_branch_unlikely<span class="op">(&amp;</span>rps_needed<span class="op">))</span> <span class="op">{</span></span>
 <span id="cb10-3">        list_for_each_entry_safe<span class="op">(</span>skb<span class="op">,</span> next<span class="op">,</span> head<span class="op">,</span> list<span class="op">)</span> <span class="op">{</span></span>
@@ -803,21 +802,21 @@
 <span id="cb10-12">        <span class="op">}</span></span>
 <span id="cb10-13">    <span class="op">}</span></span>
 <span id="cb10-14"><span class="pp">#endif</span></span></code></pre></div></div>
-<p>GRO를 마친 목록이 프로토콜 스택으로 들어가기 직전입니다. <code>get_rps_cpu()</code>가 흐름 해시로 대상 CPU를 고르면, skb를 그 CPU의 <code>softnet_data</code>에 있는 backlog 큐에 넣고 IPI로 깨웁니다. 앞 절에서 말한 backlog NAPI가 여기서 쓰입니다. <strong>RFS</strong>(receive flow steering)는 한 걸음 더 가서, 해시가 아니라 "이 흐름을 <code>recv()</code>하는 태스크가 마지막으로 돈 CPU"를 고릅니다. 송신 쪽에는 CPU마다 쓸 송신 큐를 정하는 <strong>XPS</strong>가 있습니다.</p>
-<p>네 기법의 목표는 같습니다. 한 흐름의 일을 한 CPU에 모으고, 서로 다른 흐름을 서로 다른 CPU로 흩습니다. 한 CPU에 모으면 락 경합과 캐시 라인 이동이 줄고, 흩으면 코어를 다 씁니다.</p>
+<p>이 코드는 GRO를 마친 목록이 프로토콜 스택으로 들어가기 직전에 실행됩니다. <code>get_rps_cpu()</code>가 흐름 해시로 대상 CPU를 고르면, skb를 그 CPU의 <code>softnet_data</code>에 있는 backlog 큐에 넣고 IPI를 보내 그 CPU를 깨웁니다. 앞에서 말한 backlog NAPI 인스턴스가 여기서 쓰입니다. <strong>RFS</strong>(receive flow steering)는 RPS를 확장한 기법으로, 해시로 CPU를 정하는 대신 "이 흐름을 <code>recv()</code>하는 태스크가 마지막으로 실행된 CPU"를 고릅니다. 송신에서는 <strong>XPS</strong>(transmit packet steering)가 CPU마다 쓸 송신 큐를 정합니다.</p>
+<p>RSS, RPS, RFS, XPS는 모두 한 흐름의 처리를 한 CPU에 모으고, 서로 다른 흐름은 여러 CPU에 분산합니다. 한 흐름을 한 CPU에서 처리하면 락 경합과 캐시 라인 이동이 줄고, 흐름을 분산하면 모든 코어를 활용할 수 있습니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>수신 큐와 인터럽트가 CPU에 어떻게 걸려 있는지 봅니다. 인터페이스 이름은 <code>ip -br link</code>로 확인해 바꿔 넣습니다.</p>
+<p>수신 큐와 인터럽트가 어느 CPU에 배정되어 있는지 확인합니다. 아래 명령의 <code>eth0</code>은 <code>ip -br link</code>로 확인한 실제 인터페이스 이름으로 바꿔 넣습니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ ethtool -l eth0                # 큐(채널) 수
 $ ethtool -c eth0                # 인터럽트 병합 설정 (rx-usecs 등)
 $ grep eth0 /proc/interrupts     # 큐별 IRQ가 어느 CPU에서 몇 번 났는지
 $ cat /sys/class/net/eth0/queues/rx-0/rps_cpus
 $ ethtool -S eth0 | grep -iE 'miss|drop|no_buffer'</code></pre></div>
-<p>softirq 쪽 통계는 <code>/proc/net/softnet_stat</code>입니다. 한 줄이 CPU 하나이고 값은 16진수입니다.</p>
+<p><code>/proc/net/softnet_stat</code>은 softirq 쪽 통계를 CPU마다 한 줄씩, 16진수로 보여 줍니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code>$ cat /proc/net/softnet_stat
 0002a5f1 00000000 0000001c 00000000 ...
 0000c3d2 00000000 00000000 00000000 ...</code></pre></div>
-<p>첫째 열은 그 CPU가 처리한 패킷 수, 둘째 열은 backlog 큐가 차서 버린 수, 셋째 열이 <code>time_squeeze</code>입니다. 셋째 열이 꾸준히 늘면 <code>net_rx_action()</code>이 한도에 걸려 일을 남기고 나온다는 뜻입니다. <code>sysctl net.core.netdev_budget</code>을 올리기 전에, 한 CPU에 큐가 몰려 있지 않은지부터 봅니다.</p>
-<p>패킷이 어느 태스크의 문맥에서 처리되는지도 볼 수 있습니다. <code>ksoftirqd</code>가 많이 나오면 인터럽트 복귀 길에서 다 처리하지 못하고 있다는 뜻입니다.</p>
+<p>첫째 열은 그 CPU가 처리한 패킷 수, 둘째 열은 backlog 큐가 가득 차서 버린 패킷 수, 셋째 열은 <code>time_squeeze</code>입니다. 셋째 열이 꾸준히 늘고 있다면 <code>net_rx_action()</code>이 한도에 걸려 일을 남긴 채 빠져나오는 일이 잦습니다. 이때는 <code>sysctl net.core.netdev_budget</code>을 올리기 전에, 여러 큐가 한 CPU에 배정되어 있지 않은지부터 확인합니다.</p>
+<p>패킷이 어느 태스크의 문맥에서 처리되는지도 볼 수 있습니다. 아래 명령의 결과에서 <code>ksoftirqd</code>가 처리한 패킷 수가 많다면, 인터럽트에서 복귀할 때 실행하는 softirq만으로는 수신 처리를 다 끝내지 못하고 있습니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># bpftrace -e 'tracepoint:net:netif_receive_skb { @[comm] = count(); }'</code></pre></div>
 </div>
 </section>
@@ -876,8 +875,8 @@ $ ethtool -S eth0 | grep -iE 'miss|drop|no_buffer'</code></pre></div>
   <text class="t-s t-ink t-b" x="484" y="315">소켓 필터</text>
   <text class="t-xs" x="484" y="332">소켓에 붙인 BPF 필터</text>
   <text class="t-s mid" x="380" y="358">왼쪽은 패킷이 지나는 길, 오른쪽은 그 길에 끼어들 수 있는 훅이다</text>
-</svg></div><figcaption><b>그림 12-8</b>수신 경로의 훅. 같은 "버린다"는 결정도 위에서 내릴수록 쌉니다.</figcaption></figure>
-<p><strong>XDP</strong>(express data path)는 그림의 맨 위, 드라이버의 poll 안에서 BPF 프로그램을 실행합니다. skb가 아직 없고, 프로그램은 링의 버퍼를 가리키는 <code>xdp_buff</code>만 받습니다. virtio_net 드라이버가 프로그램의 판정을 처리하는 코드입니다.</p>
+</svg></div><figcaption><b>그림 12-8</b>수신 경로의 훅. 같은 "버린다"는 결정이라도 그림에서 위쪽 훅, 즉 경로의 앞 단계에서 내릴수록 비용이 적게 듭니다.</figcaption></figure>
+<p><strong>XDP</strong>(express data path)는 그림 맨 위의 드라이버 poll 안에서 BPF 프로그램을 실행합니다. 프로그램이 실행될 때는 skb가 아직 만들어지지 않았고, 프로그램에는 링의 버퍼를 가리키는 <code>xdp_buff</code>만 전달됩니다. virtio_net 드라이버는 프로그램이 돌려준 판정을 다음과 같이 처리합니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/drivers/net/virtio_net.c#L1694" rel="noopener" target="_blank">drivers/net/virtio_net.c</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="drivers/net/virtio_net.c" data-line="1694" id="cb14"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb14-1">    act <span class="op">=</span> bpf_prog_run_xdp<span class="op">(</span>xdp_prog<span class="op">,</span> xdp<span class="op">);</span></span>
 <span id="cb14-2">    u64_stats_inc<span class="op">(&amp;</span>stats<span class="op">-&gt;</span>xdp_packets<span class="op">);</span></span>
 <span id="cb14-3"></span>
@@ -912,34 +911,34 @@ $ ethtool -S eth0 | grep -iE 'miss|drop|no_buffer'</code></pre></div>
 <span id="cb14-32">    <span class="cf">case</span> XDP_DROP<span class="op">:</span></span>
 <span id="cb14-33">        <span class="cf">return</span> XDP_DROP<span class="op">;</span></span>
 <span id="cb14-34">    <span class="op">}</span></span></code></pre></div></div>
-<p>판정은 다섯 가지입니다. <code>XDP_DROP</code>은 버퍼를 풀에 돌려주고 끝냅니다. <code>XDP_PASS</code>는 평소처럼 skb를 만들어 올립니다. <code>XDP_TX</code>는 받은 NIC로 되쏩니다. <code>XDP_REDIRECT</code>는 다른 NIC, 다른 CPU, 또는 유저 공간의 <strong>AF_XDP</strong> 소켓으로 보냅니다. <code>XDP_ABORTED</code>는 프로그램 오류입니다. BPF 프로그램이 어떻게 검증되고 실행되는지는 <a href="ch24.html">24장</a>에서 다룹니다.</p>
-<p>그림의 셋째 단에 있는 tc 훅에도 BPF 프로그램을 붙일 수 있습니다. skb가 만들어진 뒤라 XDP보다 비싸지만, GRO로 합쳐진 패킷을 보고 skb의 메타데이터를 모두 쓸 수 있습니다. 컨테이너 네트워킹 도구들이 이 훅을 많이 씁니다.</p>
-<p>수신 경로의 다른 개선들도 방향이 같습니다. 건너뛸 수 있는 단계를 건너뛰고, 한 번 깨어났을 때 많이 처리합니다.</p>
+<p>XDP 프로그램은 다섯 가지 판정 가운데 하나를 돌려줍니다. <code>XDP_DROP</code>은 버퍼를 풀에 돌려주고 끝냅니다. <code>XDP_PASS</code>는 평소처럼 skb를 만들어 스택으로 올려 보냅니다. <code>XDP_TX</code>는 패킷을 받은 NIC를 통해 그 패킷을 다시 송신합니다. <code>XDP_REDIRECT</code>는 다른 NIC, 다른 CPU, 또는 유저 공간의 <strong>AF_XDP</strong> 소켓으로 보냅니다. <code>XDP_ABORTED</code>는 프로그램 오류를 뜻합니다. 드라이버는 이 오류를 <code>xdp_exception</code> 추적점에 기록한 뒤 패킷을 버립니다. BPF 프로그램이 어떻게 검증되고 실행되는지는 <a href="ch24.html">24장</a>에서 다룹니다.</p>
+<p>그림 셋째 단의 tc 훅에도 BPF 프로그램을 붙일 수 있습니다. tc 훅은 skb가 만들어진 뒤에 실행되므로 XDP보다 비용이 크지만, GRO로 합쳐진 패킷을 볼 수 있고 skb의 메타데이터를 모두 쓸 수 있습니다. 컨테이너 네트워킹 도구들이 이 훅을 많이 씁니다.</p>
+<p>수신 경로의 다른 개선들도 같은 원리를 따릅니다. 생략할 수 있는 단계는 생략하고, 한 번 깨어났을 때 되도록 많이 처리합니다.</p>
 <ul>
-<li><strong>busy polling</strong>: <code>recv()</code>나 <code>epoll_wait()</code>를 부른 태스크가 인터럽트를 기다리지 않고 직접 NAPI poll을 돌립니다. CPU를 써서 지연을 줄입니다.</li>
-<li><strong>스레드 NAPI</strong>: poll을 softirq 대신 <code>napi/장치-ID</code> 커널 스레드에서 돌립니다. 스케줄러가 우선순위와 CPU를 정할 수 있게 됩니다. softirq를 스레드로 옮기는 11장의 흐름과 같은 맥락입니다.</li>
-<li><strong>IRQ 유예와 중단</strong>: 링을 비운 뒤에도 인터럽트를 바로 켜지 않고 타이머로 한 번 더 폴링하거나(<code>napi_defer_hard_irqs</code>, <code>gro_flush_timeout</code>), 애플리케이션이 <code>epoll_wait()</code>로 데이터를 계속 가져가는 동안 인터럽트를 아예 꺼 둡니다(<code>irq-suspend-timeout</code>). 이 값들은 NAPI 인스턴스마다 netlink로 설정합니다.</li>
-<li><strong>io_uring 제로카피 수신</strong>: NIC가 헤더와 페이로드를 나눠 받게 하고, 페이로드를 유저 메모리에 직접 받습니다. 헤더는 평소처럼 커널 TCP 스택이 처리합니다. 마지막 단계의 복사가 사라집니다.</li>
+<li><strong>busy polling</strong>: <code>recv()</code>나 <code>epoll_wait()</code>를 부른 태스크가 인터럽트를 기다리지 않고 직접 NAPI poll을 실행합니다. CPU 시간을 더 쓰는 대신 지연을 줄입니다.</li>
+<li><strong>스레드 NAPI</strong>: poll을 softirq 대신 <code>napi/장치-ID</code> 커널 스레드에서 실행합니다. 그러면 스케줄러가 poll의 우선순위와 실행 CPU를 정할 수 있습니다. <a href="ch11.html">11장</a>에서 본 <code>ksoftirqd</code>나 스레드 IRQ처럼, 미뤄 둔 일을 스케줄러가 관리하는 스레드에서 실행하는 방식입니다.</li>
+<li><strong>IRQ 유예와 중단</strong>: IRQ를 유예할 때는 링을 비운 뒤에도 인터럽트를 바로 켜지 않고 타이머로 한 번 더 폴링합니다(<code>napi_defer_hard_irqs</code>, <code>gro_flush_timeout</code>). IRQ를 중단할 때는 애플리케이션이 <code>epoll_wait()</code>로 데이터를 계속 가져가는 동안 인터럽트를 꺼 둡니다(<code>irq-suspend-timeout</code>). 이 값들은 NAPI 인스턴스마다 netlink로 설정할 수 있습니다.</li>
+<li><strong>io_uring 제로카피 수신</strong>: NIC가 헤더와 페이로드를 서로 다른 버퍼에 받게 하고, 페이로드는 유저 메모리에 직접 씁니다. 헤더는 평소처럼 커널 TCP 스택이 처리합니다. 커널에서 유저 버퍼로 데이터를 옮기는 마지막 복사가 사라집니다.</li>
 </ul>
 <div class="callout design"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-layers"></use></svg>설계 노트</div>
-<p>이 장에 나온 기법을 세 가지 발상으로 묶을 수 있습니다. 첫째, <strong>적응</strong>입니다. NAPI는 부하에 따라 인터럽트와 폴링을 오갑니다. 둘째, <strong>묶음</strong>입니다. 인터럽트 병합은 인터럽트를, budget은 softirq 실행을, GRO는 패킷을, 목록 수신은 함수 호출을 묶습니다. 고정 비용이 있는 일은 한 번에 여러 개를 하면 싸집니다. 셋째, <strong>일찍 결정하기</strong>입니다. XDP는 버릴 패킷을 skb를 만들기 전에 버립니다. 세 발상 모두 지연 시간을 조금 내주고 처리량을 얻는 거래이고, 그래서 전부 끄거나 조절하는 손잡이가 달려 있습니다. 성능 기능을 넣을 때 "언제 손해인가"를 함께 적고 끌 방법을 주는 것은 커널 네트워크 코드의 일관된 습관입니다.</p>
+<p>NAPI는 인터럽트와 폴링을 전환해 부하에 <strong>적응</strong>합니다. 인터럽트 병합은 여러 패킷의 도착을 인터럽트 한 번으로, budget은 여러 패킷의 처리를 softirq 실행 한 번으로 <strong>묶습니다</strong>. GRO는 세그먼트 여러 개를 skb 하나로 합치고, 목록 수신은 여러 패킷의 함수 호출을 한 번으로 줄입니다. 고정 비용이 드는 일은 여러 개를 한 번에 처리하면 건당 비용이 줄어듭니다. XDP는 버릴 패킷을 skb를 만들기 전에 버려 처리 여부를 <strong>일찍 결정합니다</strong>. 적응, 묶음, 이른 결정은 모두 지연 시간을 조금 희생해 처리량을 얻는 거래이므로, 어느 기능이든 끄거나 조절하는 설정이 있습니다. 커널 네트워크 코드에서는 성능 기능을 넣을 때마다 그 기능이 언제 손해인지 함께 적고 끌 방법을 마련해 둡니다.</p>
 </div>
 </section>
 <section class="level2" id="tx-drops">
 <h2><span class="sec-n">12.9</span>송신 경로와 드롭 추적<a aria-label="이 절의 링크" class="anchor" href="#tx-drops">#</a></h2>
-<p>송신은 수신을 거꾸로 걷습니다. 대부분 <code>send()</code>를 부른 태스크의 문맥에서 일어납니다.</p>
+<p>송신은 수신과 반대 순서로 진행되며, 대부분 <code>send()</code>를 부른 태스크의 문맥에서 일어납니다.</p>
 <ol type="1">
 <li><code>tcp_sendmsg()</code>가 유저 데이터를 skb에 복사해 소켓의 송신 큐에 넣습니다.</li>
 <li><code>tcp_write_xmit()</code>이 혼잡 윈도가 허락하는 만큼 꺼내 TCP 헤더를 붙이고 <code>ip_queue_xmit()</code>으로 넘깁니다.</li>
 <li>IP 계층이 경로를 찾고 헤더를 붙이고 넷필터 훅을 거칩니다.</li>
-<li><code>__dev_queue_xmit()</code>이 장치의 <strong>qdisc</strong>(큐잉 규율)에 넣습니다. 여기서 순서와 속도가 정해집니다.</li>
+<li><code>__dev_queue_xmit()</code>이 장치의 <strong>qdisc</strong>(큐잉 규율)에 넣습니다. 패킷을 내보낼 순서와 속도는 qdisc가 정합니다.</li>
 <li><code>dev_hard_start_xmit()</code>이 드라이버의 <code>ndo_start_xmit()</code>을 부릅니다. 드라이버는 TX 링에 디스크립터를 채우고 NIC에 알립니다.</li>
-<li>NIC가 보내고 나면 인터럽트를 걸고, NAPI poll이 보낸 skb를 해제합니다. 앞의 <code>e1000e_poll()</code>에서 <code>e1000_clean_tx_irq()</code>를 부르던 자리입니다.</li>
+<li>NIC는 전송을 마치면 인터럽트를 걸고, NAPI poll이 전송이 끝난 skb를 해제합니다. 앞에서 본 <code>e1000e_poll()</code>의 <code>e1000_clean_tx_irq()</code> 호출이 이 일을 합니다.</li>
 </ol>
-<p>수신의 GRO에 대응하는 것이 <strong>TSO/GSO</strong>입니다. TCP는 MSS보다 훨씬 큰 skb 하나를 내려보내고, 쪼개는 일은 NIC(TSO)나 드라이버 직전의 커널 코드(GSO)가 합니다. 스택을 내려가는 횟수가 줄어듭니다. <strong>BQL</strong>(byte queue limits)은 TX 링에 쌓아 둘 바이트 수에 상한을 둡니다. 링이 깊으면 패킷이 qdisc가 아니라 링에서 기다리게 되고, qdisc의 우선순위와 공정성 정책이 힘을 잃기 때문입니다.</p>
+<p>수신의 GRO에 대응하는 송신 기능은 <strong>TSO/GSO</strong>입니다. TCP는 MSS보다 훨씬 큰 skb 하나를 아래 계층으로 보내고, 이를 MSS 크기로 쪼개는 일은 NIC(TSO)나 드라이버 직전의 커널 코드(GSO)가 맡습니다. 그만큼 패킷이 스택을 내려가는 횟수가 줄어듭니다. <strong>BQL</strong>(byte queue limits)은 TX 링에 쌓아 둘 수 있는 바이트 수에 상한을 둡니다. TX 링에 쌓인 데이터가 많으면 패킷이 qdisc에서보다 링에서 더 오래 기다리게 되고, 그러면 <a href="https://lwn.net/Articles/469652/" rel="noopener" target="_blank">qdisc의 우선순위와 공정성 정책이 효과를 내지 못합니다</a>.</p>
 <section class="level3" id="버려진-패킷-찾기">
 <h3>버려진 패킷 찾기</h3>
-<p>여정의 모든 단계에서 패킷이 버려질 수 있습니다. 링이 차서, 체크섬이 틀려서, 넷필터 규칙에 걸려서, 소켓이 없어서, 수신 버퍼가 차서입니다. 예전에는 버리는 코드가 모두 <code>kfree_skb()</code>를 불러서 어디서 왜 버렸는지 알기 어려웠습니다. 지금은 이유를 함께 넘깁니다.</p>
+<p>패킷은 지나는 단계마다 버려질 수 있습니다. NIC는 링이 가득 차면 패킷을 버리고, 프로토콜 스택은 체크섬이 틀렸거나 넷필터 규칙에 걸린 패킷을 버립니다. 받을 소켓이 없거나 소켓의 수신 버퍼가 가득 찬 경우에도 패킷은 버려집니다. 예전에는 패킷을 버리는 코드가 모두 똑같이 <code>kfree_skb()</code>를 불렀기 때문에 어디서 왜 버렸는지 알기 어려웠습니다. 지금은 버리는 이유를 함께 넘깁니다.</p>
 <div class="code-box is-src"><div class="code-head"><a class="code-file" href="https://github.com/torvalds/linux/blob/v7.3/include/net/dropreason-core.h#L138" rel="noopener" target="_blank">include/net/dropreason-core.h</a><span class="code-ver">v7.3</span></div><div class="sourceCode" data-file="include/net/dropreason-core.h" data-line="138" id="cb15"><pre class="sourceCode c"><code class="sourceCode c"><span id="cb15-1"><span class="kw">enum</span> skb_drop_reason <span class="op">{</span></span>
 <span id="cb15-2">    <span class="co">/**</span></span>
 <span id="cb15-3"><span class="co">     * </span><span class="an">@SKB_NOT_DROPPED_YET:</span><span class="co"> skb is not dropped yet (used for no-drop case)</span></span>
@@ -957,55 +956,55 @@ $ ethtool -S eth0 | grep -iE 'miss|drop|no_buffer'</code></pre></div>
 <span id="cb15-15"><span class="co">     * 3) no valid child socket during 3WHS process</span></span>
 <span id="cb15-16"><span class="co">     */</span></span>
 <span id="cb15-17">    SKB_DROP_REASON_NO_SOCKET<span class="op">,</span></span></code></pre></div></div>
-<p>v7.3에는 이런 이유가 120개쯤 정의되어 있습니다. <code>kfree_skb_reason(skb, reason)</code>은 skb를 해제하면서 <code>skb:kfree_skb</code> 추적점에 이유와 호출 위치를 남깁니다. 정상적으로 처리를 마친 skb는 <code>consume_skb()</code>로 해제해 이 추적점에 나타나지 않게 합니다.</p>
+<p>v7.3의 열거형에 정의된 드롭 이유는 120개쯤 됩니다. <code>kfree_skb_reason(skb, reason)</code>은 skb를 해제하면서 <code>skb:kfree_skb</code> 추적점에 이유와 호출 위치를 기록합니다. 처리를 정상적으로 마친 skb는 <code>consume_skb()</code>가 해제하고, 이 함수는 <code>skb:kfree_skb</code> 추적점에 기록하지 않습니다.</p>
 <div class="callout lab"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-terminal"></use></svg>직접 확인하기</div>
-<p>버려지는 패킷을 이유별로 봅니다.</p>
+<p>버려지는 패킷과 그 이유를 <code>perf</code>로 기록해 확인합니다.</p>
 <div class="code-box"><div class="code-head"><span class="code-lang">터미널</span></div><pre class="console"><code># perf record -e skb:kfree_skb -a -- sleep 10
 # perf script | head
   ... skb:kfree_skb: skbaddr=... rx_sk=... protocol=2048 location=tcp_v4_rcv+0x... reason: NO_SOCKET</code></pre></div>
-<p><code>location</code>은 버린 함수, <code>reason</code>은 위 열거형에서 접두사를 뗀 이름입니다. 닫힌 포트로 온 SYN은 <code>NO_SOCKET</code>, 수신 버퍼가 찬 UDP 소켓은 <code>SOCKET_RCVBUFF</code>로 나옵니다. <code>dropwatch -l kas</code>도 같은 추적점을 씁니다.</p>
+<p><code>location</code>은 패킷을 버린 함수를 가리킵니다. <code>reason</code>의 값 앞에 <code>SKB_DROP_REASON_</code>을 붙이면 위 열거형의 이름이 됩니다. 닫힌 포트로 온 SYN은 <code>NO_SOCKET</code>으로, 수신 버퍼가 가득 찬 UDP 소켓으로 온 패킷은 <code>SOCKET_RCVBUFF</code>로 나옵니다. <code>dropwatch -l kas</code>도 같은 추적점을 씁니다.</p>
 </div>
 <div class="history"><div class="co-h"><svg aria-hidden="true" viewbox="0 0 48 48"><use href="#i-branch"></use></svg>변천사</div>
 <dl>
 <dt>2.4.20 · 2002</dt>
 <dd>
-NAPI("New API")가 2.5 개발판에 이어 2.4에도 들어옵니다. 과부하에서 인터럽트를 끄고 폴링하는 구조입니다.
+NAPI("New API")가 2.5 개발판에 이어 <a href="https://cdn.kernel.org/pub/linux/kernel/v2.4/ChangeLog-2.4.20" rel="noopener" target="_blank">2.4에도 들어옵니다</a>. 과부하에서 인터럽트를 끄고 폴링하는 구조입니다.
 </dd>
 <dt>2.6.29 · 2009</dt>
 <dd>
-GRO. 프로토콜에 묶이지 않는 수신 병합 틀입니다.
+<a href="https://kernelnewbies.org/Linux_2_6_29" rel="noopener" target="_blank">GRO</a>. 특정 프로토콜에 한정되지 않는 수신 병합 기반 구조입니다.
 </dd>
 <dt>2.6.35 · 2010</dt>
 <dd>
-RPS와 RFS. 2.6.38에 XPS가 따라옵니다.
+<a href="https://kernelnewbies.org/Linux_2_6_35" rel="noopener" target="_blank">RPS와 RFS</a>. <a href="https://kernelnewbies.org/Linux_2_6_38" rel="noopener" target="_blank">2.6.38</a>에 XPS가 추가됩니다.
 </dd>
 <dt>3.3 · 2012</dt>
 <dd>
-BQL(byte queue limits).
+<a href="https://kernelnewbies.org/Linux_3.3" rel="noopener" target="_blank">BQL</a>(byte queue limits).
 </dd>
 <dt>3.11 · 2013</dt>
 <dd>
-소켓별 busy polling.
+<a href="https://kernelnewbies.org/Linux_3.11" rel="noopener" target="_blank">소켓별 busy polling</a>.
 </dd>
 <dt>4.8 · 2016</dt>
 <dd>
-XDP. 4.18(2018)에 AF_XDP 소켓이 더해집니다.
+<a href="https://kernelnewbies.org/Linux_4.8" rel="noopener" target="_blank">XDP</a>. <a href="https://kernelnewbies.org/Linux_4.18" rel="noopener" target="_blank">4.18</a>(2018)에 AF_XDP 소켓이 더해집니다.
 </dd>
 <dt>5.12 · 2021</dt>
 <dd>
-스레드 NAPI.
+<a href="https://kernelnewbies.org/Linux_5.12" rel="noopener" target="_blank">스레드 NAPI</a>.
 </dd>
 <dt>5.17 · 2022</dt>
 <dd>
-<code>kfree_skb_reason()</code>과 드롭 이유.
+<a href="https://github.com/torvalds/linux/commit/c504e5c2f9648a1e5c2be01e8c3f59d394192bd3" rel="noopener" target="_blank"><code>kfree_skb_reason()</code></a>과 드롭 이유.
 </dd>
 <dt>6.13 · 2025</dt>
 <dd>
-IRQ 중단(<code>irq-suspend-timeout</code>). 애플리케이션이 바쁜 동안 장치 인터럽트를 꺼 둡니다.
+<a href="https://kernelnewbies.org/Linux_6.13" rel="noopener" target="_blank">IRQ 중단</a>(<code>irq-suspend-timeout</code>). 애플리케이션이 바쁜 동안 장치 인터럽트를 꺼 둡니다.
 </dd>
 <dt>6.15 · 2025</dt>
 <dd>
-io_uring 제로카피 수신.
+<a href="https://kernelnewbies.org/Linux_6.15" rel="noopener" target="_blank">io_uring 제로카피 수신</a>.
 </dd>
 </dl>
 </div>
@@ -1014,38 +1013,38 @@ io_uring 제로카피 수신.
 <section class="level2" id="summary">
 <h2>정리<a aria-label="이 절의 링크" class="anchor" href="#summary">#</a></h2>
 <ul>
-<li>NIC는 DMA로 RX 링의 버퍼에 패킷을 쓰고 인터럽트를 겁니다. hardirq 핸들러는 패킷을 건드리지 않고 NAPI를 예약합니다.</li>
-<li>NAPI는 poll이 링을 다 비웠으면 인터럽트를 켜고, budget을 채웠으면 끈 채 계속 폴링합니다. 부하에 따라 두 모드를 저절로 오갑니다.</li>
-<li>softirq 한 번의 수신 처리는 poll당 64개, 전체 300개, 2틱으로 제한되고, 넘으면 <code>time_squeeze</code>가 오릅니다.</li>
+<li>NIC는 DMA로 RX 링의 버퍼에 패킷을 쓰고 인터럽트를 겁니다. hardirq 핸들러는 패킷에 접근하지 않고 NAPI를 예약합니다.</li>
+<li>NAPI는 poll 한 번의 결과로 다음 모드를 정합니다. 링을 다 비운 poll 뒤에는 인터럽트가 다시 켜지고, budget을 다 쓴 poll 뒤에는 인터럽트가 꺼진 채 폴링이 이어집니다. 부하를 재는 코드가 없어도 두 모드는 부하에 따라 저절로 전환됩니다.</li>
+<li>poll 한 번은 패킷을 최대 64개 처리합니다. softirq 한 번의 수신 처리는 패킷 수가 300개에 이르거나 실행 시간이 2틱에 이르면 멈추고, 이때 <code>time_squeeze</code>가 오릅니다.</li>
 <li>skb는 패킷 데이터를 가리키는 메타데이터입니다. GRO와 목록 수신은 패킷을 묶어 스택을 오르는 횟수를 줄입니다.</li>
-<li>소켓은 스핀락과 소유 플래그의 두 층으로 보호됩니다. 태스크가 소켓을 쥔 동안 온 세그먼트는 backlog에 쌓였다가 <code>release_sock()</code>에서 처리됩니다.</li>
-<li>RSS는 NIC에서, RPS는 커널에서 흐름을 CPU로 나눕니다. 한 흐름은 한 CPU에 모읍니다.</li>
-<li>XDP는 skb를 만들기 전에 드라이버 안에서 BPF 프로그램으로 패킷의 운명을 정합니다.</li>
-<li>패킷을 버리는 코드는 이유를 남기고, <code>skb:kfree_skb</code> 추적점으로 볼 수 있습니다.</li>
+<li>소켓은 스핀락과 소유 플래그로 함께 보호됩니다. 태스크가 소켓을 쥔 동안 온 세그먼트는 backlog에 쌓였다가 <code>release_sock()</code>에서 처리됩니다.</li>
+<li>RSS는 NIC에서, RPS는 커널에서 흐름을 여러 CPU에 분배합니다. 이때 한 흐름의 패킷은 늘 같은 CPU에서 처리합니다.</li>
+<li>XDP는 skb를 만들기 전에 드라이버 안에서 BPF 프로그램을 실행해 패킷의 처리 방법을 정합니다.</li>
+<li>패킷을 버리는 코드는 버린 이유를 함께 기록하며, 이 기록은 <code>skb:kfree_skb</code> 추적점으로 볼 수 있습니다.</li>
 </ul>
 </section>
 <section class="level2" id="quiz">
 <h2>확인 문제<a aria-label="이 절의 링크" class="anchor" href="#quiz">#</a></h2>
 <div class="quiz"><div class="q"><div class="q-body">
-<p>패킷이 1초에 100개 오는 서버와 100만 개 오는 서버에서, e1000e의 수신 큐 하나가 1초에 받는 하드웨어 인터럽트 수는 대략 어떻게 다릅니까? 100만 개 쪽이 100만 번이 아닌 이유는 무엇입니까?</p>
+<p>패킷이 1초에 100개 오는 서버와 100만 개 오는 서버에서, e1000e의 수신 큐 하나가 1초에 받는 하드웨어 인터럽트 수는 대략 어떻게 다릅니까? 100만 개 쪽은 왜 100만 번에 한참 못 미칩니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>100개 쪽은 인터럽트 병합이 없다면 약 100번입니다. 패킷이 올 때마다 인터럽트가 걸리고, poll이 링을 비운 뒤 <code>napi_complete_done()</code>으로 인터럽트를 다시 켜기 때문입니다. 100만 개 쪽은 훨씬 적습니다. 첫 인터럽트 뒤로 장치 인터럽트는 막혀 있고, poll이 매번 budget을 채워 <code>budget</code>을 돌려주므로 NAPI는 폴링 모드에 머뭅니다. 링이 비는 순간에만 인터럽트가 다시 켜집니다. 부하가 높을수록 패킷당 인터럽트 수는 0에 가까워집니다.</p>
+<p>100개 쪽은 인터럽트 병합이 없다면 약 100번입니다. 패킷이 드물어 poll은 매번 링을 비우고 <code>napi_complete_done()</code>으로 인터럽트를 다시 켜며, 다음 패킷이 오면 NIC가 다시 인터럽트를 겁니다. 100만 개 쪽은 100만 번보다 훨씬 적습니다. 첫 인터럽트 뒤로 장치 인터럽트는 막혀 있습니다. poll은 매번 budget을 다 써서 <code>budget</code>을 돌려주고, 그동안 NAPI는 폴링 모드에 머뭅니다. 링이 비는 순간에만 인터럽트가 다시 켜집니다. 부하가 높을수록 패킷당 인터럽트 수는 0에 가까워집니다.</p>
 </div></details></div><div class="q"><div class="q-body">
 <p><code>/proc/net/softnet_stat</code>의 셋째 열이 CPU 0에서만 빠르게 늘고 있습니다. 무슨 일이 일어나고 있고, 무엇을 확인해야 합니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>셋째 열은 <code>time_squeeze</code>입니다. <code>net_rx_action()</code>이 <code>netdev_budget</code>(300개)이나 <code>netdev_budget_usecs</code>(2틱)에 걸려 폴링 목록에 일을 남긴 채 빠져나온 횟수입니다. CPU 0에만 몰려 있다면 수신 처리가 CPU 0에 집중되어 있다는 뜻입니다. <code>/proc/interrupts</code>에서 NIC의 큐별 IRQ가 어느 CPU로 가는지, <code>ethtool -l</code>로 큐가 몇 개인지 봅니다. 큐가 하나뿐이면 RPS로, 여러 개인데 친화성이 한 CPU에 몰려 있으면 IRQ 친화성을 펴서 해결합니다. budget을 올리는 것은 그다음입니다.</p>
+<p>셋째 열은 <code>time_squeeze</code>입니다. <code>net_rx_action()</code>이 <code>netdev_budget</code>(300개)이나 <code>netdev_budget_usecs</code>(2틱)에 걸려 폴링 목록에 일을 남긴 채 빠져나온 횟수입니다. 이 값이 CPU 0에서만 늘고 있다면 수신 처리가 CPU 0에 집중되어 있습니다. NIC의 큐 수는 <code>ethtool -l</code>로 알 수 있습니다. 큐가 하나뿐이면 RPS로 수신 처리를 여러 CPU에 분산합니다. 큐가 여러 개라면 <code>/proc/interrupts</code>에서 큐별 IRQ를 어느 CPU가 처리하는지 확인합니다. 모든 큐의 IRQ를 한 CPU가 처리하고 있다면 큐별 IRQ 친화성을 서로 다른 CPU로 설정합니다. <code>netdev_budget</code>을 올리는 일은 이렇게 분산을 마친 다음에 검토합니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p><code>tcp_v4_rcv()</code>가 <code>sock_owned_by_user()</code>가 참일 때 세그먼트를 바로 처리하지 않고 backlog에 넣는 이유는 무엇입니까? 스핀락만으로 소켓을 보호하면 안 됩니까?</p>
+<p><code>tcp_v4_rcv()</code>는 <code>sock_owned_by_user()</code>가 참이면 세그먼트를 바로 처리하지 않고 backlog에 넣습니다. 스핀락 하나로 소켓을 보호하고 세그먼트를 곧바로 처리하면 안 됩니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>소켓을 쓰는 태스크는 유저 버퍼로 복사하는 도중에 페이지 폴트로 잠들 수 있습니다. 스핀락을 쥔 채로는 잠들 수 없으므로, 태스크는 소켓을 오래 쥐는 동안 스핀락을 쥐고 있을 수 없습니다. 그래서 스핀락은 <code>owned</code> 플래그를 세우고 내릴 때와 큐를 고칠 때만 짧게 쥡니다. softirq는 잠들 수 없으므로 태스크가 소켓을 놓기를 기다릴 수도 없습니다. 남는 방법은 일을 backlog에 맡겨 두고 떠나는 것이고, 태스크가 <code>release_sock()</code>에서 그 일을 대신합니다.</p>
+<p>스핀락만으로 보호하려면 태스크는 소켓을 쓰는 동안 내내 스핀락을 쥐고 있어야 합니다. 그런데 태스크는 유저 버퍼로 복사하는 도중에 페이지 폴트로 잠들 수 있고, 스핀락을 쥔 채로는 잠들 수 없습니다. 이 때문에 스핀락은 <code>owned</code> 플래그를 세우고 내릴 때와 큐를 고칠 때만 짧게 쥡니다. softirq는 잠들 수 없는 컨텍스트여서, 태스크가 소켓을 놓을 때까지 기다리지도 못합니다. softirq에 남은 방법은 일을 backlog에 넣어 두고 돌아가는 것뿐이고, 태스크는 <code>release_sock()</code>에서 그 일을 대신 처리합니다.</p>
 </div></details></div><div class="q"><div class="q-body">
-<p>같은 TCP 연결의 패킷을 여러 CPU에 고르게 나눠 처리하면 더 빠를 것 같습니다. RSS와 RPS가 그렇게 하지 않고 흐름 단위로 CPU를 고정하는 이유는 무엇입니까?</p>
+<p>같은 TCP 연결의 패킷을 여러 CPU에 고르게 나눠 처리하면 더 빠를 것 같습니다. RSS와 RPS는 그렇게 하지 않고 흐름 단위로 CPU를 고정합니다. 어떤 문제를 피하려는 설계입니까?</p>
 
 </div><details class="a"><summary>답 보기</summary><div>
-<p>첫째, 순서입니다. 한 연결의 세그먼트가 여러 CPU에서 병렬로 스택을 오르면 TCP에 도착하는 순서가 뒤섞이고, TCP는 이것을 손실로 오해해 재전송과 혼잡 제어를 일으킵니다. 둘째, 락과 캐시입니다. 소켓 하나는 어차피 한 번에 한 CPU만 고칠 수 있으므로 여러 CPU가 달려들면 소켓 락에서 줄을 서고, 소켓 구조체의 캐시 라인이 CPU 사이를 오갑니다. 흐름을 해시로 한 CPU에 고정하면 둘 다 피하고, 흐름이 많으면 CPU 전체가 고르게 쓰입니다.</p>
+<p>한 연결의 세그먼트가 여러 CPU에서 병렬로 스택을 오르면 TCP에 도착하는 순서가 뒤섞입니다. TCP는 순서가 바뀐 세그먼트를 손실로 오해해 재전송과 혼잡 제어를 일으킵니다. 락과 캐시도 문제가 됩니다. 여러 CPU가 한 소켓을 동시에 처리하려 해도 소켓을 고칠 수 있는 CPU는 한 번에 하나뿐이어서, 나머지 CPU는 소켓 락을 차례로 기다리고 소켓 구조체의 캐시 라인은 CPU 사이를 오갑니다. 흐름을 해시로 한 CPU에 고정하면 이 두 문제를 모두 피할 수 있고, 흐름이 많으면 CPU 전체가 고르게 쓰입니다.</p>
 </div></details></div></div>
 
 
@@ -1068,7 +1067,7 @@ poll 한 번이나 softirq 한 번에 처리할 수 있는 패킷 수의 상한.
 </dd>
 <dt>수신 라이브록<small>receive livelock</small></dt>
 <dd>
-패킷마다 걸리는 인터럽트를 처리하느라 정작 패킷을 처리할 시간이 없어 처리량이 무너지는 현상.
+패킷마다 걸리는 인터럽트를 처리하느라 정작 패킷을 처리할 시간이 없어 처리량이 급격히 떨어지는 현상.
 </dd>
 <dt>softnet_data</dt>
 <dd>
@@ -1088,15 +1087,15 @@ CPU마다 하나씩 있는 네트워크 스택의 상태. 폴링 목록과 backl
 </dd>
 <dt>RSS<small>receive side scaling</small></dt>
 <dd>
-NIC가 패킷의 흐름 해시로 수신 큐를 골라 여러 CPU로 나누는 기능.
+NIC가 패킷의 흐름 해시로 수신 큐를 골라 수신 처리를 여러 CPU에 분산하는 기능.
 </dd>
 <dt>RPS<small>receive packet steering</small></dt>
 <dd>
-커널이 흐름 해시로 대상 CPU를 골라 그 CPU의 backlog로 넘기는 기능.
+커널이 흐름 해시로 대상 CPU를 고른 뒤 패킷을 그 CPU의 backlog 큐에 넣는 기능.
 </dd>
 <dt>XDP<small>express data path</small></dt>
 <dd>
-드라이버가 skb를 만들기 전에 BPF 프로그램을 실행해 패킷을 버리거나 돌려보내는 훅.
+드라이버가 skb를 만들기 전에 BPF 프로그램을 실행해 패킷을 버리거나 돌려보내거나 다른 곳으로 보내는 훅.
 </dd>
 <dt>드롭 이유<small>drop reason</small></dt>
 <dd>
